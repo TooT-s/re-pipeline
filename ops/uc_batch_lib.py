@@ -766,15 +766,22 @@ def emulate(e, addr, args, max_insn, trace_cap=0, extra_maps=None,
     BR_BASE = 0xD61F0000
     RET_BASE = 0xD65F0000
     ext_calls = {"n": 0, "targets": {}}
+    # 是不是 br/ret 只取决于该地址的指令字，而实测同一函数里 98.5% 的指令
+    # 地址会重复回调（循环），所以按地址缓存判定结果，省掉每次 mem_read。
+    branch_at = {}
 
     def on_code(uc_, address, size, _):
         cnt[0] += 1
         # 外部调用（PLT stub 的 `br x17`，GOT 未重定位 -> 目标 0）：
         # 直接当作「返回 0」处理，否则会跳到地址 0 执行垃圾。
         try:
-            w = struct.unpack("<I", bytes(bytearray(uc_.mem_read(address, 4))))[0]
-            # br xN  (0xD61F0000|Rn<<5) / ret xN (0xD65F0000|Rn<<5)
-            if (w & BR_MASK) in (BR_BASE, RET_BASE):
+            is_br = branch_at.get(address)
+            if is_br is None:
+                w = struct.unpack("<I", uc_.mem_read(address, 4))[0]
+                # br xN  (0xD61F0000|Rn<<5) / ret xN (0xD65F0000|Rn<<5)
+                is_br = (w & BR_MASK) in (BR_BASE, RET_BASE)
+                branch_at[address] = is_br
+            if is_br:
                 rn = (w >> 5) & 0x1F
                 if rn == 30:
                     tgt = uc_.reg_read(UC_ARM64_REG_LR)
