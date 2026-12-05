@@ -10,6 +10,12 @@
 !/ops/*.ps1
 !/ops/*.yml
 !/ops/*.json
+# 已放弃的审计脚本：只收录索引 README，脚本本体留在磁盘不入库。
+# `/ops/*` 会整目录排除 _abandoned，git 根本不进去；必须先把目录放回来，
+# 再逐项排除内容，否则 `!/ops/_abandoned/README.md` 是无效规则。
+!/ops/_abandoned/
+/ops/_abandoned/*
+!/ops/_abandoned/README.md
 
 !/reports/
 /reports/*
