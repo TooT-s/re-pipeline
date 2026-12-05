@@ -891,6 +891,10 @@ def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
         starts = [a for a in starts if int(a) == int(only_func)]
     found = []
     n_run = 0
+    # Cs() 的构造每次都跑一遍 `from . import ccapstone`，即一次 importlib
+    # 查找 + 37868 次 nt.stat；本库有 5 万多个函数起点，放循环里就是
+    # 3.2 秒纯开销。构造一次、按函数复用即可，disasm() 本身不持有状态。
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
     for i, a in enumerate(starts):
         nxt = starts[i + 1] if i + 1 < len(starts) else a + cap_func
         size = min(nxt - a, cap_func)
@@ -904,7 +908,7 @@ def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
         slots = {}
         insns = []
         cnt = 0
-        for ii in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm(blob, a):
+        for ii in md.disasm(blob, a):
             cnt += 1
             if cnt > max_insn:
                 break
