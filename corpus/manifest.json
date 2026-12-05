@@ -1,0 +1,968 @@
+{
+ "items": {
+  "io.github.muntashirakon.unapkm_5.apk": {
+   "path": "corpus\\android\\io.github.muntashirakon.unapkm_5.apk",
+   "sha256": "e0494d700040ca0aa09bc07479c476900e76a2d143ee596dcb228a21328a2772",
+   "bytes": 3658297,
+   "package": "io.github.muntashirakon.unapkm",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "org.bienvenidoainternet.app_13.apk": {
+   "path": "corpus\\android\\org.bienvenidoainternet.app_13.apk",
+   "sha256": "59f868acb1204722e8b8b1d37121b249e672ae328933c17dfd49eb21beeb3849",
+   "bytes": 4280130,
+   "package": "org.bienvenidoainternet.app",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.github.tmo1.sms_ie_10121.apk": {
+   "path": "corpus\\android\\com.github.tmo1.sms_ie_10121.apk",
+   "sha256": "80cc5836d46877148880e23671c079ceefc53b6b4e4b43dcff225c6c1bced5ba",
+   "bytes": 5041816,
+   "package": "com.github.tmo1.sms_ie",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "humer.uvc_camera_124.apk": {
+   "path": "corpus\\android\\humer.uvc_camera_124.apk",
+   "sha256": "bb470f4c52f0cb980f5edc6f66cb8f96e1e0d0710116ad6fec76076bbe4e3655",
+   "bytes": 5404506,
+   "package": "humer.uvc_camera",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "io.treehouses.remote_6098.apk": {
+   "path": "corpus\\android\\io.treehouses.remote_6098.apk",
+   "sha256": "8bf05f19687c69d1fadc74306d2174c9fce1715aebd851ab343cc0391906ccd5",
+   "bytes": 5722378,
+   "package": "io.treehouses.remote",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.akansh.fileserversuit_32.apk": {
+   "path": "corpus\\android\\com.akansh.fileserversuit_32.apk",
+   "sha256": "2d6424f47b58cded43e25331400c130f463356946c555bf53e3b56074a3c2736",
+   "bytes": 7007264,
+   "package": "com.akansh.fileserversuit",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "de.lihotzki.pixelflood_10003.apk": {
+   "path": "corpus\\android\\de.lihotzki.pixelflood_10003.apk",
+   "sha256": "30bfc94e1d003ac2717c9eb044c61efed1aa5f1c7defd5cb0c8cbeaed86a862c",
+   "bytes": 7954309,
+   "package": "de.lihotzki.pixelflood",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.spisoft.quicknote_251.apk": {
+   "path": "corpus\\android\\com.spisoft.quicknote_251.apk",
+   "sha256": "ec822bbf23e6da1211a196496b85c1b38a5d7faa29b11d1fc026f455c3199c44",
+   "bytes": 12223980,
+   "package": "com.spisoft.quicknote",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.hegocre.nextcloudpasswords_49.apk": {
+   "path": "corpus\\android\\com.hegocre.nextcloudpasswords_49.apk",
+   "sha256": "b8ee43950d3fd8473a78e85494af0800f9f0ba50be49a1d55aff8362ab2d4b9c",
+   "bytes": 13841332,
+   "package": "com.hegocre.nextcloudpasswords",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "org.stingle.photos_58.apk": {
+   "path": "corpus\\android\\org.stingle.photos_58.apk",
+   "sha256": "aa190597df0954c2610884e81c602cba251b581c243f12e7fc46341f94051b4e",
+   "bytes": 15427646,
+   "package": "org.stingle.photos",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "notepad++-portable.zip": {
+   "path": "corpus\\windows\\notepad++-portable.zip",
+   "sha256": "cb9d0f6e87cacfc34bca1b43d0f359337e3e80cc84fa996712f2236c2e701fbb",
+   "bytes": 7884947,
+   "kind": "pe",
+   "note": "MSVC C++，大量 native 代码，NSIS 安装器另有 APK 类似的资源段",
+   "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.7.4/npp.8.7.4.portable.x64.zip",
+   "ts": 1796501583
+  },
+  "7z2408-x64.exe": {
+   "path": "corpus\\windows\\7z2408-x64.exe",
+   "sha256": "67cb9d3452c9dd974b04f4a5fd842dbcba8184f2344ff72e3662d7cdb68b099b",
+   "bytes": 1624144,
+   "kind": "pe",
+   "note": "极简 C/C++，无 CRT 依赖，适合做最小 PE 基线",
+   "url": "https://www.7-zip.org/a/7z2408-x64.exe",
+   "ts": 1796501600
+  },
+  "putty.exe": {
+   "path": "corpus\\windows\\putty.exe",
+   "sha256": "d01fdb5aae8f112526040a39b0bfb9e27d813003178645e65f8d1cfdb2a26c87",
+   "bytes": 1706136,
+   "kind": "pe",
+   "note": "MinGW/GCC 编译，静态链接，反汇编风格与 MSVC 明显不同",
+   "url": "https://the.earth.li/~sgtatham/putty/latest/w64/putty.exe",
+   "ts": 1796501604
+  },
+  "SysinternalsSuite.zip": {
+   "path": "corpus\\windows\\SysinternalsSuite.zip",
+   "sha256": "e7f49d1f4477e416b3051636dc44929b20ae025b46a1ee4cd8c1f1e869af6ae6",
+   "bytes": 374682911,
+   "kind": "pe",
+   "note": "微软签名工具集，多数带 PDB 符号，适合验证符号恢复路径",
+   "url": "https://download.sysinternals.com/files/SysinternalsSuite.zip",
+   "ts": 1796501653
+  },
+  "PowerShell-7.4.6-win-x64.zip": {
+   "path": "corpus\\windows\\PowerShell-7.4.6-win-x64.zip",
+   "sha256": "ed49ce5adb2162cc4a835d740486be729ba904627cca71fcb6c2b95be11b993d",
+   "bytes": 111161483,
+   "kind": "pe",
+   "note": ".NET 9 单文件，托管/非托管混合，测 de4dot / dnSpy 路径",
+   "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip",
+   "ts": 1796501662
+  },
+  "org.pocketworkstation.pckeyboard_1041001.apk": {
+   "path": "corpus\\android\\org.pocketworkstation.pckeyboard_1041001.apk",
+   "sha256": "641ab8a614f496765bb841665aa894fdb9d1f908c22ffb01af2059c7600ed0d3",
+   "bytes": 2837713,
+   "package": "org.pocketworkstation.pckeyboard",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "org.exbin.bined.editor.android_21.apk": {
+   "path": "corpus\\android\\org.exbin.bined.editor.android_21.apk",
+   "sha256": "edee52e42c3fdaf2b1371ad61d0a5a143da488215a3793c303049d53f408ef7e",
+   "bytes": 2841928,
+   "package": "org.exbin.bined.editor.android",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.armanmaurya.internetradio_19.apk": {
+   "path": "corpus\\android\\com.armanmaurya.internetradio_19.apk",
+   "sha256": "508864708d062f37d3e7a8b4b15b3069d2d5a525a210dc356245018a1545b707",
+   "bytes": 19629980,
+   "package": "com.armanmaurya.internetradio",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "dev.dimension.flare_1810.apk": {
+   "path": "corpus\\android\\dev.dimension.flare_1810.apk",
+   "sha256": "51e7593bfc8c8842a7c0b8cd0cd3816245b6f79763c957b34e6548420d40727a",
+   "bytes": 23523678,
+   "package": "dev.dimension.flare",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "app.tice.TICE.production_38.apk": {
+   "path": "corpus\\android\\app.tice.TICE.production_38.apk",
+   "sha256": "648d8ddb49f4547c8766b6838394cda4526875cd2fc0970c9987a66061673ac8",
+   "bytes": 25029330,
+   "package": "app.tice.TICE.production",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.greenart7c3.nostrsigner_211.apk": {
+   "path": "corpus\\android\\com.greenart7c3.nostrsigner_211.apk",
+   "sha256": "c41902b2aa23f9f48bd1fa711becf38e034f4f59a4523a7f6be6c8367fcb7a52",
+   "bytes": 38220862,
+   "package": "com.greenart7c3.nostrsigner",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "org.glucosio.android_38.apk": {
+   "path": "corpus\\android\\org.glucosio.android_38.apk",
+   "sha256": "54309c4a921395685813364c4d471fe29b508f1e6dbf02f08865ce8b308da7c1",
+   "bytes": 8510176,
+   "package": "org.glucosio.android",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "org.smssecure.smssecure_211.apk": {
+   "path": "corpus\\android\\org.smssecure.smssecure_211.apk",
+   "sha256": "f3fbe2887e8d394adc80567420928e5edb3795ff0ecf497b0ec4aad499fcffe7",
+   "bytes": 13947736,
+   "package": "org.smssecure.smssecure",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.practicalapps.hamtrainer_8.apk": {
+   "path": "corpus\\android\\com.practicalapps.hamtrainer_8.apk",
+   "sha256": "1459d2fe9692f5f8f7f51c3a0e2b6e992403a180c436303fde6ddbec9b0b450b",
+   "bytes": 22219504,
+   "package": "com.practicalapps.hamtrainer",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "mips",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.lubenard.oring_reminder_15.apk": {
+   "path": "corpus\\android\\com.lubenard.oring_reminder_15.apk",
+   "sha256": "1b9143bbaf51d4bdec5202a16fe85e5ee962f011b73fac38e2b069d5f3144b3e",
+   "bytes": 24922361,
+   "package": "com.lubenard.oring_reminder",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "mips",
+    "mips64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.kokkle.gamevirusattack_6.apk": {
+   "path": "corpus\\android\\com.kokkle.gamevirusattack_6.apk",
+   "sha256": "e6674982b3cec0b1f50e3d7ae7f1590276bed4482d90b1369681abfc2748d252",
+   "bytes": 2112340,
+   "package": "com.kokkle.gamevirusattack",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "app.smallthingz.reverb_10.apk": {
+   "path": "corpus\\android\\app.smallthingz.reverb_10.apk",
+   "sha256": "2b6ce6924ada3f1dc83c62bc299b610cafd037e492f1dc291e5cb2c32f298699",
+   "bytes": 2226148,
+   "package": "app.smallthingz.reverb",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "riscv64",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "dev.lonami.klooni_860.apk": {
+   "path": "corpus\\android\\dev.lonami.klooni_860.apk",
+   "sha256": "55641cdb5dba7f30c1d229cf8a34f390a8ff6b3f60cdff9b45d277919f33ce24",
+   "bytes": 2735506,
+   "package": "dev.lonami.klooni",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.ruesga.android.wallpapers.photophase_1036.apk": {
+   "path": "corpus\\android\\com.ruesga.android.wallpapers.photophase_1036.apk",
+   "sha256": "9b6cb33e642db88741a7b02b66e9c895720d5528ab262bec2a9ddcc2482d92f9",
+   "bytes": 3729391,
+   "package": "com.ruesga.android.wallpapers.photophase",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.gitlab.terrakok.gitfox_609.apk": {
+   "path": "corpus\\android\\com.gitlab.terrakok.gitfox_609.apk",
+   "sha256": "11d586a3d02e992bf42ddc33f4281d51911e569af0d800a9d019402624212e8e",
+   "bytes": 3861504,
+   "package": "com.gitlab.terrakok.gitfox",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "se.tube42.kidsmem.android_17.apk": {
+   "path": "corpus\\android\\se.tube42.kidsmem.android_17.apk",
+   "sha256": "fe53a43347708510218c46239bf0a68daf1333dfffbb0cfca1fe3de1849c8b28",
+   "bytes": 3876483,
+   "package": "se.tube42.kidsmem.android",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "se.tube42.drum.android_34.apk": {
+   "path": "corpus\\android\\se.tube42.drum.android_34.apk",
+   "sha256": "ea0b2c38b6ee7429af920d1aed16e13b87cddc832f8ed67bb193bcc2c7004707",
+   "bytes": 4298284,
+   "package": "se.tube42.drum.android",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.emmanuelmess.tictactoe_3.apk": {
+   "path": "corpus\\android\\com.emmanuelmess.tictactoe_3.apk",
+   "sha256": "760fe5acf7b394354bf02b7b3484c3eb442b491c1fa4325603ad3250f0dfa394",
+   "bytes": 4474946,
+   "package": "com.emmanuelmess.tictactoe",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "atm.rocketguardian_1.apk": {
+   "path": "corpus\\android\\atm.rocketguardian_1.apk",
+   "sha256": "12d9eefca28a181a44cc6a760c12d838415e6fc8d0fd79c8325cdfbf3315041f",
+   "bytes": 4921673,
+   "package": "atm.rocketguardian",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "org.secuso.privacyfriendlysolitaire_4.apk": {
+   "path": "corpus\\android\\org.secuso.privacyfriendlysolitaire_4.apk",
+   "sha256": "b0e2adf991f949821fb28389b7c91ea2e1f743dc22c47a5738bc5980b66603ae",
+   "bytes": 5825311,
+   "package": "org.secuso.privacyfriendlysolitaire",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "pl.sanszo.pcis_2.apk": {
+   "path": "corpus\\android\\pl.sanszo.pcis_2.apk",
+   "sha256": "ce9ab3f4f308e77bb6e8ff402ce94bfbcc69afe984bc9e0eb7b4fe7f9b84f6b1",
+   "bytes": 6579304,
+   "package": "pl.sanszo.pcis",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "se.tube42.p9.android_11.apk": {
+   "path": "corpus\\android\\se.tube42.p9.android_11.apk",
+   "sha256": "e69e40836e31337eb6d536b5637a3f6ba7b6484b54d172dd24238c0cb2dd5a76",
+   "bytes": 6819578,
+   "package": "se.tube42.p9.android",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "de.ktran.anno1404warenrechner_1.apk": {
+   "path": "corpus\\android\\de.ktran.anno1404warenrechner_1.apk",
+   "sha256": "4e06de8c7df3ed17b07e6ac38f6880ca77bf9101b71d4025dddd8adb7889072a",
+   "bytes": 7335366,
+   "package": "de.ktran.anno1404warenrechner",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.mendhak.gpslogger_138.apk": {
+   "path": "corpus\\android\\com.mendhak.gpslogger_138.apk",
+   "sha256": "1d92fd8639dfc0ec210b013a81cc7dc85fc8c73ef521f71b2a08ffa165d4e265",
+   "bytes": 8050208,
+   "package": "com.mendhak.gpslogger",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "de.dm1ri.totalog_102.apk": {
+   "path": "corpus\\android\\de.dm1ri.totalog_102.apk",
+   "sha256": "20a3bf5d1a31f5a9a662976eed3e864c3139f0834b1808e5aa7c4e09140dfb31",
+   "bytes": 10648402,
+   "package": "de.dm1ri.totalog",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.dfzlv.gjjlt.caramelos_7.apk": {
+   "path": "corpus\\android\\com.dfzlv.gjjlt.caramelos_7.apk",
+   "sha256": "f202f3ae9b4419073d256e1b3f3d6fc04650779dd9b8bd9d815c095a0c64f201",
+   "bytes": 11863815,
+   "package": "com.dfzlv.gjjlt.caramelos",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "eu.droogers.smsmatrix_16.apk": {
+   "path": "corpus\\android\\eu.droogers.smsmatrix_16.apk",
+   "sha256": "728c35b687316efaec204509444ff37b0f14a2fb1156ef6573266427a7618bd4",
+   "bytes": 12452976,
+   "package": "eu.droogers.smsmatrix",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "mips",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "cat.pantsu.nyaapantsu_3.apk": {
+   "path": "corpus\\android\\cat.pantsu.nyaapantsu_3.apk",
+   "sha256": "25fb94886baab5036ece89ec927bac2a1b7fb2f6294b12a0757810dffa718ee2",
+   "bytes": 12748561,
+   "package": "cat.pantsu.nyaapantsu",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.junjunguo.pocketmaps_40.apk": {
+   "path": "corpus\\android\\com.junjunguo.pocketmaps_40.apk",
+   "sha256": "540a7b99f98b3b8c22b61aabe217fadbdf060966ca0e50491d81dc3042cbea54",
+   "bytes": 12997456,
+   "package": "com.junjunguo.pocketmaps",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "de.php_tech.piggybudget_25.apk": {
+   "path": "corpus\\android\\de.php_tech.piggybudget_25.apk",
+   "sha256": "1c9cf93663281863099c2a85e5d22a320e5882726c76b8ae3938a343b9ffb6fb",
+   "bytes": 17083259,
+   "package": "de.php_tech.piggybudget",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.alaskalinuxuser.criticalvelocity_10.apk": {
+   "path": "corpus\\android\\com.alaskalinuxuser.criticalvelocity_10.apk",
+   "sha256": "06567f77b0be3d5c73e4f38706007807ca54de9dcc0a8958f361915f48bd525b",
+   "bytes": 17497535,
+   "package": "com.alaskalinuxuser.criticalvelocity",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.agateau.tinywheels.android_33.apk": {
+   "path": "corpus\\android\\com.agateau.tinywheels.android_33.apk",
+   "sha256": "61a50936e728518ce90e7191f8454a98ff24a80b866fa58292a0b474d2dabcd1",
+   "bytes": 29443763,
+   "package": "com.agateau.tinywheels.android",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.daycalculator.dynamic.app_85.apk": {
+   "path": "corpus\\android\\com.daycalculator.dynamic.app_85.apk",
+   "sha256": "3ca9ff235f3eadf958cbcfdb6a3caaf3a72def0dac84d8b5226f9a18216ff114",
+   "bytes": 2000025,
+   "package": "com.daycalculator.dynamic.app",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.vinithreddybanda.whatsapstatus_1.apk": {
+   "path": "corpus\\android\\com.vinithreddybanda.whatsapstatus_1.apk",
+   "sha256": "78164bca2bf350cbb7ca4e98f04bf7553c87b14e4a41cdec09f6995ebe92ff90",
+   "bytes": 2000079,
+   "package": "com.vinithreddybanda.whatsapstatus",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.hydrohomie.app_3.apk": {
+   "path": "corpus\\android\\com.hydrohomie.app_3.apk",
+   "sha256": "ff43a397f1acb85c69153baa6354d77702ed407cb472a303350a76dbf6e9e218",
+   "bytes": 2007856,
+   "package": "com.hydrohomie.app",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.dmi3dmi3.saywhen_19.apk": {
+   "path": "corpus\\android\\com.dmi3dmi3.saywhen_19.apk",
+   "sha256": "bb6a30e27ed10d2d41d689ea2c568706f1c86cb0f54d2efc7896cdf0baa74042",
+   "bytes": 2010624,
+   "package": "com.dmi3dmi3.saywhen",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.github.gschwind.fiddle_assistant_110.apk": {
+   "path": "corpus\\android\\com.github.gschwind.fiddle_assistant_110.apk",
+   "sha256": "bf14b0b954bc6e9731fb13bcad66a9c47d5176ae16fa23299967ff2b4af07e28",
+   "bytes": 2013798,
+   "package": "com.github.gschwind.fiddle_assistant",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "pt.tiago.blocknight_13.apk": {
+   "path": "corpus\\android\\pt.tiago.blocknight_13.apk",
+   "sha256": "c8c5a3834a687c87ad3965921206e5e53b4c0b051cc9881a3c8f083843d38b3d",
+   "bytes": 2022376,
+   "package": "pt.tiago.blocknight",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.adiamas.umpireassistant_3.apk": {
+   "path": "corpus\\android\\com.adiamas.umpireassistant_3.apk",
+   "sha256": "febf8998399e3aa7497043e7cacd8e8ab2dfe6ccb50d9a6c3ebad01eadabcb97",
+   "bytes": 2022699,
+   "package": "com.adiamas.umpireassistant",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "dk.rpix.noter_11.apk": {
+   "path": "corpus\\android\\dk.rpix.noter_11.apk",
+   "sha256": "84aad47a056d42c62debfaff241a51d8dcbcf6405fe783a54c4ff9c6001e6cb3",
+   "bytes": 2023191,
+   "package": "dk.rpix.noter",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.berdik.letmedowngrade_12.apk": {
+   "path": "corpus\\android\\com.berdik.letmedowngrade_12.apk",
+   "sha256": "4ed96596c57715c9367a5e83319a4ffcba35961b4ecd8ca1981b418fa0c8bb68",
+   "bytes": 2026927,
+   "package": "com.berdik.letmedowngrade",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.rdevzph.fpsmeter_32.apk": {
+   "path": "corpus\\android\\com.rdevzph.fpsmeter_32.apk",
+   "sha256": "603c8fbebcf5a05030fd10f4fe6d2e02488324663f418ffddb94cf828c527670",
+   "bytes": 2033836,
+   "package": "com.rdevzph.fpsmeter",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "dev.cremin.mergejo_6.apk": {
+   "path": "corpus\\android\\dev.cremin.mergejo_6.apk",
+   "sha256": "6f2eca0a87b48d5ce0a7e53f9762e7538c635d2b976bfbe39d0d5aa699fa10b1",
+   "bytes": 2040810,
+   "package": "dev.cremin.mergejo",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "com.github.rahul_gill.attendance_2.apk": {
+   "path": "corpus\\android\\com.github.rahul_gill.attendance_2.apk",
+   "sha256": "bd0019c03fe03524b8e4c05f28db6f291724c7623299a6b720e5ff09a2c7096d",
+   "bytes": 2043525,
+   "package": "com.github.rahul_gill.attendance",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "mx.sixseven.crtlineas_4.apk": {
+   "path": "corpus\\android\\mx.sixseven.crtlineas_4.apk",
+   "sha256": "2bc9695329989d8de6f2eabc17dbd193acbe8e941d3f3efd335bd3bf902b8fe9",
+   "bytes": 2056179,
+   "package": "mx.sixseven.crtlineas",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "io.github.revocx35.npmmobile_4.apk": {
+   "path": "corpus\\android\\io.github.revocx35.npmmobile_4.apk",
+   "sha256": "de6ad2131a07d1c3a0aec3b2b422efca9986519529e24059d2e6b06c31ebf4a3",
+   "bytes": 2073833,
+   "package": "io.github.revocx35.npmmobile",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "net.multun.gamecounter.fdroid_14.apk": {
+   "path": "corpus\\android\\net.multun.gamecounter.fdroid_14.apk",
+   "sha256": "7ca70635915189676d5ca439c0381d79a2abd1c1dd19f2f7c4be5c4bfd6fba62",
+   "bytes": 2074873,
+   "package": "net.multun.gamecounter.fdroid",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "org.unifiedpush.distributor.sunup_24.apk": {
+   "path": "corpus\\android\\org.unifiedpush.distributor.sunup_24.apk",
+   "sha256": "599e31147ef73574cfac06bbc07087363d200f7358f309e8d1f8446d6a9f7ed2",
+   "bytes": 2084306,
+   "package": "org.unifiedpush.distributor.sunup",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "io.github.capitan0n.droynis_28.apk": {
+   "path": "corpus\\android\\io.github.capitan0n.droynis_28.apk",
+   "sha256": "9ed08fb751c39f97d3115c3e8fb19f33fa407eeee24565eb9d83aa743fe60566",
+   "bytes": 2086600,
+   "package": "io.github.capitan0n.droynis",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  },
+  "si.jakobkreft.aftergleam_14.apk": {
+   "path": "corpus\\android\\si.jakobkreft.aftergleam_14.apk",
+   "sha256": "5ffc8351e32a98177fa2727a95dd73cc9a34065194cea04fe3b531e59034127f",
+   "bytes": 2088801,
+   "package": "si.jakobkreft.aftergleam",
+   "kind": "apk",
+   "abi": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86",
+    "x86_64"
+   ],
+   "ts": 1796501723
+  }
+ },
+ "updated": 1796501723
+}

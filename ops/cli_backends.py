@@ -988,12 +988,82 @@ def selfcheck():
 
 
 if __name__ == "__main__":
-    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    argv = sys.argv[1:]
+    arg = argv[0] if argv else ""
+
     if arg == "selfcheck":
         print(json.dumps(selfcheck(), ensure_ascii=False, indent=2))
         sys.exit(0)
+
     if arg == "list":
-        print(json.dumps({k: cli_tools(k) for k in CLI_BACKENDS},
-                         ensure_ascii=False, indent=2))
+        # 默认给「后端 -> 动词」，`-v` 带上驱动名/超时/是否需 GUI。
+        if "-v" in argv:
+            out = {}
+            for k in CLI_BACKENDS:
+                b = CLI_BACKENDS[k]
+                out[k] = {"driver": b["driver"],
+                          "timeout": b.get("timeout"),
+                          "note": b.get("note", ""),
+                          "verbs": list(b["verbs"])}
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps({k: list(CLI_BACKENDS[k]["verbs"])
+                              for k in CLI_BACKENDS},
+                             ensure_ascii=False, indent=2))
         sys.exit(0)
+
+    if arg == "schema":
+        # schema <backend> [verb]  —— 不带 verb 时列出该后端全部 verb 的 schema
+        if len(argv) < 2:
+            sys.stderr.write("用法: cli_backends.py schema <backend> [verb]\n")
+            sys.exit(3)
+        name = argv[1]
+        if name not in CLI_BACKENDS:
+            sys.stderr.write("未知后端 %r；可选: %s\n"
+                             % (name, ", ".join(CLI_BACKENDS)))
+            sys.exit(3)
+        if len(argv) >= 3:
+            print(json.dumps(cli_schema(name, argv[2]),
+                             ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps({v: cli_schema(name, v)
+                              for v in CLI_BACKENDS[name]["verbs"]},
+                             ensure_ascii=False, indent=2))
+        sys.exit(0)
+
+    if arg == "call":
+        # call <backend> <verb> '<json>' [--timeout N] [--envelope]
+        if len(argv) < 3:
+            sys.stderr.write("用法: cli_backends.py call <backend> <verb> "
+                             "'<json args>' [--envelope] [--timeout N]\n")
+            sys.exit(3)
+        name, verb = argv[1], argv[2]
+        raw_args = argv[3] if len(argv) > 3 and not argv[3].startswith("-") else "{}"
+        try:
+            args = json.loads(raw_args) if raw_args.strip() else {}
+        except ValueError as exc:
+            sys.stderr.write("参数不是合法 JSON: %s\n" % exc)
+            sys.exit(3)
+        if not isinstance(args, dict):
+            sys.stderr.write("参数必须是 JSON 对象\n")
+            sys.exit(3)
+        if "--envelope" in argv:
+            args["envelope"] = True
+        to = None
+        if "--timeout" in argv:
+            i = argv.index("--timeout")
+            if i + 1 < len(argv):
+                to = int(argv[i + 1])
+        res = cli_call(name, verb, args, timeout=to)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        # 退出码跟 verdict，不跟子进程 rc —— 这是本栈的核心约定。
+        sys.exit(0 if res.get("ok") else 1)
+
     print(__doc__)
+    sys.stderr.write(
+        "\n子命令:\n"
+        "  list [-v]                          后端 -> 动词（-v 带驱动/超时）\n"
+        "  schema <backend> [verb]            该动词的 inputSchema\n"
+        "  call <backend> <verb> '<json>'     执行一次\n"
+        "  selfcheck                          注册表与驱动源码的一致性\n")
+    sys.exit(3 if arg else 0)

@@ -19,7 +19,19 @@
 /tmp/*
 !/tmp/*.py
 
+# 样本库：只纳入「账」，不纳入二进制。
+# corpus/manifest.json 是 65 个样本的 sha256 真账 —— 有它才能离线复现整个库，
+# 体积只有几十 KB；APK/PE/.so 本身是可从镜像重下的派生物，纳入 git 会让
+# 仓库膨胀 1 GB+ 且永远无法推。
+!/corpus/
+/corpus/*
+!/corpus/manifest.json
+!/corpus/plan.json
+!/corpus/README.md
+
 # 生成物 / 工具工作区 / 大目录，永远不纳入
 .fast/
 __pycache__/
 *.pyc
+corpus/*.lock
+corpus/**/*.part

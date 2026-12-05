@@ -1,5 +1,100 @@
 # AGENTS.md — workspace rules for AI agents
 
+## 0. 先读这一节：这是逆向工程工作区
+
+**这个工作区的主题是逆向工程，不是普通写代码。** 分布在磁盘根目录的项目里，
+`.apk` / `.so` / `.exe` / `.dex` / `.i64` 才是主要素材；`ops/` 是驱动层，`corpus/`
+是样本库。**在写任何脚本之前**，先看下面这两条命令能不能用——大概率能，
+而且比你自己拼命令行快一个数量级。
+
+### 0.1 一条命令看到全部后端
+
+```powershell
+# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程
+stack_list({})                              # 后端清单
+stack_list({ backend: "cli-ida" })          # 某后端的元数据
+stack_help({ backend: "cli-uc", tool: "sturb" })   # 该工具的 inputSchema —— 先 help 再 call，别猜
+stack_call({ backend: "cli-uc", tool: "sturb",
+             args: { binary: "<so>", min_len: 8 } })
+stack_chain({ steps: [
+  { backend: "cli-ida",  tool: "funcs",      args: { binary: "<exe>" } },
+  { backend: "cli-ida",  tool: "decompile",  args: { binary: "<exe>", target: "0x401000" } },
+] })                                        # 顺序多步，遇错即停
+```
+
+等价 CLI（脚本里用，或在 MCP 未启动时）——**注意文件名是下划线 `cli_backends.py`**：
+
+```powershell
+python ops/cli_backends.py list                       # 全部后端 -> 动词
+python ops/cli_backends.py list -v                    # 带上驱动名 / 超时 / 备注
+python ops/cli_backends.py schema cli-uc sturb        # 该动词的 JSON Schema
+python ops/cli_backends.py call cli-uc list '{"binary":"<so>","limit":3}'
+python ops/cli_backends.py call cli-uc sturb '{"binary":"<so>","min_len":8}' --envelope
+python ops/cli_backends.py selfcheck                  # 注册表 vs 驱动源码一致性
+```
+
+### 0.2 后端清单（这才是本工作区的真正工具面）
+
+| MCP 后端 | 驱动 | 动词 | 什么时候用 |
+|---|---|---|---|
+| `cli-ida` | `ida-batch.py` | 18 | IDA GUI 已连（8737）：反编译、xref、microcode、ctree、lvars、deobf、patch |
+| `cli-idalib` | `ida-lib.py` | 28 | **headless IDA**（不用开 GUI），含 disasm/insns/operands/flowchart |
+| `cli-ghidra` | `ghidra-batch.py` | 32 | Ghidra：funcs/methods/search/decompile/IR/datatypes/bookmark |
+| `cli-bn` | `bn-batch.py` | 36 | Binary Ninja：ssa/mlil/cfg/stack-layout/calling-conv/defuse/expr |
+| `cli-jeb` | `jeb-batch.py` | 32 | JEB：dex 反编译、emulate、find-dynamic-library、unpack |
+| `cli-jadx` | `jadx-batch.py` | 30 | jadx：smali/resources/components/nodes-at/method-detail |
+| `cli-kuna` | `kuna-batch.py` | 8 | Kuna：轻量 decompile |
+| `cli-triage` | `triage-batch.py` | 9 | **入口必跑**：capa/floss/die/yara/goresym/de4dot/apk |
+| `cli-android` | `android-batch.py` | 10 | adb：decode/build/sign/devices/frida-ps |
+| `cli-angr` | `angr-batch.py` | 7 | 符号执行 |
+| `cli-uc` | `uc-batch.py` | 6 | **unicorn 模拟**：`list`/`run`/`sweep`/`hunt`/`plt`/`sturb` |
+
+**为什么值得用（实测，不是设计承诺）**：`cli_call` 返回**结构化 JSON**
+（`{ok, verdict, exit, json, stdout, stderr_tail, argv}`），不用你 `json.loads` 一段
+字符串；参数经 schema 校验，拼错立刻报 `does not take 'xxx'; accepted: ...`；
+`--envelope` 给出 pass/partial/fail 判据。同一次 `sturb` 调用走 MCP **2.51 秒**，
+而手工比参数、处理输出编码、解析 JSON 通常要 5-10 轮工具调用。
+
+### 0.3 样本库：不要用单个样本下结论
+
+```powershell
+python ops/samples-batch.py index                  # F-Droid 索引（走清华镜像，6 秒 / 79MB）
+python ops/samples-batch.py plan --abi arm64-v8a --native-only --limit 20
+python ops/samples-batch.py fetch                  # 按 plan 下载，逐个 sha256 校验，断点续传
+python ops/samples-batch.py so                     # 从 APK 抽 arm64 .so → corpus/native/arm64-v8a/
+python ops/samples-batch.py exe                    # PE 样本（MSVC/MinGW/.NET/NSIS 各一种特征）
+python ops/samples-batch.py stat                   # 盘点（离线）
+python ops/samples-batch.py verify                 # 重算全部 sha256，抓篡改/损坏
+```
+
+已建库状态见 §0.5。**新样本先 `verify` 再用**——判据建立在被替换的二进制上是最贵的错误。
+
+### 0.4 逆向纪律（都是这个工作区用血换来的）
+
+1. **判据要有阳性对照**。阴性结论的价值上限 = 判据的阳性验证强度。没造出对照之前，
+   「工具说不是 X」和「工具坏了」在证据上**完全等价**——2026-12-05 就是这样发现
+   `ida-batch.py` 的 `m_goto` 只取了 `mop_z`、33 条边全丢却一路输出 `verdict: clean`。
+2. **一个 bug 可以整段失效而不留痕迹**。块数、边数、圈复杂度都能是合理数字，
+   而结论全错。看判据的**输入量**（`verdict_basis`），不要只看结论。
+3. **阈值必须标定**。同一个时期凭感觉定的阈值和写坏的统计会互相自洽，谁都发现不了对方。
+4. **先 triage 再深入**：`cli-triage` 的 `capa`/`floss`/`die`/`yara` 决定值不值得花时间，
+   别一上来就 `decompile` 整个 bin。
+5. **`--envelope` 是判据，不是日志**：`pass`/`partial`/`fail` 决定下游能不能按退出码门控。
+   `assert_unknown`（前提没建立）与 `assert_not_applicable`（结构上不适用）**不能混用**，
+   混用会把「判据完全成立」误读成「没验完」。
+6. **改 `ops/` 前先 `git init` 的白名单仓库**（工作区 20GB 不能整仓纳入，
+   见 `.gitignore`）。改动走「开分支 → 单独改 → gate 通过 → 合并」，
+   gate 必须是**输出比对**，不是「没报错就算过」。
+
+### 0.5 现状（2026-12-06）
+
+- 样本库：`corpus/android/` 10 个 APK（80.5 MB，sha256 全通过）、
+  `corpus/native/arm64-v8a/` 29 个 .so、`corpus/windows/`（待拉）。
+  F-Droid 索引 5094 个应用，其中 **2996 个含 native code**（`plan` 可筛）。
+- `ops/` 56 个 .py / 1.25 MB；`uc-batch` 经过实测：`sweep --budget 40` **26.89 s → 0.77 s**，
+  `build_uc` **635 ms → 3.4 ms**。
+- 已知未做：`corpus` 未纳入 git 白名单；`ultimate-reverse` skill 未提及本聚合器（§1 已补）。
+
 ## 1. Code & documentation search: route it, never dump it
 
 Two local engines are mounted. Pick **one** per question — the router beats asking both
@@ -166,6 +261,13 @@ Rules of thumb:
   should hit an approval prompt, or anything outside the workspace → use `pwsh` (the
   mounted shell tool) or a DSH terminal session, so the DSH policy actually applies.
   `bash` is not mounted as a tool here; see §5.
+- **`Read` refuses non-UTF-8 bytes** — `invalid UTF-8 text` is an error, not a truncation,
+  and `ctx_execute(file=…)` hits the same wall. `iconv -f GBK -t UTF-8`, or decode bytes
+  inside the subprocess (`open(p,'rb').read().decode('utf-8','replace')`).
+- **`.asar` is one file, not a directory** — `cd` fails with `Not a directory`, and `rg -a`
+  returns nothing near a NUL run, so "grep found nothing" proves nothing. Read by byte
+  offset (`re.finditer`, then `data[n-450:n+450].replace(b"\x00", b" ")`); offsets must be
+  ints or `int() argument must be a string, a bytes-like object or a number`.
 - If every `ctx_*` tool is missing, the MCP server failed to start: confirm
   `C:\Users\20484\AppData\Roaming\npm\node_modules\context-mode\cli.mjs` exists and
   that the interpreter in `plugins/context-mode-mcp/cordis.patch.yml` is Node ≥ 24.15.
@@ -208,7 +310,9 @@ Measured 2026-11-20 on this box (pwsh 7.6.6, Git Bash 5.3.15). Harness:
 - **Non-ASCII output needs an explicit encoding.** `cmd` echo round-trips, but native
   Python printing Chinese through a pipe mojibakes — identically under both shells —
   until `PYTHONIOENCODING=utf-8` is set. Route non-ASCII output through that env var or a
-  file, never a bare pipe.
+  file, never a bare pipe. Any character the GBK code page lacks (e.g. `\u01c6`) is worse
+  than mojibake: `UnicodeEncodeError: 'gbk' codec can't encode character` kills the call.
+  Under `ctx_execute`, print to a file, or `sys.stdout.reconfigure(encoding='utf-8')`.
 - **Exit codes**: both propagate `exit N`; a missing command is 127 under bash but
   collapses to 1 under pwsh, so "exit code 1" is not evidence the program ran.
 - **Do not compare counts across shells.** Same tree: `find . -name "*.md" -type f` =
