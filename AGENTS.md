@@ -133,10 +133,18 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
   138 个真实 .so 翻出 1 个真缺陷（空符号表被当成 error，已修 → `fix/hunt-empty-candidates`），
   并证明 **`hunt` 的命中判据在本库上误报率 100%**（唯一 hit 来自 `mersenne_twister_engine`，
   伪随机数被报成"藏着明文"）。`hunt` 的命中判据**尚未修**，用它的输出前先读那份报告。
+- `sturb` 已全库压测并**修好判据**（→ `fix/sturb-score`，已合并）：原来只数一份 44 词硬编码
+  词表，阳性对照证明 `SELECT password FROM ...` 100% 正确还原却被丢弃（score=1 < min_score=3）。
+  现改为「词表 | URL 方案名 | 语言结构」三选一 + 解码结果不得含 `\x00`。
+  四段 gate 全 PASS：自造 25 条 24/25、**金标准 7/7**（`libsaasCorePlayer.so` 上报告人工确认过
+  的 7 条密文，delta 与长度逐条吻合）、全库误报 **0/351**、138 库扫描面逐样本不变。
+  诚实边界：**判据修好后 corpus 138 库上并没有多检出真串**（n 仍是 2，且都是同一误报串，
+  现已排除）——逐字节 `sturb` 是对 `libsaasCorePlayer` 定向使用的手法，不是编译器共性。
 - `ops/` 56 个 .py / 1.25 MB；`uc-batch` 实测：`sweep --budget 40` **26.89 s → 0.77 s**，
   `build_uc` **635 ms → 3.4 ms**。
-- 已知未做：`sturb` 未在全库压测；60 个 APK 的 dex/Java 侧未压测；
-  5 个 PE 未跑 triage；`hunt` 的"换 seed 跑两遍"可复现性检验未实现。
+- 已知未做：`sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默返回 `funcs=0/n=0`
+  （不报错也不 not_applicable，与 hunt 空符号表同源）；60 个 APK 的 dex/Java 侧未压测；
+  5 个 PE 只跑了 `die`；`hunt` 的"换 seed 跑两遍"可复现性检验未实现。
 
 ## 1. Code & documentation search: route it, never dump it
 
