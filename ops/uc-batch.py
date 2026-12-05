@@ -439,7 +439,12 @@ def cmd_sturb(e, args, ev):
     """
     r = sturb_scan(e, minlen=args.min_len or 12,
                    min_score=args.sturb_min_score,
-                   only_func=(int(args.func, 0) if args.func else None))
+                   only_func=(int(args.func, 0) if args.func else None),
+                   exhaustive=getattr(args, "sturb_exhaustive", False))
+    # 过滤前先记住原始命中数：`--filter` 把它减到 0 是「没匹配上」，
+    # 不是「判据漏判」。2026-12-06 实测这个区分缺失会把
+    # `--filter ZZZ_NOMATCH` 报成 partial/exit 2。
+    n_raw = r["n"]
     if args.filter:
         import re as _re
         try:
@@ -452,9 +457,66 @@ def cmd_sturb(e, args, ev):
     if args.limit:
         r["found"] = r["found"][:args.limit]
     r["returned"] = len(r["found"])
+    r["n_raw"] = n_raw
     ev.assert_count(r["funcs"], 1, "函数数 >= 1")
-    ev.assert_note("含 sturb 段的函数", str(r["funcs_with_sturb"]))
-    ev.assert_count(r["n"], 1, "解出至少 1 条字符串")
+
+    # 「这个库没有这类混淆」是正确结论，不是失败。
+    #
+    # 2026-12-06 实测：138 个真实 .so 里 137 个没有 sturb 混淆（逐字节
+    # `mov`+`strb` 是 libsaasCorePlayer 这类定向使用的手法，不是编译器共性），
+    # 旧代码对它们一律 `[fail] 解出至少 1 条字符串 observed=0` -> verdict=fail
+    # -> exit 1。按退出码门控的调用方会把 99% 样本的阴性结论读成「扫描失败」。
+    # 与 hunt 空符号表（com.greenart7c3.nostrsigner__libtorexec.so）同一族缺陷。
+    #
+    # 但「扫描没看到任何 sturb 段」和「看到了 sturb 段却没解出串」必须分开：
+    # 前者是结构上不适用，后者是判据可疑（该出结果却没出）。
+    #
+    # 再细一层：只看 funcs_with_sturb 不够。2026-12-06 在干净的
+    # libandroidndkgif.so 上实测 funcs_with_sturb=6、runs=12，但那些是
+    # `NETSCAPE2.0` 与调色板表这类**数据表复制**，不是混淆 —— 真混淆必须有
+    # `ldrb -> sub wN,wN,#K` 的解密循环。该库 n_delta=0，金标准 n_delta=13。
+    if r["funcs_with_sturb"] == 0:
+        ev.assert_not_applicable(
+            "sturb 混淆",
+            "扫了 %d 个函数，没有任何逐字节 mov+strb 写内存的序列"
+            "（该 ELF 未使用这种混淆）" % r["funcs"])
+    elif not r.get("funcs_with_runs"):
+        ev.assert_not_applicable(
+            "sturb 混淆",
+            "%d 个函数有 mov+strb 槽位（>=%s 个），但没有一处是**连续**写入"
+            " —— 散点写入是真实编译器的常见产物，不是逐字节拼串"
+            % (r["funcs_with_sturb"], args.min_len or 12))
+    elif not r.get("n_delta"):
+        ev.assert_not_applicable(
+            "sturb 混淆",
+            "%d 个函数有连续槽位（共 %s 段），但没有一处 ldrb->sub 解密循环"
+            " —— 这些是数据表复制（NETSCAPE2.0 / 调色板这类），不是混淆"
+            % (r.get("funcs_with_runs"), r.get("runs")))
+    elif n_raw == 0 and getattr(args, "sturb_exhaustive", False):
+        # 穷举 256 个 delta 仍 0 命中 = 已经证明「这里没有可还原的明文」，
+        # 不是「判据不知道」。2026-12-06 对 12 个含 ldrb->sub 环的库穷举，
+        # 最高分仍是 0 或 3（这种环在 base64/CRC/哈希里遍地都是，
+        # 它只能当嫌疑信号，不能当混淆证据）。
+        ev.assert_not_applicable(
+            "sturb 还原",
+            "%d 个函数含 ldrb->sub 环、%d 段连续槽位，穷举 256 个 delta 后"
+            "最高分仅 %d（阈值 %d）——这些环不是 sturb 解密"
+            % (r.get("n_delta"), r.get("runs"), r.get("best_score"),
+               args.sturb_min_score))
+    elif n_raw == 0:
+        ev.assert_unknown(
+            "sturb 还原",
+            "有 %d 个函数含解密循环却未解出串（min_score=%s minlen=%s）；"
+            "判据可能漏判，可加 --sturb-exhaustive 复核"
+            % (r.get("n_delta"), args.sturb_min_score,
+               args.min_len or 12))
+    elif r["n"] == 0:
+        ev.assert_not_applicable(
+            "--filter 匹配",
+            "解出 %d 条，但 --filter %r 一条都没匹配上"
+            % (n_raw, args.filter))
+    else:
+        ev.assert_count(r["n"], 1, "解出至少 1 条字符串")
     for f in r["found"][:5]:
         ev.assert_note("样例 %s" % f["ea"], f["text"][:110])
     return _emit(r, args, ev, "sturb")
@@ -570,6 +632,9 @@ def main():
     ap.add_argument("--sturb-min-score", dest="sturb_min_score",
                     type=int, default=3,
                     help="sturb: 英文词表打分阈值")
+    ap.add_argument("--sturb-exhaustive", dest="sturb_exhaustive",
+                    action="store_true",
+                    help="sturb: 穷举全部 256 个 delta（证明「不存在」用，慢 8-10x）")
     ap.add_argument("--min-len", dest="min_len", type=int, default=12,
                     help="sturb: 还原串最小长度")
     ap.add_argument("--envelope", action="store_true")

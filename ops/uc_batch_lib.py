@@ -1059,6 +1059,18 @@ def _sturb_score(s):
         return max(n, 3)
     # C 语言结构：>=2 个含元音的字母块 + 至少一个 >=4 字母的块
     #   + 噪声字节 <=12% + 元音比在自然语言区间 + 非单调表
+    #
+    # 周期表守卫（2026-12-06 加 --sturb-exhaustive 后才浮出水面：
+    # 默认只试 delta 0..25，打不出这两类）：
+    #   位图 / 调色板 / 查表数据解出来是 'ReRReRReRReRReRReR@@@RReRRRe@ReR'
+    #   与 'qEq/q/E////EEqEq/E//q/EqEqEq/q/' —— 单字节最高占比 0.594 / 0.387；
+    #   而 6 条金标准真串的同一量是 0.084-0.159（7 条里最高 0.159）。
+    #   阈值 0.30 落在 0.159 与 0.387 之间，两侧都留了余量。
+    # 注意：这只挡得住「周期性表数据」这一类误报。'OuSy[w_zavcx'（maxfreq
+    # 0.083，uniq 12）这类短随机 ASCII **挡不住**，它需要别的证据（上下文
+    # 连续性 / 交叉引用），目前仍会误报，已记在报告里。
+    if s and max(s.count(c) for c in set(s)) / float(len(s)) >= 0.30:
+        return n
     words = _sturb_words(s)
     if len(words) >= 2:
         longest = max(len(w) for w in words)
@@ -1122,16 +1134,27 @@ def _sturb_deltas(insns):
 
 
 def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
-               only_func=None):
+               only_func=None, exhaustive=False):
     """扫全库的 sturb 混淆串。
 
     返回 {"funcs", "funcs_with_sturb", "n", "found":[{ea,off,n,score,delta,text}]}
+
+    exhaustive=True 时对**每一个** run 试全部 256 个 delta（而不是只用从
+    `ldrb -> sub` 读到的候选 + 0..25 兜底）。这是「证明不存在」的穷举：
+    2026-12-06 对 12 个「有解密环但没解出串」的库做穷举，全部 256 个 delta
+    的最高分仍是 0 或 3（最高的 `'ReRReRReRReRReRReR@@@RReRRRe@ReR'` 明显是
+    位图/表数据），而真阳性 `libsaasCorePlayer` 用声明的 delta 就能到 5-8 分。
+    代价：一个 run 从 <=26 次打分涨到 256 次，只在「有环却 0 命中」时开。
     """
     starts = sorted(set(list(e.syms.values()) + list(e.recover_eh())))
     if only_func is not None:
         starts = [a for a in starts if int(a) == int(only_func)]
     found = []
     n_run = 0
+    n_with_runs = 0
+    n_runs = 0
+    n_delta = 0
+    best_all = 0
     # Cs() 的构造每次都跑一遍 `from . import ccapstone`，即一次 importlib
     # 查找 + 37868 次 nt.stat；本库有 5 万多个函数起点，放循环里就是
     # 3.2 秒纯开销。构造一次、按函数复用即可，disasm() 本身不持有状态。
@@ -1174,10 +1197,29 @@ def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
                     slots[off] = regs[src]
         if len(slots) < minlen:
             continue
+        # 两个不同的量，不要混：
+        #   funcs_with_sturb —— 有 >= minlen 个 mov+strb 槽位的函数（**含零散**）。
+        #     这是 2026-12-06 之前就有、并已写进报告的指标（corpus 全库 363），
+        #     语义保持不变，否则 138 库的基线（tmp/sturb-real-world.json）失效。
+        #   funcs_with_runs  —— 其中还存在 >= minlen 个**连续**槽位段的那部分。
+        #     只有它会进入解码。真实编译器输出的零散 mov+strb 累计到 12 个很常见
+        #     （干净的 libandroidndkgif.so 就有 6 个函数如此，但一条连续段都没有），
+        #     把它算成「含 sturb 混淆」会让 n=0 被误判成「判据可疑」。
         n_run += 1
+        runs = _sturb_runs(slots, minlen)
+        if not runs:
+            continue
+        n_with_runs += 1
+        n_runs += len(runs)
         dels = _sturb_deltas(insns)
+        if dels:
+            # 存在 `ldrb -> sub wN,wN,#K` 解密循环 = 真的做了逐字节解密。
+            # 纯数据表复制（NETSCAPE2.0、调色板表这类）没有这个循环。
+            n_delta += 1
         cands = dels if dels else list(range(0, 26))
-        for raw in _sturb_runs(slots, minlen):
+        if exhaustive:
+            cands = list(range(256))
+        for raw in runs:
             best = None
             for d in cands:
                 t = _sturb_decode(raw, d)
@@ -1185,9 +1227,13 @@ def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
                 if best is None or sc > best[0]:
                     best = (sc, d, t)
             sc, d, txt = best
+            if sc > best_all:
+                best_all = sc
             if sc >= min_score:
                 found.append({"ea": fmt_addr(a), "n": len(raw), "score": sc,
                               "delta": d, "text": txt})
     found.sort(key=lambda f: -f["score"])
     return {"funcs": len(starts), "funcs_with_sturb": n_run,
+            "funcs_with_runs": n_with_runs,
+            "runs": n_runs, "n_delta": n_delta, "best_score": best_all,
             "n": len(found), "found": found}
