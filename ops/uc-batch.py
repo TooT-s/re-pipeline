@@ -272,7 +272,29 @@ def cmd_hunt(e, args, ev):
     if pat:
         cands = [(nm, a) for nm, a in cands if pat.search(nm)]
     if not cands:
-        ev.assert_unknown("候选集非空", "filter=%r eh=%s" % (args.filter, args.eh))
+        # 2026-12-06 真实样本翻出: corpus 里有 138 个真实 .so, 其中一个
+        # (libtorexec.so, 4120 B) 只有 284 B .text、0 个符号 —— 它是 ET_DYN
+        # 但结构上就没有可 hunt 的函数。旧代码把这种情况当成 `error: no candidates`
+        # 且 rc=4, 于是调用方**无法区分**「这文件本来就没有函数」与「hunt 坏了」。
+        # 这和 12-05 修的 assert_unknown/assert_not_applicable 混用是同一个错误:
+        # 前提已建立(查了, 答案是它不属于这一类) ≠ 前提没建立。
+        #
+        # 分流: 符号表为空 + 文件小 -> 结构上不适用(not_applicable, pass);
+        #       符号表非空但被 --filter 筛空 / --eh 也没恢复出来 -> 真的没候选(unknown)。
+        ev_syms = len(e.syms or {})
+        if ev_syms == 0 and not args.eh and not args.filter:
+            ev.assert_not_applicable(
+                "hunt 候选集",
+                "符号表为空且未启用 --eh / --filter：该 ELF 结构上没有可枚举函数"
+                "（%d B，.text 极短）" % os.path.getsize(e.path))
+            return _emit({"verb": "hunt", "elf": e.path, "machine": e.machine,
+                          "candidates": 0, "scanned": 0, "hist": {},
+                          "hit_count": 0, "hits": [], "results": [],
+                          "note": "no enumable functions (empty symtab); "
+                                  "not a failure"},
+                         args, ev, "hunt")
+        ev.assert_unknown("候选集非空",
+                          "filter=%r eh=%s syms=%d" % (args.filter, args.eh, ev_syms))
         return _emit({"verb": "hunt", "elf": e.path, "candidates": 0,
                       "error": "no candidates"}, args, ev, "hunt")
 
