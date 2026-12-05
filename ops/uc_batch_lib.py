@@ -237,14 +237,16 @@ def apply_relocs(uc, e):
     try:
         want = {}       # name -> stub_addr
         next_stub = [0]
-        # 先把地址算完再批量写，避免每条 mem_write 都是一次 ctypes 往返
-        writes = []
+        # 边算地址边把相邻的 8 字节槽拼进同一个 buffer：一次 mem_write 覆盖
+        # 一整段连续槽。纯 mem_write 仍是 build_uc 的主要成本（约占一半），
+        # 而 reloc 槽有 45% 落在相邻位置，拼起来能省掉近一半 ctypes 往返。
+        cur_off = None
+        buf = bytearray()
+        runs = []
         for off, kind, val, nm in reloc_plan(e):
             if kind == "rel":
-                writes.append((off, struct.pack("<Q", val)))
                 res["relative"] += 1
             elif kind == "int":
-                writes.append((off, struct.pack("<Q", val)))
                 res["internal"] += 1
             else:
                 a = want.get(nm)
@@ -253,9 +255,18 @@ def apply_relocs(uc, e):
                     next_stub[0] += 1
                     want[nm] = a
                     res["stubs"][a] = nm
-                writes.append((off, struct.pack("<Q", a)))
+                val = a
                 res["extern"] += 1
-        for off, blob in writes:
+            if cur_off is not None and off == cur_off + len(buf):
+                buf.extend(struct.pack("<Q", val))
+            else:
+                if cur_off is not None:
+                    runs.append((cur_off, bytes(buf)))
+                cur_off = off
+                buf = bytearray(struct.pack("<Q", val))
+        if cur_off is not None:
+            runs.append((cur_off, bytes(buf)))
+        for off, blob in runs:
             uc.mem_write(off, blob)
     except Exception as ex:
         res["errors"].append("%s: %s" % (type(ex).__name__, str(ex)[:120]))
