@@ -55,6 +55,37 @@ python ops/cli_backends.py selfcheck                  # 注册表 vs 驱动源�
 `--envelope` 给出 pass/partial/fail 判据。同一次 `sturb` 调用走 MCP **2.51 秒**，
 而手工比参数、处理输出编码、解析 JSON 通常要 5-10 轮工具调用。
 
+**`stack_list({})` 的 `note` 字段是血泪教训，别跳过它。** 每个后端的坑都写在里面，
+下面是最容易踩的几条（2026-12-06 实测抄录）：
+
+- `cli-idalib`：**所有动词先 stage_copy**，因为 IDA MCP 占着样本时 idalib 打不开；
+  写动词默认 dry-run，必须 `--apply` 才落盘。
+- `cli-triage`：`floss` 的 vivisect 后端**非确定性崩溃**（同一 notepad.exe 连跑三次
+  → `0xC0000005` / 0 / 0），已内置 `--retries 3`，全崩才算 unknown；
+  `floss` 的 `--only` 必须写在 sample **之后**（`nargs='+'` 会吞掉路径）；
+  `de4dot` 对非 .NET 会抛异常且 rc 是 4e9 级无符号，应判 `applicable=false`；
+  `capa` 对本机样本常 0 命中，**0 命中是结论不是失败**。
+- `cli-kuna`：**不要打开项目**，SLEIGH 规格编进二进制；函数名不存在是
+  `rc=1 + 合法 JSON(unknown)`，不是失败；`strings` 默认 `--termination nul`，
+  否则 `.text` 机器码会混进字符串列表。
+- `cli-android`：`build` 产物**必然未签名**（apktool 不签名），`verify` 报
+  `applicable=false` 是结论；`adb devices` 空列表 = 模拟器没开，记 not-applicable；
+  `frida-ls-devices` 无设备时会**挂死**（实测 >60 s），硬超时 20 s 记 unknown。
+- `cli-jadx`：**CLI 层按产物判 verdict，不信 exit code**（84 class errors、exit 1、
+  却产出 5169 个文件）；`rename-variable` 用两遍法。
+- `cli-bn`：`xrefs` 与 `refs-from` **形状不对称**（前者给 `ReferenceSource`，
+  后者给裸 `int`）；~4 ms/函数（12.6 s 加载之后）。
+- `cli-jeb`：真反编译路径是 `decompileClass(sig, DecompilationContext)` +
+  `getDecompiledClassText(sig)`。
+- `cli-uc`：存在的理由是 **JEB 的 EEmulator 跑不了 arm64 的
+  `mrs xN, tpidr_el0`**（stack canary 序言），报 `eval() fails: untranslated
+  instruction @ <ea>`；系统 unicorn 能正确执行。它会自动把未重定位的 PLT 外部调用
+  （`br x17`）当返回 0，并自动补未映射读页。
+- `cli-angr`：必须用 `angr-venv` 解释器。
+
+**`stack_chain` 遇错即停**，适合「上一步的输出决定下一步参数」的场景。不要用它跑
+互不依赖的任务——那种情况应该并行调 `stack_call`。
+
 ### 0.3 样本库：不要用单个样本下结论
 
 ```powershell
@@ -86,14 +117,26 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
    见 `.gitignore`）。改动走「开分支 → 单独改 → gate 通过 → 合并」，
    gate 必须是**输出比对**，不是「没报错就算过」。
 
-### 0.5 现状（2026-12-06）
+### 0.5 现状（2026-12-06 04:25）
 
-- 样本库：`corpus/android/` 10 个 APK（80.5 MB，sha256 全通过）、
-  `corpus/native/arm64-v8a/` 29 个 .so、`corpus/windows/`（待拉）。
-  F-Droid 索引 5094 个应用，其中 **2996 个含 native code**（`plan` 可筛）。
-- `ops/` 56 个 .py / 1.25 MB；`uc-batch` 经过实测：`sweep --budget 40` **26.89 s → 0.77 s**，
+样本库已建成并压测过一轮：
+
+| 桶 | 数量 | 体积 | 校验 |
+|---|---|---|---|
+| `corpus/android/` APK | 60 | 490.5 MB | sha256 全通过 |
+| `corpus/windows/` PE | 5 | 497.1 MB | sha256 全通过 |
+| `corpus/native/arm64-v8a/` .so | 138 | 81.0 MB | 138/138 是 aarch64 |
+
+- 来源：F-Droid（清华 TUNA 镜像，5094 应用 / 2996 含 native code）+ 5 个公开 PE。
+  `corpus/manifest.json` 是真账（65 条），已纳入 git；二进制不入 git，靠它复现。
+- **压测结论见 [reports/sample-stress-findings.md](reports/sample-stress-findings.md)**：
+  138 个真实 .so 翻出 1 个真缺陷（空符号表被当成 error，已修 → `fix/hunt-empty-candidates`），
+  并证明 **`hunt` 的命中判据在本库上误报率 100%**（唯一 hit 来自 `mersenne_twister_engine`，
+  伪随机数被报成"藏着明文"）。`hunt` 的命中判据**尚未修**，用它的输出前先读那份报告。
+- `ops/` 56 个 .py / 1.25 MB；`uc-batch` 实测：`sweep --budget 40` **26.89 s → 0.77 s**，
   `build_uc` **635 ms → 3.4 ms**。
-- 已知未做：`corpus` 未纳入 git 白名单；`ultimate-reverse` skill 未提及本聚合器（§1 已补）。
+- 已知未做：`sturb` 未在全库压测；60 个 APK 的 dex/Java 侧未压测；
+  5 个 PE 未跑 triage；`hunt` 的"换 seed 跑两遍"可复现性检验未实现。
 
 ## 1. Code & documentation search: route it, never dump it
 
