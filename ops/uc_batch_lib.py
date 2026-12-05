@@ -102,6 +102,34 @@ def _fast_syms(elf):
     return syms, names
 
 
+def _fast_dynsym(elf):
+    """按索引顺序返回 .dynsym 的 [(name, st_value)]，不做类型过滤。
+
+    reloc_plan 要用 r_info_sym 直接索引到符号，所以这里必须保留全部条目
+    （含 st_name==0 的空名表项），顺序与 iter_symbols() 完全一致。
+    直读比 construct 快 63x（18261 符号 480ms -> 7.6ms）。
+    """
+    tab = elf.get_section_by_name(".dynsym")
+    if tab is None:
+        return []
+    link = tab["sh_link"]
+    strtab = elf.get_section(link) if link else None
+    sdata = strtab.data() if strtab is not None else b""
+    raw = tab.data()
+    out = []
+    for i in range(len(raw) // SYM_SZ):
+        st_name, _info, _oth, _shndx, st_value, _sz = \
+            struct.unpack_from("<IBBHQQ", raw, i * SYM_SZ)
+        if st_name == 0:
+            out.append(("", st_value))
+            continue
+        end = sdata.find(b"\x00", st_name)
+        if end < 0:
+            end = len(sdata)
+        out.append((sdata[st_name:end].decode("utf-8", "replace"), st_value))
+    return out
+
+
 class Elf(object):
     def __init__(self, path):
         self.path = path
@@ -217,9 +245,10 @@ def reloc_plan(e):
         return cached
     plan = []
     try:
-        dyn = e.elf.get_section_by_name(".dynsym")
-        if dyn is not None:
-            syms = [s for s in dyn.iter_symbols()]
+        # 符号表直读：这里要用 r_info_sym 按索引取 (name, st_value)，
+        # pyelftools 的 iter_symbols 在 18k 符号上要 480 ms，直读 7.6 ms。
+        syms = _fast_dynsym(e.elf)
+        if syms:
             for sname, types in ((".rela.plt", (R_AARCH64_JUMP_SLOT,)),
                                  (".rela.dyn", (R_AARCH64_JUMP_SLOT,
                                                 R_AARCH64_GLOB_DAT,
@@ -242,8 +271,7 @@ def reloc_plan(e):
                     nm = ""
                     stval = 0
                     if 0 <= idx < len(syms):
-                        nm = syms[idx].name or ""
-                        stval = syms[idx]["st_value"]
+                        nm, stval = syms[idx]
                     if stval:
                         plan.append((off, "int", stval, None))
                     elif nm:
