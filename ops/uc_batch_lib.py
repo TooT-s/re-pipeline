@@ -908,12 +908,11 @@ def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
         slots = {}
         insns = []
         cnt = 0
-        for ii in md.disasm(blob, a):
+        for (_ia, _isz, m, op_str) in md.disasm_lite(blob, a):
             cnt += 1
             if cnt > max_insn:
                 break
-            m = ii.mnemonic
-            ops = [o.strip() for o in ii.op_str.split(",")]
+            ops = [o.strip() for o in op_str.split(",")]
             insns.append((m, ops))
             if m in ("mov", "movz") and len(ops) == 2 and ops[1].startswith("#"):
                 try:
@@ -923,7 +922,7 @@ def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
                 continue
             if m in ("sturb", "strb", "restrb") and len(ops) >= 2:
                 src = ops[0]
-                mem = ii.op_str[ii.op_str.find("["):]
+                mem = op_str[op_str.find("["):]
                 if "#" not in mem:
                     continue
                 try:
