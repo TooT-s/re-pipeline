@@ -967,11 +967,106 @@ _STURB_WORDS = (
 )
 
 
+_STURB_VOWELS = frozenset("aeiouAEIOU")
+
+# 加密常量里高频、自然文本里低频的字节。用来把 'mmm$]ee]b[Wf_i$Yec'、
+# 'sv;;;:///////~~~~~' 这类「全可打印但明显不是人写的」串滤掉。
+_STURB_NOISE = frozenset("{}[]$~^|\\`")
+
+# URL 方案名：'https://' 'oss://' 'ftp://' … 但不含 ';;;://///'。
+_STURB_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{1,15}://")
+
+
+def _sturb_words(s):
+    """切出「像词」的字母块（>=2 字母且含元音）。
+
+    这是区分「人写的文本」与「全可打印但无意义的查表数据」的关键：
+    'pppqqqrrrsssttt...' 切出 0 个，'SELECT password FROM' 切出 4 个。
+    """
+    cur, out = [], []
+    for c in s:
+        if c.isalpha():
+            cur.append(c)
+        else:
+            if len(cur) >= 2:
+                out.append("".join(cur))
+            cur = []
+    if len(cur) >= 2:
+        out.append("".join(cur))
+    return [w for w in out if any(c in _STURB_VOWELS for c in w)]
+
+
+def _sturb_monotone(s):
+    """最长单调方向占全串比例。常量表（'pppqqqrrr'、'0123456'）接近 1.0。"""
+    n = len(s)
+    if n < 4:
+        return 0.0
+    up = dn = 0
+    for i in range(1, n):
+        if s[i] >= s[i - 1]:
+            up += 1
+        if s[i] <= s[i - 1]:
+            dn += 1
+    return max(up, dn) / (n - 1)
+
+
+def _sturb_vowel(s):
+    letters = [c for c in s if c.isalpha()]
+    if not letters:
+        return 0.0
+    return sum(1 for c in letters if c in _STURB_VOWELS) / len(letters)
+
+
 def _sturb_score(s):
+    """命中分：旧词表 + 语言结构 + URL 方案（任一成立即算真串）。
+
+    演进（每一轮都推翻了上一轮，见 tmp/calib_sturb[1-9].py 与
+    tmp/gate_sturb_golden.py）：
+      R1 ratio>=0.95                 -> 309/516 负样本通过（minlen=4，错集合）
+      R2 H>=2.5                      -> 39/516（top40 有偏样本上看似 0）
+      R3 n>=8 & H>=2.5 & alpha>=0.9  -> 5/516，但那 5 条全是常量表
+      R4 nwords>=2 & vowel & mono    -> 0/516，但只 3 条阳性
+      R5 扩到 25 条阳性              -> 结构判据 22/25，仍 0 误报
+      R6 补 '://' 与 TLD             -> 24/25，0/516 —— 但集合仍是 minlen=4
+      R7 按生产 minlen={8,12} 重取  -> 发现标定集合与生产集合不同
+      R8 按生产语义 max-over-deltas  -> 误报 11.2%/15.3%（真实水平）
+      R9 加 clean（解码无 \\x00）    -> 误报 0.9%/1.5%
+      R10 金标准（libsaasCorePlayer 7 条人工确认串）暴露 TLD 子句过宽：
+          'aliyuncs.com' / '.aliyuncs.com/' 这类片段被当成命中，
+          且 'sv;;;://////~~~' 靠 '://' 也能过 -> 改成「方案名 + 词长/噪声比」
+
+    clean 是**必要条件**：`_sturb_decode` 把非可打印字节变成 '\\x00'，
+    结果含 \\x00 就说明这个 delta 解不全（猜错 delta，或原文不是纯 ASCII）。
+
+    只保留旧词表当唯一判据时（实测 25 条真实形态里漏 21 条）：
+    'SELECT password FROM ...'、'http://...'、'/data/data/...'、
+    'C:\\Program Files\\...'、hex 密钥、JWT、JSON、XML、日志行全部漏。
+
+    已知仍漏：'Forbidden' 这类单单词 —— 与常量表在本判据下不可分，
+    刻意接受漏判，因为误报代价更高（会让人去追不存在的明文）。
+    """
+    if "\x00" in s:          # 解不全，不是明文
+        return 0
     low = " " + s.lower() + " "
+    # A 旧词表（保留原行为，不回归）
     n = sum(low.count(w) for w in _STURB_WORDS)
     if "https://" in low:
         n += 4
+    if n >= 3:
+        return n
+    # B URL 方案名（'https://' / 'oss://' …），排除 ';;;://///' 这类填充
+    if _STURB_SCHEME.search(s):
+        return max(n, 3)
+    # C 语言结构：>=2 个含元音的字母块 + 至少一个 >=4 字母的块
+    #   + 噪声字节 <=12% + 元音比在自然语言区间 + 非单调表
+    words = _sturb_words(s)
+    if len(words) >= 2:
+        longest = max(len(w) for w in words)
+        noise = sum(1 for c in s if c in _STURB_NOISE) / len(s)
+        if (longest >= 4 and noise <= 0.12
+                and 0.20 <= _sturb_vowel(s) <= 0.55
+                and _sturb_monotone(s) <= 0.75):
+            return max(n, 3)
     return n
 
 
