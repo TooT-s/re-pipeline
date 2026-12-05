@@ -1,0 +1,919 @@
+# -*- coding: utf-8 -*-
+"""uc-batch 的可复用核心：Elf 解析 + unicorn arm64 模拟 + 抽串。
+
+由 ops/uc-batch.py（文件名带连字符，不可 import）与本模块共享同一份实现。
+外部用法：from uc_batch_lib import Elf, emulate
+"""
+from __future__ import print_function
+
+import argparse
+import io
+import json
+import os
+import re
+import struct
+import sys
+import traceback
+
+try:
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+except ImportError:
+    Cs = None
+
+try:
+    from elftools.elf.elffile import ELFFile
+except ImportError:
+    ELFFile = None
+
+from unicorn import (
+    Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_MEM_WRITE,
+    UC_HOOK_MEM_READ_UNMAPPED, UC_HOOK_MEM_WRITE_UNMAPPED,
+    UC_HOOK_MEM_FETCH_UNMAPPED, UC_PROT_ALL, UcError,
+    UC_ERR_READ_UNMAPPED, UC_ERR_WRITE_UNMAPPED, UC_ERR_FETCH_UNMAPPED)
+from unicorn.arm64_const import (
+    UC_ARM64_REG_PC, UC_ARM64_REG_SP, UC_ARM64_REG_LR,
+    UC_ARM64_REG_TPIDR_EL0, UC_ARM64_REG_X0,
+    UC_ARM64_REG_X1, UC_ARM64_REG_X2, UC_ARM64_REG_X3,
+    UC_ARM64_REG_X4, UC_ARM64_REG_X5, UC_ARM64_REG_X6,
+    UC_ARM64_REG_X7, UC_ARM64_REG_X8)
+
+PAGE = 0x1000
+SENTINEL = 0x9000000
+STACK_BASE = 0x7E000000
+STACK_SIZE = 0x200000
+TLS_BASE = 0x6000000
+SCRATCH = 0x12000000
+SCRATCH_SIZE = 0x200000
+CANARY = 0x5A5A1234DEADBEEF
+STUB_BASE = 0x40000000      # 导入函数桩页
+STUB_STRIDE = 8             # 每个桩 8 字节
+HEAP_BASE = 0x30000000      # 简易堆（malloc 用）
+HEAP_SIZE = 0x400000
+
+
+
+def align_down(v, a=PAGE):
+    return v & ~(a - 1)
+
+
+def align_up(v, a=PAGE):
+    return (v + a - 1) & ~(a - 1)
+
+
+class Elf(object):
+    def __init__(self, path):
+        self.path = path
+        self.fp = io.open(path, "rb")
+        self.elf = ELFFile(self.fp)
+        self.machine = str(self.elf["e_machine"])
+        self.segs = []
+        for seg in self.elf.iter_segments():
+            if seg["p_type"] != "PT_LOAD":
+                continue
+            self.segs.append((seg["p_vaddr"], int(seg["p_memsz"]),
+                              seg["p_flags"], seg.data()))
+        self.syms = {}
+        self.addrs = []
+        self._eh = None
+        self.names = {}
+        for sname in (".symtab", ".dynsym"):
+            tab = self.elf.get_section_by_name(sname)
+            if tab is None:
+                continue
+            for s in tab.iter_symbols():
+                t = s["st_info"]["type"]
+                if t not in ("STT_FUNC", "STT_GNU_IFUNC"):
+                    continue
+                if s["st_value"] == 0 or not s.name:
+                    continue
+                if s.name in self.syms:
+                    continue
+                self.syms[s.name] = s["st_value"]
+                self.names.setdefault(s["st_value"], s.name)
+
+    def recover_eh(self):
+        """.eh_frame_hdr 的二分查找表 -> 全部函数起点（含被 strip 的静态函数）。"""
+        if self._eh is not None:
+            return self._eh
+        self._eh = []
+        try:
+            sec = ELFFile(io.open(self.path, "rb")).get_section_by_name(
+                ".eh_frame_hdr")
+            if sec is None:
+                return self._eh
+            data = sec.data()
+            if len(data) < 12 or data[0] != 1:
+                return self._eh
+            base = sec["sh_addr"]
+            cnt = struct.unpack_from("<I", data, 8)[0]
+            if cnt == 0 or cnt > 200000:
+                return self._eh
+            off = 12
+            out = []
+            for _ in range(cnt):
+                if off + 8 > len(data):
+                    break
+                a, _b = struct.unpack_from("<ii", data, off)
+                out.append(base + a)
+                off += 8
+            self._eh = sorted(set(out))
+        except Exception:
+            pass
+        return self._eh
+
+    def readable(self):
+        return "AARCH64" in self.machine.upper() or "ARM64" in self.machine.upper()
+
+    def loadmap(self):
+        """[(file_off_lo, file_off_hi, vaddr)]，只取 PT_LOAD。"""
+        if getattr(self, "_loadmap", None) is not None:
+            return self._loadmap
+        out = []
+        for seg in self.elf.iter_segments():
+            if seg["p_type"] != "PT_LOAD":
+                continue
+            out.append((seg["p_offset"], seg["p_offset"] + seg["p_filesz"],
+                        seg["p_vaddr"]))
+        self._loadmap = out
+        return out
+
+    def off2va(self, off):
+        for lo, hi, va in self.loadmap():
+            if lo <= off < hi:
+                return va + (off - lo)
+        return None
+
+    def read_at(self, vaddr, n):
+        """按 vaddr 读 n 字节（只覆盖文件里有内容的部分）。"""
+        for lo, hi, va in self.loadmap():
+            if va <= vaddr < va + (hi - lo):
+                self.fp.seek(lo + (vaddr - va))
+                return self.fp.read(min(n, va + (hi - lo) - vaddr))
+        return None
+
+
+# ── 重定位与导入桩 ────────────────────────────────────────────────────
+R_AARCH64_JUMP_SLOT = 1026
+R_AARCH64_GLOB_DAT = 1025
+R_AARCH64_RELATIVE = 1027
+R_AARCH64_ABS64 = 257
+
+# 需要真实语义的导入；不在表里的桩一律 x0=0 后 ret
+_STUB_IMPL = ("memcpy", "memmove", "memset", "strlen", "strnlen", "strcmp",
+              "strncmp", "strcpy", "strncpy", "strcat", "strncat", "strchr",
+              "strrchr", "strstr", "memcmp", "malloc", "calloc", "realloc",
+              "free", "abort", "pthread_mutex_lock", "pthread_mutex_unlock",
+              "pthread_mutex_init", "pthread_mutex_destroy", "pthread_once",
+              "pthread_cond_wait", "pthread_cond_signal", "pthread_cond_broadcast",
+              "__cxa_guard_acquire", "__cxa_guard_release", "__cxa_atexit",
+              "__stack_chk_fail", "gettimeofday", "clock_gettime", "time",
+              "usleep", "sleep", "srand", "rand", "atoi", "atol")
+
+
+def apply_relocs(uc, e):
+    """把 .rela.plt/.rela.dyn 写回内存；内部符号直接落真地址，外部符号分桩。
+
+    返回 {"internal","relative","extern","stubs":{stub_addr: name},"errors":[]}
+    """
+    res = {"internal": 0, "relative": 0, "extern": 0,
+           "stubs": {}, "errors": []}
+    try:
+        dyn = e.elf.get_section_by_name(".dynsym")
+        if dyn is None:
+            return res
+        syms = [s for s in dyn.iter_symbols()]
+        want = {}       # name -> stub_addr
+        next_stub = [0]
+
+        def stub_for(name):
+            if name in want:
+                return want[name]
+            a = STUB_BASE + next_stub[0] * STUB_STRIDE
+            next_stub[0] += 1
+            want[name] = a
+            res["stubs"][a] = name
+            return a
+
+        for sname, types in ((".rela.plt", (R_AARCH64_JUMP_SLOT,)),
+                             (".rela.dyn", (R_AARCH64_JUMP_SLOT,
+                                            R_AARCH64_GLOB_DAT,
+                                            R_AARCH64_RELATIVE,
+                                            R_AARCH64_ABS64))):
+            sec = e.elf.get_section_by_name(sname)
+            if sec is None:
+                continue
+            for r in sec.iter_relocations():
+                t = r["r_info_type"]
+                if t not in types:
+                    continue
+                off = r["r_offset"]
+                if t == R_AARCH64_RELATIVE:
+                    val = r["r_addend"]
+                    if val:
+                        uc.mem_write(off, struct.pack("<Q", val))
+                        res["relative"] += 1
+                    continue
+                idx = r["r_info_sym"]
+                nm = ""
+                stval = 0
+                if 0 <= idx < len(syms):
+                    nm = syms[idx].name or ""
+                    stval = syms[idx]["st_value"]
+                if stval:
+                    uc.mem_write(off, struct.pack("<Q", stval))
+                    res["internal"] += 1
+                else:
+                    if not nm:
+                        continue
+                    uc.mem_write(off, struct.pack("<Q", stub_for(nm)))
+                    res["extern"] += 1
+    except Exception as ex:
+        res["errors"].append("%s: %s" % (type(ex).__name__, str(ex)[:120]))
+    return res
+
+
+def install_stubs(uc, stubs, heap=None):
+    """给每个导入桩装 hook：常用 libc 给真实语义，其余 x0=0 后 PC+4。"""
+    if not stubs:
+        return None
+    if heap is None:
+        heap = {"cur": HEAP_BASE, "end": HEAP_BASE + HEAP_SIZE}
+
+    # 桩体：默认 x0=0, ret。先统一写 ret，hook 里再覆盖返回值。
+    lo = min(stubs)
+    hi = max(stubs) + STUB_STRIDE
+    try:
+        uc.mem_map(lo & ~0xFFF, ((hi - lo) + 0x1FFF) & ~0xFFF, UC_PROT_ALL)
+    except UcError:
+        pass
+    for a in stubs:
+        uc.mem_write(a, b"\xc0\x03\x5f\xd6")     # ret
+
+    def _r64(addr, n=8):
+        try:
+            return int.from_bytes(uc.mem_read(addr, n), "little")
+        except UcError:
+            return 0
+
+    def _w64(addr, v):
+        try:
+            uc.mem_write(addr, struct.pack("<Q", v & 0xFFFFFFFFFFFFFFFF))
+        except UcError:
+            pass
+
+    def _cstr(addr, cap=4096):
+        try:
+            b = bytes(uc.mem_read(addr, cap))
+        except UcError:
+            return b""
+        i = b.find(b"\x00")
+        return b if i < 0 else b[:i]
+
+    # FFmpeg AMF: AVHMACType -> hashlib 名
+    _HMAC_TYPES = {0: "md5", 1: "sha1", 2: "sha224",
+                   3: "sha256", 4: "sha384", 5: "sha512"}
+    _HMAC = {}          # ctxptr -> {"type": int, "key": bytes, "buf": bytearray}
+    _hmac_next = [HEAP_BASE + HEAP_SIZE - 0x4000]
+
+    def _hmac_alloc(typ):
+        import hashlib
+        if int(typ) not in _HMAC_TYPES:
+            return 0
+        p = _hmac_next[0]
+        _hmac_next[0] += 0x100
+        _HMAC[p] = {"type": int(typ), "key": b"", "buf": bytearray()}
+        _ = hashlib            # 只为确认依赖可用
+        return p
+
+    def _hmac_init(ptr, key):
+        st = _HMAC.get(ptr)
+        if st is None:
+            return -1
+        st["key"] = key
+        st["buf"] = bytearray()
+        return 0
+
+    def _hmac_update(ptr, data):
+        st = _HMAC.get(ptr)
+        if st is not None:
+            st["buf"].extend(data)
+
+    def _hmac_final(ptr):
+        import hashlib
+        import hmac as _h
+        st = _HMAC.get(ptr)
+        if st is None:
+            return None
+        algo = _HMAC_TYPES.get(st["type"])
+        if not algo:
+            return None
+        return _h.new(st["key"], bytes(st["buf"]), algo).digest()
+
+    def hook(uc_, address, size, ud):
+        name = stubs.get(address) or ""
+        x = [uc_.reg_read(UC_ARM64_REG_X0 + i) for i in range(8)]
+        ret = 0
+        try:
+            if name in ("memcpy", "memmove"):
+                n = x[2]
+                if n and n < 0x1000000:
+                    data = bytes(uc_.mem_read(x[1], n))
+                    uc_.mem_write(x[0], data)
+                ret = x[0]
+            elif name == "memset":
+                n = x[2]
+                if n and n < 0x1000000:
+                    uc_.mem_write(x[0], bytes([x[1] & 0xFF]) * n)
+                ret = x[0]
+            elif name == "strlen":
+                ret = len(_cstr(x[0]))
+            elif name == "strnlen":
+                ret = min(len(_cstr(x[0], x[1])), x[1])
+            elif name in ("strcmp", "strncmp"):
+                a, b = _cstr(x[0]), _cstr(x[1])
+                if name == "strncmp":
+                    a, b = a[:x[2]], b[:x[2]]
+                ret = 0 if a == b else (1 if a > b else -1)
+            elif name == "memcmp":
+                n = x[2]
+                a = bytes(uc_.mem_read(x[0], n)) if n else b""
+                b = bytes(uc_.mem_read(x[1], n)) if n else b""
+                ret = 0 if a == b else (1 if a > b else -1)
+            elif name in ("strcpy", "strncpy"):
+                s = _cstr(x[1])
+                if name == "strncpy":
+                    s = s[:x[2]].ljust(x[2], b"\x00")
+                else:
+                    s = s + b"\x00"
+                uc_.mem_write(x[0], s)
+                ret = x[0]
+            elif name in ("strcat", "strncat"):
+                dst = _cstr(x[0])
+                src = _cstr(x[1])
+                if name == "strncat":
+                    src = src[:x[2]]
+                s = dst + src + b"\x00"
+                uc_.mem_write(x[0], s)
+                ret = x[0]
+            elif name in ("strchr", "strrchr"):
+                s = _cstr(x[0])
+                ch = x[1] & 0xFF
+                i = s.find(bytes([ch])) if name == "strchr" else s.rfind(bytes([ch]))
+                ret = (x[0] + i) if i >= 0 else 0
+            elif name == "strstr":
+                a, b = _cstr(x[0]), _cstr(x[1])
+                i = a.find(b)
+                ret = (x[0] + i) if i >= 0 else 0
+            elif name == "malloc":
+                n = (x[0] + 15) & ~15
+                if heap["cur"] + n < heap["end"]:
+                    ret = heap["cur"]
+                    heap["cur"] += n
+                    try:
+                        uc_.mem_write(ret, b"\x00" * min(n, 4096))
+                    except UcError:
+                        pass
+            elif name == "calloc":
+                n = ((x[0] * x[1]) + 15) & ~15
+                if heap["cur"] + n < heap["end"]:
+                    ret = heap["cur"]
+                    heap["cur"] += n
+            elif name == "realloc":
+                n = (x[1] + 15) & ~15
+                if heap["cur"] + n < heap["end"]:
+                    ret = heap["cur"]
+                    if x[0] and x[1]:
+                        try:
+                            uc_.mem_write(ret, bytes(uc_.mem_read(x[0], x[1])))
+                        except UcError:
+                            pass
+                    heap["cur"] += n
+            elif name == "__cxa_guard_acquire":
+                ret = 0          # 0 = 已初始化，跳过
+            elif name in ("pthread_mutex_lock", "pthread_mutex_unlock",
+                          "pthread_mutex_init", "pthread_mutex_destroy",
+                          "pthread_cond_signal", "pthread_cond_broadcast"):
+                ret = 0
+            elif name == "atoi":
+                try:
+                    ret = int(_cstr(x[0]).decode("ascii", "ignore").strip() or 0)
+                except Exception:
+                    ret = 0
+            elif name == "atol":
+                try:
+                    ret = int(_cstr(x[0]).decode("ascii", "ignore").strip() or 0)
+                except Exception:
+                    ret = 0
+            elif name == "time":
+                ret = 1700000000
+                if x[0]:
+                    _w64(x[0], ret)
+            elif name == "gettimeofday":
+                if x[0]:
+                    _w64(x[0], 1700000000)
+                    _w64(x[0] + 8, 0)
+                ret = 0
+            elif name == "clock_gettime":
+                if x[1]:
+                    _w64(x[1], 1700000000)
+                    _w64(x[1] + 8, 0)
+                ret = 0
+            elif name == "av_base64_encode":
+                # (char *out, size_t out_size, const uint8_t *in, size_t in_size)
+                import base64 as _b64
+                n = x[3]
+                raw = bytes(uc_.mem_read(x[2], n)) if n else b""
+                enc = _b64.b64encode(raw)
+                if len(enc) < x[1]:
+                    uc_.mem_write(x[0], enc + b"\x00")
+                    ret = x[0]
+                else:
+                    ret = 0
+            elif name == "av_base64_decode":
+                # (uint8_t *out, const char *in, int out_size)
+                import base64 as _b64
+                s = _cstr(x[1]).strip()
+                s += b"=" * (-len(s) % 4)
+                try:
+                    raw = _b64.b64decode(s)
+                except Exception:
+                    raw = b""
+                if not raw:
+                    ret = -1
+                elif len(raw) > x[2]:
+                    ret = -1
+                else:
+                    uc_.mem_write(x[0], raw)
+                    ret = len(raw)
+            elif name == "av_hmac_alloc":
+                ret = _hmac_alloc(x[0])
+            elif name == "av_hmac_init":
+                ret = _hmac_init(x[0], bytes(uc_.mem_read(x[1], x[2])) if x[2] else b"")
+            elif name == "av_hmac_update":
+                if x[2]:
+                    _hmac_update(x[0], bytes(uc_.mem_read(x[1], x[2])))
+                ret = 0
+            elif name == "av_hmac_final":
+                d = _hmac_final(x[0])
+                if d is None:
+                    ret = 0
+                else:
+                    n = min(len(d), x[2])
+                    uc_.mem_write(x[1], d[:n])
+                    ret = n
+            elif name == "av_hmac_free":
+                _HMAC.pop(x[0], None)
+                ret = 0
+            else:
+                ret = 0
+        except UcError:
+            ret = 0
+        uc_.reg_write(UC_ARM64_REG_X0, ret)
+        # ret 指令已写好，无需改 PC
+        return True
+
+    return uc.hook_add(UC_HOOK_CODE, hook, begin=lo & ~0xFFF, end=hi)
+
+
+def build_uc(e, max_insn, trace_cap=0, on_string=None):
+    """建一个已映射好样本 + 栈 + TLS + 哨兵的 Uc。"""
+    uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    for base, size, flags, data in e.segs:
+        lo = align_down(base)
+        hi = align_up(base + size)
+        try:
+            uc.mem_map(lo, hi - lo, UC_PROT_ALL)
+        except UcError:
+            pass
+        if data:
+            try:
+                uc.mem_write(base, data)
+            except UcError:
+                pass
+    uc.mem_map(STACK_BASE, STACK_SIZE, UC_PROT_ALL)
+    uc.mem_map(TLS_BASE, 0x10000, UC_PROT_ALL)
+    uc.mem_map(SENTINEL, PAGE, UC_PROT_ALL)
+    try:
+        uc.mem_map(SCRATCH, SCRATCH_SIZE, UC_PROT_ALL)
+        uc.mem_write(SCRATCH, b"A" * 4096)
+    except UcError:
+        pass
+    # glibc 惯例：canary 在 tpidr_el0 + 0x28
+    uc.mem_write(TLS_BASE + 0x28, struct.pack("<Q", CANARY))
+    uc.reg_write(UC_ARM64_REG_TPIDR_EL0, TLS_BASE)
+    # 堆（malloc 桩用）
+    try:
+        uc.mem_map(HEAP_BASE, HEAP_SIZE, UC_PROT_ALL)
+    except UcError:
+        pass
+    # 重定位：外部/内部 PLT 槽 + RELATIVE 指针；外部函数装桩
+    try:
+        rel = apply_relocs(uc, e)
+        install_stubs(uc, rel.get("stubs") or {})
+        uc.reloc_stats = rel
+    except Exception as _ex:
+        uc.reloc_stats = {"error": str(_ex)[:120]}
+    return uc
+
+
+def fmt_addr(v):
+    try:
+        return "0x%x" % (int(v) & 0xFFFFFFFFFFFFFFFF)
+    except Exception:
+        return str(v)
+
+
+def printable_runs(buf, minlen=4):
+    """从字节里挑出 >=minlen 的可打印 ASCII 段。"""
+    out = []
+    cur = []
+    for b in bytearray(buf):
+        if 32 <= b < 127 or b in (9,):
+            cur.append(chr(b))
+        else:
+            if len(cur) >= minlen:
+                out.append("".join(cur))
+            cur = []
+    if len(cur) >= minlen:
+        out.append("".join(cur))
+    return out
+
+
+def emulate(e, addr, args, max_insn, trace_cap=0, extra_maps=None,
+             seeds=None, dumps=None, max_autopages=2048,
+             max_writes=600, live_cap=400):
+    """跑一个函数，返回结构化结果。"""
+    res = {"addr": fmt_addr(addr), "run": "ok", "insn": 0, "writes": [],
+           "trace": [], "strings": [], "returned": False}
+    live = set()
+    wcount = [0]
+    spin = {"last": None, "same": 0, "max_same": 0}
+    uc = build_uc(e, max_insn, trace_cap)
+    for mm in (extra_maps or []):
+        try:
+            lo = align_down(int(mm[0], 0))
+            hi = align_up(int(mm[0], 0) + int(mm[1], 0))
+            uc.mem_map(lo, hi - lo, UC_PROT_ALL)
+        except Exception:
+            pass
+    seeded = []
+    for sd in (seeds or []):
+        try:
+            k, v = sd.split(":", 1)
+            a0 = int(k, 0)
+            blob = bytes(bytearray.fromhex(v))
+            lo = align_down(a0)
+            hi = align_up(a0 + len(blob))
+            try:
+                uc.mem_map(lo, hi - lo, UC_PROT_ALL)
+            except Exception:
+                pass
+            uc.mem_write(a0, blob)
+            back = bytes(bytearray(uc.mem_read(a0, len(blob))))
+            seeded.append({"addr": fmt_addr(a0), "n": len(blob),
+                           "ok": back == blob})
+        except Exception as ex:
+            seeded.append({"spec": sd, "error": str(ex)[:80]})
+    res["seeded"] = seeded
+    _seed_bytes = []
+    for sd in (seeds or []):
+        try:
+            _seed_bytes.append(bytes(bytearray.fromhex(sd.split(":", 1)[1])))
+        except Exception:
+            pass
+    res["_seedblob"] = b"".join(_seed_bytes)
+    for i, v in enumerate(list(args or [])[:8]):
+        uc.reg_write(UC_ARM64_REG_X0 + i, int(v))
+    uc.reg_write(UC_ARM64_REG_SP, STACK_BASE + STACK_SIZE // 2)
+    uc.reg_write(UC_ARM64_REG_LR, SENTINEL)
+    uc.reg_write(UC_ARM64_REG_PC, addr)
+
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM) if (trace_cap and Cs) else None
+    cnt = [0]
+    stop = {"why": None, "autopages": 0}
+
+    # BR Rn 的编码：0xD61F0000 | (Rn << 5)
+    BR_MASK = 0xFFFFFC1F
+    BR_BASE = 0xD61F0000
+    RET_BASE = 0xD65F0000
+    ext_calls = {"n": 0, "targets": {}}
+
+    def on_code(uc_, address, size, _):
+        cnt[0] += 1
+        # 外部调用（PLT stub 的 `br x17`，GOT 未重定位 -> 目标 0）：
+        # 直接当作「返回 0」处理，否则会跳到地址 0 执行垃圾。
+        try:
+            w = struct.unpack("<I", bytes(bytearray(uc_.mem_read(address, 4))))[0]
+            # br xN  (0xD61F0000|Rn<<5) / ret xN (0xD65F0000|Rn<<5)
+            if (w & BR_MASK) in (BR_BASE, RET_BASE):
+                rn = (w >> 5) & 0x1F
+                if rn == 30:
+                    tgt = uc_.reg_read(UC_ARM64_REG_LR)
+                elif rn == 31:
+                    tgt = 0
+                else:
+                    tgt = uc_.reg_read(UC_ARM64_REG_X0 + rn)
+                # 目标是 0 / 极小值 = 未重定位的外部符号（PLT）或坏返回地址
+                if tgt < 0x10000:
+                    ext_calls["n"] += 1
+                    k = fmt_addr(tgt)
+                    ext_calls["targets"][k] = (
+                        ext_calls["targets"].get(k, 0) + 1)
+                    lr = uc_.reg_read(UC_ARM64_REG_LR)
+                    if lr < 0x10000 or lr == address:
+                        # 没有可用的返回地址 -> 视为函数整体返回
+                        stop["why"] = "extern-exit"
+                        uc_.emu_stop()
+                    else:
+                        uc_.reg_write(UC_ARM64_REG_X0, 0)
+                        uc_.reg_write(UC_ARM64_REG_PC, lr)
+                    return
+        except Exception:
+            pass
+        if md is not None and len(res["trace"]) < trace_cap:
+            try:
+                raw = bytes(bytearray(uc_.mem_read(address, size)))
+                asm = "?"
+                for ii in md.disasm(raw, address):
+                    asm = "%s %s" % (ii.mnemonic, ii.op_str)
+                    break
+                res["trace"].append({"ea": fmt_addr(address), "asm": asm})
+            except Exception:
+                pass
+        if cnt[0] > max_insn:
+            stop["why"] = "max-insn"
+            uc_.emu_stop()
+
+    def on_write(uc_, access, address, size, value, _):
+        wcount[0] += 1
+        if spin["last"] == address:
+            spin["same"] += 1
+            spin["max_same"] = max(spin["max_same"], spin["same"])
+        else:
+            spin["last"] = address
+            spin["same"] = 1
+        try:
+            raw = bytes(bytearray(uc_.mem_read(address, size)))
+            for run in printable_runs(raw):
+                if run not in live and len(live) < live_cap:
+                    live.add(run)
+        except Exception:
+            pass
+        if len(res["writes"]) < max_writes:
+            try:
+                raw = bytes(bytearray(uc_.mem_read(address, size)))
+                h = "".join("%02x" % b for b in raw)
+            except Exception:
+                h = ""
+            res["writes"].append({"a": fmt_addr(address), "n": size, "hex": h})
+
+    def autopage(uc_, access, address, size, value, _):
+        # 地址合理性：野指针（0 / 近 2^64）一律不补页，让 unicorn 正常报错。
+        # 不设这道闸时 align_down(0)=0 会映射 0 页，align_down 近 2^64 会回绕，
+        # 两者都能把 unicorn 内部结构踩掉 —— 表现为间歇性 0xC0000005，Python 接不住。
+        if address < 0x10000 or address >= 0xF0000000:
+            stop["wild_pages"] = stop.get("wild_pages", 0) + 1
+            return False
+        if stop["autopages"] >= max_autopages:
+            # 到顶：不再补页，让 unicorn 报 UNMAPPED。
+            # 无上限时一个长循环函数能吃几万页，sweep 跑几百个候选就硬崩。
+            return False
+        lo = align_down(address)
+        try:
+            uc_.mem_map(lo, PAGE, UC_PROT_ALL)
+            stop["autopages"] += 1
+            return True
+        except UcError:
+            return False
+
+    handles = [uc.hook_add(UC_HOOK_CODE, on_code),
+               uc.hook_add(UC_HOOK_MEM_WRITE, on_write),
+               uc.hook_add(UC_HOOK_MEM_READ_UNMAPPED, autopage),
+               uc.hook_add(UC_HOOK_MEM_WRITE_UNMAPPED, autopage),
+               uc.hook_add(UC_HOOK_MEM_FETCH_UNMAPPED, autopage)]
+
+    try:
+        uc.emu_start(addr, SENTINEL, count=max_insn)
+    except UcError as ex:
+        res["run"] = "FAIL:%s" % ex
+    if stop["why"]:
+        res["run"] = "STOP:" + stop["why"]
+    res["insn"] = cnt[0]
+    res["ext_calls"] = ext_calls["n"]
+    res["autopages"] = stop["autopages"]
+    if stop.get("wild_pages"):
+        res["wild_pages"] = stop["wild_pages"]
+    res["write_count"] = wcount[0]
+    res["max_same_addr"] = spin["max_same"]
+    try:
+        pc = uc.reg_read(UC_ARM64_REG_PC)
+        res["pc"] = fmt_addr(pc)
+        res["returned"] = (pc == SENTINEL)
+        res["x0"] = fmt_addr(uc.reg_read(UC_ARM64_REG_X0))
+    except Exception:
+        pass
+
+    # 跑完后导出指定区间（--dump ADDR:LEN）
+    dumped = []
+    for spec in (dumps or []):
+        try:
+            k, v = spec.split(":", 1)
+            a0 = int(k, 0)
+            n0 = int(v, 0)
+            raw = bytes(bytearray(uc.mem_read(a0, n0)))
+            dumped.append({"addr": fmt_addr(a0), "n": n0,
+                           "hex": "".join("%02x" % b for b in raw),
+                           "ascii": "".join(
+                               chr(b) if 32 <= b < 127 else "."
+                               for b in raw)})
+        except Exception as ex:
+            dumped.append({"spec": spec, "error": str(ex)[:80]})
+    if dumped:
+        res["dumps"] = dumped
+
+    # 从 x0 读疑似字符串
+    try:
+        p = uc.reg_read(UC_ARM64_REG_X0)
+        if p and p > 0x1000:
+            raw = bytes(bytearray(uc.mem_read(p, 256)))
+            cut = raw.split(b"\x00")[0]
+            if len(cut) >= 4 and all(32 <= c < 127 for c in cut):
+                res["x0_string"] = cut.decode("ascii", "replace")
+    except Exception:
+        pass
+
+    # 从内存写里挑可打印段（明细只留前 600 条，但 live 是全量的）
+    seen = set()
+    for s0 in sorted(live):
+        if s0 not in seen:
+            seen.add(s0)
+            res["strings"].append(s0)
+    for w in res["writes"]:
+        try:
+            raw = bytes(bytearray.fromhex(w["hex"]))
+        except Exception:
+            continue
+        for s in printable_runs(raw):
+            if s not in seen:
+                seen.add(s)
+                res["strings"].append(s)
+    res.pop("_seedblob", None)
+    # 解绑 hook：unicorn 在 C 侧保存回调引用，不显式 hook_del 的话
+    # 每个 emulate() 都会在进程里留下一个 Uc 的句柄链。
+    # sweep/hunt 跑几百个候选后累积成 0xC0000005（实测 budget>=240 必崩）。
+    try:
+        for h in handles:
+            uc.hook_del(h)
+    except Exception:
+        pass
+    return res
+
+
+
+
+# ── 逐字节 sturb 字符串混淆还原 ───────────────────────────────────────────
+# 形态（libsaasCorePlayer.so checkPlugin @0x14fa9c 实测）：
+#     mov   w21, #0x6d
+#     sturb w21, [x29, #-0xd8]
+#     mov   w10, #0x6c
+#     sturb w10, [x29, #-0xd7]
+# 运行期再整体 `-= K`。文件里没有任何明文字节，strings/grep 必然 0 命中，
+# IDA 显示的 qmemcpy 是它把这段模式识别后美化出来的，字节并不在文件里。
+
+_STURB_WORDS = (
+    " the ", " and ", " for ", " you ", " please ", " license ", " error ",
+    " https://", "http://", " not ", " with ", " this ", " that ", " from ",
+    " have ", " will ", " info ", " provide ", " correct ", " before ",
+    " more ", " visit ", " api ", " sdk ", " key ", " video ", " player ",
+    " failed ", " invalid ", " unsupported ", " missing ", " cannot ",
+    " unable ", " file ", " path ", " your ", " used ", " only ", " log ",
+    " track ", " aliyun ", " logstore ", " project ", " endpoint ",
+)
+
+
+def _sturb_score(s):
+    low = " " + s.lower() + " "
+    n = sum(low.count(w) for w in _STURB_WORDS)
+    if "https://" in low:
+        n += 4
+    return n
+
+
+def _sturb_decode(bs, delta):
+    out = []
+    for x in bs:
+        c = (x - delta) & 0x7F
+        out.append(chr(c) if 32 <= c < 127 else "\x00")
+    return "".join(out)
+
+
+def _sturb_runs(slots, minlen):
+    keys = sorted(slots)
+    out = []
+    cur = bytearray()
+    prev = None
+    for k in keys:
+        if prev is None or k == prev + 1:
+            cur.append(slots[k])
+        else:
+            if len(cur) >= minlen:
+                out.append(bytes(cur))
+            cur = bytearray([slots[k]])
+        prev = k
+    if len(cur) >= minlen:
+        out.append(bytes(cur))
+    return out
+
+
+def _sturb_deltas(insns):
+    """从 `ldrb` → `sub wN,wN,#K` 解密循环读位移量（确定性，不暴破）。"""
+    dels = []
+    recent_ldrb = False
+    for m, ops in insns:
+        if m in ("ldrb", "ldurb", "ldrsb"):
+            recent_ldrb = True
+            continue
+        if recent_ldrb and m in ("sub", "add", "subs", "adds") \
+                and len(ops) == 3 and ops[2].startswith("#"):
+            try:
+                k = int(ops[2].lstrip("#"), 0)
+            except Exception:
+                k = None
+            if k is not None and 0 < k < 64:
+                v = k if m.startswith("sub") else (256 - k) & 0x7F
+                if v not in dels:
+                    dels.append(v)
+            recent_ldrb = False
+            continue
+        if m in ("sturb", "strb", "restrb", "stur", "str"):
+            recent_ldrb = False
+    return dels
+
+
+def sturb_scan(e, minlen=12, cap_func=8192, max_insn=4000, min_score=3,
+               only_func=None):
+    """扫全库的 sturb 混淆串。
+
+    返回 {"funcs", "funcs_with_sturb", "n", "found":[{ea,off,n,score,delta,text}]}
+    """
+    starts = sorted(set(list(e.syms.values()) + list(e.recover_eh())))
+    if only_func is not None:
+        starts = [a for a in starts if int(a) == int(only_func)]
+    found = []
+    n_run = 0
+    for i, a in enumerate(starts):
+        nxt = starts[i + 1] if i + 1 < len(starts) else a + cap_func
+        size = min(nxt - a, cap_func)
+        if size < 16:
+            continue
+        try:
+            blob = e.read_at(a, size)
+        except Exception:
+            continue
+        regs = {}
+        slots = {}
+        insns = []
+        cnt = 0
+        for ii in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm(blob, a):
+            cnt += 1
+            if cnt > max_insn:
+                break
+            m = ii.mnemonic
+            ops = [o.strip() for o in ii.op_str.split(",")]
+            insns.append((m, ops))
+            if m in ("mov", "movz") and len(ops) == 2 and ops[1].startswith("#"):
+                try:
+                    regs[ops[0]] = int(ops[1].lstrip("#"), 0) & 0xFF
+                except Exception:
+                    pass
+                continue
+            if m in ("sturb", "strb", "restrb") and len(ops) >= 2:
+                src = ops[0]
+                mem = ii.op_str[ii.op_str.find("["):]
+                if "#" not in mem:
+                    continue
+                try:
+                    off = int(mem.split("#")[1].split("]")[0].strip(), 0)
+                except Exception:
+                    continue
+                if src in regs:
+                    slots[off] = regs[src]
+        if len(slots) < minlen:
+            continue
+        n_run += 1
+        dels = _sturb_deltas(insns)
+        cands = dels if dels else list(range(0, 26))
+        for raw in _sturb_runs(slots, minlen):
+            best = None
+            for d in cands:
+                t = _sturb_decode(raw, d)
+                sc = _sturb_score(t)
+                if best is None or sc > best[0]:
+                    best = (sc, d, t)
+            sc, d, txt = best
+            if sc >= min_score:
+                found.append({"ea": fmt_addr(a), "n": len(raw), "score": sc,
+                              "delta": d, "text": txt})
+    found.sort(key=lambda f: -f["score"])
+    return {"funcs": len(starts), "funcs_with_sturb": n_run,
+            "n": len(found), "found": found}
