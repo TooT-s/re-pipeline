@@ -141,11 +141,20 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
   2 个 minlen = 4 行）、138 库扫描面逐样本不变。
   诚实边界：**判据修好后 corpus 138 库上并没有多检出真串**（全库 n=2，两条都是同一误报串
   `OuSy[w_zavcx`）——逐字节 `sturb` 是对 `libsaasCorePlayer` 定向使用的手法，不是编译器共性。
-- `ops/` 56 个 .py / 1.25 MB；`uc-batch` 实测：`sweep --budget 40` **26.89 s → 0.77 s**，
-  `build_uc` **635 ms → 3.4 ms**。
+- `sturb` 的 **envelope 判据**也已修（→ `fix/sturb-verdict`，已合并）：原来 137/138 个库报
+  `verdict=fail` / `exit=1`，因为「解出至少 1 条字符串」对阴性样本恒 fail —— 而「这个库没有
+  这类混淆」是**正确结论**。现按前提分档：无槽位 / 无连续段 / 无 `ldrb->sub` 环 都判
+  `not_applicable`；有环但默认 delta 未命中判 `unknown`（partial/exit 2，诚实的不确定）；
+  加 `--sturb-exhaustive` 穷举 256 个 delta 仍 0 命中才降为 `not_applicable`（**证明不存在**）。
+  138 库分布：`fail/rc1` ×137 → **`pass/rc0` ×126 + `partial/rc2` ×12**；金标准仍 7/7。
+  三个量不要混：`funcs_with_sturb`（含零散槽位，历史指标，改了会让基线失效）、
+  `funcs_with_runs`（其中存在连续段的那部分，只有它进解码）、`n_delta`（有解密环，是嫌疑
+  不充分 —— 12 个 partial 穷举 256 delta 后真漏判 0 个，`ldrb->sub` 在 base64/CRC/哈希里遍地都是）。
+- `ops/` 49 个已注册 .py；`uc-batch` 实测：`sweep --budget 40` **26.89 s → 0.77 s**，
+  `build_uc` **635 ms → 3.4 ms**。已放弃的审计脚本收在 `ops/_abandoned/`（只入库 README）。
 - 已知未做：`sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默返回 `funcs=0/n=0`
-  （不报错也不 not_applicable，与 hunt 空符号表同源）；60 个 APK 的 dex/Java 侧未压测；
-  5 个 PE 只跑了 `die`；`hunt` 的"换 seed 跑两遍"可复现性检验未实现。
+  （本库 138 个里 0 例，是理论情形而非已观测缺陷）；60 个 APK 的 dex/Java 侧未压测；
+  5 个 PE 只跑了 `die`；`hunt` 的命中判据误报率 100% 未修、可复现性检验未实现。
 
 ## 1. Code & documentation search: route it, never dump it
 
