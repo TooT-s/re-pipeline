@@ -165,10 +165,121 @@ xor=0.1  cst=0.4  back=2  n=80  run=ok
    只有跑 138 个真实样本才能看出来。
 4. 压测脚本自己也要有判据，否则 114 条「异常」里 113 条是自己的 bug。
 
-### 待办
+---
+
+## 7. `sturb` 全库压测：判据修好了，但没有更多真串
+
+### 7.1 压测结果
+
+138 个样本 / 45.8 s / **函数总数 144381，其中带 sturb 模式 363（0.25%），
+还原出的字符串总数 n=0**。异常 63 条，全部同一形状「`with_sturb>0` 但 `n=0`」。
+
+先怀疑是判据问题。但绕开 score 直接看原始候选（`minlen=2, min_score=0`）
+得到的是 `'\x00\x00'` / `'Q\x00g\x00gQQQgQgQggggg'` / `'#\x00'` 这类，
+**score 全 0，是正确结论** —— 那 363 个「带 sturb 模式」是模式误报
+（`mov`+`sturb` 在真实编译器输出里极常见）。
+
+### 7.2 但确实存在一个真缺陷：词表白名单漏判
+
+`_sturb_score`（`ops/uc_batch_lib.py`）只数一份 44 词硬编码词表
+（`" the "` `" and "` `" https://"` `" aliyun "` `" logstore "` `" endpoint "` …，
+明显是针对阿里云 `libsaasCorePlayer` 调的）。
+
+**造阳性对照证明会漏**（`tmp/mk_sturb_pure.py`，纯 stdlib AArch64 编码器
++ 手写最小 ELF64 容器）：
+
+| 构造的明文 | 还原率 | 旧 score | 结果 |
+|---|---|---|---|
+| `https://api.example.com/v1/video/player` | 1.000 | 5 | 通过 |
+| `SELECT password FROM accounts WHERE uid=` | 1.000 | **1** | **被 min_score=3 丢弃** |
+| `read the token in your first file` | 1.000 | 3 | 侥幸通过 |
+
+三条都 100% 正确还原，差别只在词表里有没有那几个词。
+
+### 7.3 九轮标定，每轮都推翻了上一轮
+
+| 轮次 | 判据 | 结果 |
+|---|---|---|
+| R1 | printable ratio >= 0.95 | 309/516 负样本通过，判据废 |
+| R2 | 熵 H >= 2.5 | 39/516（在 top40 有偏样本上看似 0） |
+| R3 | n>=8 & H>=2.5 & alpha>=0.9 | 5/516，但那 5 条全是常量表 |
+| R4 | nwords>=2 & vowel & mono | 0/516，但只 3 条阳性 |
+| R5 | 扩到 25 条阳性 | 结构判据 22/25，仍 0 误报 |
+| R6 | 补 `://` 与 TLD | 24/25，0/516 —— **但集合仍是 minlen=4** |
+| R7 | 按生产 minlen={8,12} 重取 | 发现标定集合与生产集合**不是同一群** |
+| R8 | 按生产语义 max-over-deltas | 误报 **11.2% / 15.3%**（这才是真实水平） |
+| R9 | 加 clean（解码无 `\x00`） | 0.9% / 1.5% |
+| R10 | 金标准暴露 TLD 子句过宽 | 换成「方案名正则 + 词长/噪声比」，**0/351** |
+
+三个关键教训：
+
+1. **标定的集合必须与生产的集合相同**。R1-R6 用 `minlen=4` 收 run，
+   而生产默认 `minlen=12`、CLI 常用 8。长 run 是多个短 run 拼接的结果，
+   更容易偶然满足结构判据 —— 所以 516 条负样本**不代表**生产会遇到的集合。
+   这与 2026-12-05「阈值和坏掉的统计互相自洽」是同一类错误。
+2. **误报必须按生产的真实语义统计**。生产是遍历所有 delta 取最高分，
+   而我最初只挑一个「最优」delta 打分 → 得到虚假的 0.00%。
+3. **`clean` 是必要条件，不是判据**。`_sturb_decode` 把非可打印字节变成
+   `'\x00'`，结果含 `\x00` 就说明这个 delta 没解全。R1 判它无效，那是
+   在错集合上得出的结论。
+
+### 7.4 金标准：报告里人工确认过的 7 条
+
+`reports/saascoreplayer-crypto-sls.md` 第 10 节用 `tmp/sturb_deobf.py`
+人工确认了 `libsaasCorePlayer.so` 上 7 条 sturb 密文，并与 IDA 反编译的
+`src[i] -= K` 交叉验证了 delta。这是**唯一一组外部独立确认过的阳性**。
+
+| 函数 | delta | 长度 | 明文 |
+|---|---|---|---|
+| `0x14fa9c` | 5 | 142 | `Please provide correct license key before play…` |
+| `0x11a524` | 7 | 112 | `license authorization failed…` |
+| `0x11c388` | 3 | 112 | 同上（另一条路径） |
+| `0x1f6b78` | 2 | 83 | `https://videocloud.cn-hangzhou.dualstack.log.aliyuncs.com/logstores/newplayer/track` |
+| `0x1e0360` | 4 | 44 | `https://vod.cn-shanghai.aliyuncs.com/pooooo+` |
+| `0x2f2764` | 13 | 30 | `https://dns.alidns.com/resolve` |
+| `0x2f927c` | 2 | 61 | `https://alivc-player.oss-cn-shanghai.aliyuncs.com/playerTest/` |
+
+修后判据 **7/7 全部检出，delta 与长度逐条吻合**（`tmp/gate_sturb_golden.py`）。
+
+### 7.5 新判据与四段 gate
+
+任一条成立即算命中（必要条件：解码结果不含 `\x00`）：
+
+- **A** 旧词表 score >= 3 —— 保留原行为，不回归
+- **B** URL 方案名 `[A-Za-z][A-Za-z0-9+.\-]{1,15}://`（排除 `;;;://////` 这类填充）
+- **C** 语言结构：>=2 个含元音的字母块 + 至少一个 >=4 字母的块
+  + 噪声字节（`{}[]$~^|\``）<=12% + 元音比 0.20-0.55 + 单调性 <=0.75
+
+| gate | 内容 | 结果 |
+|---|---|---|
+| 1a | 自造 25 条真实形态 | 24/25（`Forbidden` 单单词刻意接受漏判） |
+| 1b | 金标准 7 条 | **7/7**，delta/长度逐条吻合，多报 3 条 |
+| 2 | 全库误报（minlen={8,12}，max-over-deltas，351 条） | **0** |
+| 3 | 138 库扫描面（funcs / with_sturb） | 逐样本相等 |
+
+### 7.6 诚实边界：修好判据并没有多检出真串
+
+全库仍是 **n=11**（`libsaasCorePlayer` 单库 7 条金标准 + 4 条可读片段），
+`corpus/native/arm64-v8a` 的 138 个 F-Droid 库里 **n 仍是 0**。
+
+这跟报告第 10 节的结论一致：逐字节 `sturb` 是**针对 `libsaasCorePlayer`
+定向使用**的混淆手法，不是编译器共性产物。修判据的价值不在「多挖到东西」，
+而在于**以后遇到同类样本时不会再漏** —— 而这一点只有靠阳性对照才能确认。
+
+### 7.7 仍未做
+
+- `sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默返回 `funcs=0/n=0`，
+  不报错也不 `not_applicable` —— 与 hunt 空符号表同源，尚未修。
+  双向对照的做法已经清楚：空符号表 → `assert_not_applicable`，
+  有符号但过滤后为空 → `assert_unknown`。
+
+---
+
+## 8. 待办（2026-12-06 更新）
 
 - `hunt` 命中判据加「换 seed 跑两遍」的可复现性检验（零成本阳性对照）。
-- `sturb` 同样压测：目前 `libsodium` 上 `funcs=841 / funcs_with_sturb=3 / n=0`，
-  还没有在全库上跑过。
+  目前 138 库误报率 100%，唯一 hit 来自 `mersenne_twister_engine`。
+- `sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默 `funcs=0/n=0`，需按
+  空符号表 / 过滤为空两种情况分别 `assert_not_applicable` / `assert_unknown`。
 - 60 个 APK 的 dex/Java 侧还没有压测（jadx / JEB）。
-- 5 个 PE 只有 `triage` 该跑，尚未跑。
+- 5 个 PE 只跑了 `die`，`capa`/`floss`/`yara`/`goresym` 尚未跑。
