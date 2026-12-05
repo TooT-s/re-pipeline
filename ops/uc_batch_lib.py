@@ -224,6 +224,63 @@ def reloc_plan(e):
     return plan
 
 
+def prepatched_segs(e):
+    """把 reloc 直接打进段数据副本，让 build_uc 只写一次段。
+
+    为什么值得：reloc 槽 100% 落在已加载段内（两样本实测 39833/37627 全是），
+    而每个 build 都要重新算地址、重新 pack、再 mem_write 16700+ 次——这些字节
+    对同一个 Elf 是恒定的，所以一次算好就能省掉整段写放大。
+    桩地址按 plan 首次出现顺序固定，与 apply_relocs 逐条分配的结果完全一致。
+
+    返回 (segs, stubs, stats) 并缓存在 e 上；任何一步失败就返回 None，
+    build_uc 回退到原来的 apply_relocs 路径。
+    """
+    cached = getattr(e, "_prepatched", None)
+    if cached is not None:
+        return cached if cached is not False else None
+    try:
+        plan = reloc_plan(e)
+        if not plan:
+            e._prepatched = False
+            return None
+        stats = {"internal": 0, "relative": 0, "extern": 0}
+        want = {}
+        stubs = {}
+        resolved = []
+        for off, kind, val, nm in plan:
+            if kind == "rel":
+                stats["relative"] += 1
+            elif kind == "int":
+                stats["internal"] += 1
+            else:
+                a = want.get(nm)
+                if a is None:
+                    a = STUB_BASE + len(want) * STUB_STRIDE
+                    want[nm] = a
+                    stubs[a] = nm
+                val = a
+                stats["extern"] += 1
+            resolved.append((off, val))
+        segs = [(b, s, f, bytearray(d)) for (b, s, f, d) in e.segs if d]
+        # 目标必须完整落在某个段内，否则回退（跨段/未映射无法预打）
+        for off, val in resolved:
+            packd = struct.pack("<Q", val)
+            for b, s, f, buf in segs:
+                if b <= off and off + 8 <= b + len(buf):
+                    o = off - b
+                    buf[o:o + 8] = packd
+                    break
+            else:
+                e._prepatched = False
+                return None
+        out = ([(b, s, f, bytes(buf)) for (b, s, f, buf) in segs], stubs, stats)
+        e._prepatched = out
+        return out
+    except Exception:
+        e._prepatched = False
+        return None
+
+
 def apply_relocs(uc, e):
     """把 .rela.plt/.rela.dyn 写回内存；内部符号直接落真地址，外部符号分桩。
 
@@ -519,7 +576,11 @@ def install_stubs(uc, stubs, heap=None):
 def build_uc(e, max_insn, trace_cap=0, on_string=None):
     """建一个已映射好样本 + 栈 + TLS + 哨兵的 Uc。"""
     uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
-    for base, size, flags, data in e.segs:
+    # 快路径：reloc 已预打进段数据，写段时一次到位，不再逐槽 mem_write。
+    # 慢路径（预打失败/目标越界）完全走原逻辑，行为不变。
+    pre = prepatched_segs(e)
+    segs = pre[0] if pre else e.segs
+    for base, size, flags, data in segs:
         lo = align_down(base)
         hi = align_up(base + size)
         try:
@@ -548,12 +609,19 @@ def build_uc(e, max_insn, trace_cap=0, on_string=None):
     except UcError:
         pass
     # 重定位：外部/内部 PLT 槽 + RELATIVE 指针；外部函数装桩
-    try:
-        rel = apply_relocs(uc, e)
-        install_stubs(uc, rel.get("stubs") or {})
-        uc.reloc_stats = rel
-    except Exception as _ex:
-        uc.reloc_stats = {"error": str(_ex)[:120]}
+    if pre:
+        try:
+            install_stubs(uc, pre[1])
+            uc.reloc_stats = dict(pre[2], stubs=pre[1], errors=[])
+        except Exception as _ex:
+            uc.reloc_stats = {"error": str(_ex)[:120]}
+    else:
+        try:
+            rel = apply_relocs(uc, e)
+            install_stubs(uc, rel.get("stubs") or {})
+            uc.reloc_stats = rel
+        except Exception as _ex:
+            uc.reloc_stats = {"error": str(_ex)[:120]}
     return uc
 
 
