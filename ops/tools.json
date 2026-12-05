@@ -1,0 +1,126 @@
+{
+  "_about": "证据壳的工具注册表。每行声明一个可执行文件的出处与证据强度,exec 动词据此自动打标,不必每次手写 authority/limitations。新增工具只加一行。",
+  "_authority_semantics": {
+    "original-files": "直接读了目标文件本身的字节",
+    "shipped-artifact": "读的是工具/编译器产出的副产品(反编译产物、规则库)",
+    "observed": "运行时观测",
+    "inferred": "推理,必须给理由"
+  },
+  "_path_base": "%USERPROFILE%",
+  "tools": {
+    "reaudit": {
+      "exe": "C:\\Users\\20484\\tools\\re-venv\\Scripts\\re-audit.exe",
+      "authority": "original-files",
+      "confidence": "observed",
+      "limitations": [
+        "启发式初筛:加固项/密钥/导出组件是候选,不是确认漏洞",
+        "不执行样本、不联网"
+      ]
+    },
+    "capa": {
+      "exe": "C:\\Users\\20484\\tools\\capa\\capa.exe",
+      "authority": "shipped-artifact",
+      "confidence": "observed",
+      "timeoutMs": 300000,
+      "limitations": [
+        "规则基于静态特征匹配,命中不等于恶意,漏报不等于没有",
+        "首跑约 27 s(加载内嵌规则),之后走缓存"
+      ]
+    },
+    "rabin2": {
+      "exe": "C:\\Users\\20484\\tools\\radare2\\radare2-6.2.4-w64\\bin\\rabin2.exe",
+      "authority": "original-files",
+      "confidence": "observed",
+      "limitations": [
+        "只读文件头,不证明运行时行为"
+      ]
+    },
+    "r2": {
+      "exe": "C:\\Users\\20484\\tools\\radare2\\radare2-6.2.4-w64\\bin\\r2.exe",
+      "authority": "shipped-artifact",
+      "confidence": "derived",
+      "limitations": [
+        "函数识别基于递归下降,xrefs 可能漏间接调用"
+      ]
+    },
+    "floss": {
+      "exe": "C:\\Users\\20484\\tools\\floss\\floss.exe",
+      "authority": "shipped-artifact",
+      "confidence": "derived",
+      "limitations": [
+        "栈字符串/tight/decoded 依赖仿真,仿真失败则静默少给"
+      ]
+    },
+    "goresym": {
+      "exe": "C:\\Users\\20484\\tools\\goresym\\GoReSym.exe",
+      "authority": "original-files",
+      "confidence": "observed"
+    },
+    "yr": {
+      "exe": "C:\\Users\\20484\\tools\\yara-x\\yr.exe",
+      "authority": "original-files",
+      "confidence": "observed",
+      "limitations": [
+        "规则命中取决于规则集质量;参数顺序为 <规则...> <目标>"
+      ]
+    },
+    "pe-sieve": {
+      "exe": "C:\\Users\\20484\\tools\\pe-sieve\\pe-sieve.exe",
+      "authority": "observed",
+      "confidence": "observed",
+      "limitations": [
+        "需要活进程 pid;静态文件不能用"
+      ]
+    },
+    "aotopsy": {
+      "exe": "C:\\Users\\20484\\Downloads\\aotopsy\\aotopsy.exe",
+      "authority": "shipped-artifact",
+      "confidence": "derived",
+      "timeoutMs": 600000,
+      "limitations": [
+        "不挑 Dart 版本但耗时;meta 才是真检验,doctor 只验头部",
+        "还原的是 Dart AOT 符号,不是原始 Dart 源码"
+      ]
+    },
+    "idat": {
+      "exe": "C:\\Users\\20484\\ida95\\idat.exe",
+      "authority": "shipped-artifact",
+      "confidence": "observed",
+      "limitations": [
+        "需要 -A -S 脚本;产出是 Hex-Rays 伪 C,不是源码"
+      ]
+    },
+    "dnspy": {
+      "exe": "C:\\Users\\20484\\AppData\\Local\\Microsoft\\WinGet\\Packages\\dnSpyEx.dnSpy_Microsoft.Winget.Source_8wekyb3d8bbwe\\dnSpy.Console.exe",
+      "authority": "shipped-artifact",
+      "confidence": "derived",
+      "timeoutMs": 300000,
+      "limitations": [
+        "反编译产物不是源码;混淆过的程序集要先 de4dot(当前未装,见 workflow §7)",
+        "单文件打包(self-contained)的程序集外层是原生 PE,dnSpy 会报\"不是 .NET 文件\" —— 要先把内嵌的托管程序集抽出来"
+      ]
+    },
+    "de4dot": {
+      "exe": "C:\\Users\\20484\\tools\\de4dot-cex\\de4dot-x64.exe",
+      "authority": "shipped-artifact",
+      "confidence": "derived",
+      "timeoutMs": 300000,
+      "limitations": [
+        "去混淆产物是重建后的程序集,不是原始源码;重命名会改动符号名",
+        "参数顺序: de4dot <input> -o <output>(input 必须在前)",
+        "只覆盖 de4dot 认识的混淆器;未知/新式混淆可能识别不到(实测会报 Unknown Obfuscator 后仍尝试清洗)"
+      ]
+    },
+    "diec": {
+      "exe": "C:\\Users\\20484\\tools\\die\\diec.exe",
+      "authority": "shipped-artifact",
+      "confidence": "derived",
+      "timeoutMs": 180000,
+      "limitations": [
+        "识别基于签名库与启发式,报\"Unknown\"不等于没壳",
+        ".NET 检测看的是托管头;单文件打包(self-contained)的外层是原生 PE,DIE 只会报 MSVC —— 别据此判定\"不是 .NET\"",
+        "GUI 是 die.exe,脚本用 diec.exe"
+      ]
+    }
+  }
+}

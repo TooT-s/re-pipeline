@@ -1,0 +1,46 @@
+# Headless verification overlay: mount the MOSI route and the auto-continue
+# plugin, force every provider call to truncate at 24 output tokens, and send the
+# task through mosi/nex-n2.6. A run that shows several turns plus an
+# `auto-continue` sourced message proves the plugin's follow-up path end to end.
+
+- id: llm-pi-ai
+  config:
+    providers:
+      mosi:
+        displayName: MOSI (Nex-N2.6)
+        api: openai-completions
+        baseURL: https://api.mosi.cn/v1
+        apiKeyEnv: MOSI_API_KEY
+        compat:
+          thinkingFormat: deepseek
+        models:
+          - id: nex-n2.6
+            name: Nex-N2.6 (MOSI)
+            contextWindow: 262144
+            maxTokens: 8
+            input: [text, image]
+            reasoningEfforts:
+              'off': null
+              low: low
+              medium: medium
+              high: high
+
+- insert:
+    - id: auto-continue
+      name: '@local/dsh-auto-continue'
+      config:
+        enabled: true
+        maxContinuations: 2
+        providers:
+          - mosi
+        delayMs: 0
+        debug: true
+        prompt: '继续（这是插件自动补发的续写指令）'
+
+# Cap every request: the MODEL's own maxTokens is the per-request default cap.
+
+- id: agent-default-model
+  config:
+    provider: mosi
+    model: nex-n2.6
+    reasoningEffort: low

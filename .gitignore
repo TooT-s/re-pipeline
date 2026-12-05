@@ -1,0 +1,25 @@
+# 白名单式 .gitignore：工作区 20GB，只纳入可版本化的源码与报告。
+# 顶层 * 会匹配目录本身，git 因此不再向下遍历 —— init/add 都很快。
+*
+!/.gitignore
+!/AGENTS.md
+
+!/ops/
+/ops/*
+!/ops/*.py
+!/ops/*.ps1
+!/ops/*.yml
+!/ops/*.json
+
+!/reports/
+/reports/*
+!/reports/*.md
+
+!/tmp/
+/tmp/*
+!/tmp/*.py
+
+# 生成物 / 工具工作区 / 大目录，永远不纳入
+.fast/
+__pycache__/
+*.pyc

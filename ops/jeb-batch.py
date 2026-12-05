@@ -1,0 +1,902 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+headless JEB 驱动 —— 绕过 Launcher 的 dead code，直连 YS 脚本运行器。
+
+为什么必须自己造引导器
+----------------------
+用 jadx-batch 反编译 `com.pnfsoftware.jeb.Launcher`（6.7 秒出源码）得到的结论：
+
+    Launcher.java:44   if (!str.equalsIgnoreCase("-c") && !str.equalsIgnoreCase("-j")) {
+    Launcher.java:132  if (ow == 4) { if (0 != 0) { ... } return; }
+
+`-c` / `-j` 在参数循环开头就被跳过、从不设置 `ow`；`ow` 只由
+`--generate-key`(2) / `--check-update`(3) / `--makeapkdebug`(7) 设置。
+**脚本分支 `ow == 4` 是编译期恒假的死代码，命令行无法触达。**
+
+真正可用的是 public 的 `com.pnfsoftware.jeb.YS`：
+    new ScriptRunner(scriptPath, libFolder).execute(this)
+它没有 main，所以由 `ops/jebdriver/JebRunner.java` 实例化。
+
+脚本协议（ScriptRunner.java:42-51）
+-----------------------------------
+    name = scriptfile.getName()                       # 文件名
+    ScriptUtil.filenameToClassname(name.substring(0, len-3))
+    ScriptFactory_Jython -> create().run(ctx)         # 从模块里取**同名类**
+
+文件名与类名不一致 → `AttributeError: 'module' object has no attribute 'xxx'`。
+这就是 2026-11-21 之前一直没跑通的真正原因，不是缺 API。
+
+Jython 2.7.4 的四个硬坑（全部实测）
+-----------------------------------
+1. 非 ASCII 的 .py 必须带 `# -*- coding: utf-8 -*-`，否则
+   `SyntaxError: Non-ASCII character ... but no encoding declared`
+2. 磁盘路径要原生 Windows 反斜杠；Jython 把 `/c/Users/...` 当 POSIX →
+   `IOError: (13, 'Permission denied', ...)`
+3. 含中文的**输入文件路径**让 `loadProject(str)` 抛
+   `UnicodeEncodeError: 'ascii' codec can't encode characters` ——
+   必须先把目标复制到纯 ASCII 路径（recli.stage_copy 干这件事）
+4. `jeb.api` 包不存在（`ImportError: No module named api`）；
+   可用的是 `com.pnfsoftware.jeb.core` / `.client` / `.client.api`
+
+用法
+----
+    python ops/jeb-batch.py version
+    python ops/jeb-batch.py info      <apk>
+    python ops/jeb-batch.py units     <apk>
+    python ops/jeb-batch.py classes   <apk> [--limit N] [--filter RX]
+    python ops/jeb-batch.py decompile <apk> <class.FQN> [--out FILE]
+    python ops/jeb-batch.py strings   <apk> [--limit N] [--filter RX] [--min-len N]
+    python ops/jeb-batch.py script    <apk|-> <user.py> [--script-arg k=v ...]
+
+退出码  0 成功 / 2 用法错 / 3 输入不存在 / 4 JEB 失败或产物不成立 / 5 找不到 JEB
+        --envelope 后改用证据契约 0 pass / 1 fail / 2 partial|unknown / 3 用法错
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from recli import (  # noqa: E402
+    Evidence, run_backend, require_input, pick_first, stage_copy,
+    EXIT_USAGE, AUTHORITY_ARTIFACT, AUTHORITY_OBSERVED,
+    UsageParser,
+)
+
+# 反编译源码里有 U+00A2 这类字符；Windows 控制台默认 GBK，
+# 直接 print 会 `UnicodeEncodeError: 'gbk' codec can't encode character`。
+# 必须在任何输出之前把 stdout/stderr 钉成 UTF-8。
+for _stream_name in ("stdout", "stderr"):
+    _st = getattr(sys, _stream_name, None)
+    if _st is not None and hasattr(_st, "reconfigure"):
+        try:
+            _st.reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):
+            pass
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+DRIVER_DIR = os.path.join(HERE, "jebdriver")
+PROBE_SCRIPT = os.path.join(DRIVER_DIR, "JebProbe.py")
+APK_SCRIPT = os.path.join(DRIVER_DIR, "JebApk.py")
+EMULATE_SCRIPT = os.path.join(DRIVER_DIR, "JebEmulate.py")
+RUNNER_CLASS = "JebRunner"
+
+# `apk` 走独立的 JebApk.py，不是 JebProbe.py 的动词：
+#   - JebProbe 覆盖代码面（units/classes/decompile/strings），
+#   - JebApk 覆盖 APK 元数据面（清单/权限/组件/签名/lib/assets/resources）。
+# 二者都要一次 loadProject，但关心的对象不同；塞进一个脚本只会让两边都变乱。
+VERBS = ("version", "info", "units", "classes", "manifest", "decompile",
+         "strings", "apk", "script",
+         # ── 代码面(需下钻 ICodeUnit) ──
+         "xrefs", "comments", "set-comment", "rename", "hierarchy",
+         "fields", "types", "packages", "disasm", "method-info",
+         "overrides", "create-package", "move-to-package",
+         # ── 项目/输入/反编译事件面（对齐官方 MCP 9 项缺口） ──
+         "add-dex", "bulk-auto-rename", "rename-pseudo-vars", "decompiler-events", "unpack", "analysis", "input", "save",
+         # ── native 库定位（对齐官方 MCP find_dynamic_library）──
+         "find-dynamic-library",
+         # ── 主动模拟去混淆（官方 MCP 完全没有这一面） ──
+         "emulate")
+NEEDS_BINARY = ("info", "units", "classes", "manifest", "decompile",
+                "strings", "apk", "script",
+                "xrefs", "comments", "set-comment", "rename", "hierarchy",
+                "fields", "types", "packages", "disasm", "method-info",
+                "overrides", "create-package", "move-to-package",
+                "add-dex", "bulk-auto-rename", "rename-pseudo-vars", "decompiler-events", "unpack", "analysis", "input", "save",
+                "find-dynamic-library",
+                "emulate")
+NEEDS_TARGET = ("decompile", "xrefs", "set-comment", "rename",
+                "hierarchy", "disasm", "method-info", "overrides",
+                "move-to-package", "rename-pseudo-vars", "emulate")
+NEEDS_SCRIPT = ("script",)
+
+JEB_CANDIDATES = [
+    os.environ.get("JEB_DIR"),
+    os.path.join(ROOT, "jeb"),
+    r"C:\Users\20484\Documents\Default Project\jeb",
+    r"D:\jeb",
+]
+JAVA_CANDIDATES = [
+    os.environ.get("JAVA_HOME") and os.path.join(os.environ["JAVA_HOME"], "bin", "java.exe"),
+    r"C:\Users\20484\tools\jdk-21.0.12.1+1\bin\java.exe",
+    r"C:\Program Files\Eclipse Adoptium\jdk-21.0.12.1+1\bin\java.exe",
+    r"C:\Program Files\Java\jdk-21\bin\java.exe",
+]
+
+
+# ── 环境发现 ─────────────────────────────────────────────────────────────
+
+def find_jeb_dir():
+    for c in JEB_CANDIDATES:
+        if c and os.path.isfile(os.path.join(c, "bin", "app", "jeb.jar")):
+            return c
+    return None
+
+
+def find_java(jeb_dir):
+    for c in JAVA_CANDIDATES:
+        if c and os.path.isfile(c):
+            return c
+    w = shutil.which("java")
+    if w:
+        return w
+    for rel in (("bin", "runtime", "bin", "java.exe"),
+                ("jre", "bin", "java.exe")):
+        p = os.path.join(jeb_dir, *rel)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def ensure_runner(jeb_dir, java):
+    """编译 JebRunner.java（幂等：.class 比 .java 新就跳过）。"""
+    src = os.path.join(DRIVER_DIR, RUNNER_CLASS + ".java")
+    cls = os.path.join(DRIVER_DIR, RUNNER_CLASS + ".class")
+    if not os.path.isfile(src):
+        raise RuntimeError("缺少引导器源码: %s" % src)
+    if os.path.isfile(cls) and os.path.getmtime(cls) >= os.path.getmtime(src):
+        return cls
+    javac = os.path.join(os.path.dirname(java), "javac.exe")
+    if not os.path.isfile(javac):
+        javac = shutil.which("javac")
+    if not javac:
+        raise RuntimeError("找不到 javac（JEB 需要 JDK 而非 JRE），无法编译引导器")
+    jar = os.path.join(jeb_dir, "bin", "app", "jeb.jar")
+    r = run_backend([javac, "-cp", jar, "-d", DRIVER_DIR, src], timeout=300)
+    if r.exit_code != 0:
+        raise RuntimeError("编译引导器失败: %s" % r.tail())
+    return cls
+
+
+_VER_CACHE = {}
+
+
+def jeb_version(jeb_dir, java):
+    """跑 `-c --help` 抓 `JEB v<ver>`；帮助是 cp936 字节。"""
+    if jeb_dir in _VER_CACHE:
+        return _VER_CACHE[jeb_dir]
+    ver = None
+    jar = os.path.join(jeb_dir, "bin", "app", "jeb.jar")
+    r = run_backend([java, "-jar", jar, "-c", "--help"], timeout=180)
+    for enc in ("cp936", "utf-8", "latin-1"):
+        try:
+            text = r.stdout.decode(enc) if isinstance(r.stdout, bytes) else r.stdout
+        except (UnicodeDecodeError, LookupError):
+            continue
+        m = re.search(r"JEB\s+v([0-9][\w.\-]+)", text)
+        if m:
+            ver = m.group(1)
+            break
+    _VER_CACHE[jeb_dir] = ver
+    return ver
+
+
+# ── 执行 ────────────────────────────────────────────────────────────────
+
+def _ascii_workdir():
+    """建一个纯 ASCII、无空格的工作目录（Jython 与中文路径都过不去）。"""
+    base = os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir()
+    d = os.path.join(base, "jebwork")
+    if not os.path.isdir(d):
+        os.makedirs(d)
+    return d
+
+
+def _stage_script(workdir, src=None, name=None):
+    """把脚本复制到 ASCII 工作目录。文件名必须等于类名（ScriptRunner 硬要求）。"""
+    src = src or PROBE_SCRIPT
+    base = name or os.path.basename(src)
+    dst = os.path.join(workdir, base)
+    if os.path.abspath(src) != os.path.abspath(dst):
+        shutil.copy2(src, dst)
+    return dst
+
+
+def _call_jeb(jeb_dir, java, script, binary, timeout, extra_env=None):
+    """组装并执行一次 JebRunner。返回 (BackendRun, out_path)。"""
+    workdir = _ascii_workdir()
+    # 注意优先级：`"x" % a % b` 会先做 "x" % a 再对结果取模，必须加括号
+    out_path = os.path.join(workdir, "jebout-%d.json" % (int(time.time() * 1000) % 10 ** 9))
+    if os.path.exists(out_path):
+        os.remove(out_path)
+    jar = os.path.join(jeb_dir, "bin", "app", "jeb.jar")
+    cp = jar + os.pathsep + DRIVER_DIR
+    argv = [java, "-cp", cp, RUNNER_CLASS, script, "", ""]
+    env = dict(os.environ)
+    env["JEB_OUT"] = out_path
+    if binary:
+        env["JEB_BINARY"] = binary
+    env.update(extra_env or {})
+    r = run_backend(argv, timeout=timeout, cwd=workdir, env=env)
+    return r, out_path
+
+
+def _read_out(out_path):
+    if not os.path.isfile(out_path):
+        return None
+    try:
+        with open(out_path, "r", encoding="utf-8", errors="replace") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+# ── 主流程 ──────────────────────────────────────────────────────────────
+
+def _same_file(a, b):
+    """两路径是否同一个文件。用 os.path.samefile —— 能穿透 junction / 8.3 短名 /
+    硬链接 / 大小写差异, 比 normcase(abspath()) 强(审计 jeb F2 指出后者可绕过)。
+    任一方不存在时退回 abspath+normcase。"""
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def unsafe_output(out, inputs, work_dirs=()):
+    """输出路径是否**危险**——返回原因字符串, 安全则返回 None。
+
+    审计 jeb F1(med-high): `decompile --out <输入样本>` 走的是
+      `open(args.out, "w")`, 于是"读一个样本"变成"把样本覆盖成反编译源码",
+      原文(证据)当场消失。`save` 动词早有守卫, `--out` 这条路径漏了
+      (实测 jeb-batch.py:457-461)。两个入口必须用同一套判据。
+    """
+    if not out:
+        return None
+    for p in inputs:
+        if p and _same_file(out, p):
+            return ("--out 指向输入本身 (%s) —— 会原地截断样本; 请换一个输出路径"
+                    % os.path.abspath(out))
+    for d in work_dirs:
+        if not d:
+            continue
+        try:
+            if os.path.commonpath([os.path.abspath(out), os.path.abspath(d)]) == \
+                    os.path.abspath(d):
+                return "--out 落在 JEB 工作/项目目录内 (%s) —— 会与该目录争用" % d
+        except (ValueError, OSError):
+            pass
+    return None
+
+
+def build_parser():
+    ap = UsageParser(
+        prog="jeb-batch",
+        description="headless JEB 驱动（绕过 Launcher dead code，直连 YS 脚本运行器）")
+    ap.add_argument("verb", choices=VERBS)
+    ap.add_argument("binary", nargs="?", default="", help="目标文件（script 动词可传 -）")
+    ap.add_argument("target", nargs="?", default="", help="decompile 用：类全名")
+    ap.add_argument("script_path", nargs="?", default="", help="script 用：自定义 Jython 脚本")
+    ap.add_argument("--out", help="把结果写到文件（默认 stdout）")
+    ap.add_argument("--limit", type=int, default=0, help="条数上限（0 = 不限）")
+    ap.add_argument("--filter", help="正则过滤")
+    ap.add_argument("--min-len", type=int, default=4, help="strings 最短长度")
+    ap.add_argument("--script-arg", action="append", default=[], metavar="K=V",
+                    help="传给用户脚本的参数（可重复）")
+    ap.add_argument("--jeb", help="JEB 安装目录")
+    ap.add_argument("--java", help="java.exe 路径")
+    ap.add_argument("--timeout", type=int, default=1800)
+    ap.add_argument("--envelope", action="store_true", help="输出证据信封并改用证据契约退出码")
+    # ── emulate 专用（主动模拟去混淆）──
+    ap.add_argument("--mem", action="append", default=[], metavar="ADDR:HEX",
+                    help="emulate：模拟前把 HEX 播种到 ADDR（可重复）。"
+                         "addr 可为 0x 字面量；hex 为纯十六进制串")
+    ap.add_argument("--sweep", metavar="N", nargs="?", const="0", default=None,
+                    help="emulate：批量模拟全部例程找明文；N = 上限（0/省略 = 128）")
+    ap.add_argument("--sim-min-len", type=int, default=4, metavar="N",
+                    help="emulate：sweep 视为明文的可打印串最短长度（默认 4）")
+    ap.add_argument("--stub", action="store_true",
+                    help="emulate：把所有外调 stub 成 no-op。"
+                         "注意 setGlobalStubEmulation(0,0) 会把目标例程自己"
+                         "也 stub 掉（iters=0），仅在有明确需要时开")
+    ap.add_argument("--sim-max-iter", type=int, default=0, metavar="N",
+                    help="emulate：单次模拟最大步数（0 = 不覆盖，用 JEB 默认 10000）")
+    ap.add_argument("--sim-regs", metavar="R1,R2", default=None,
+                    help="emulate：读回哪些寄存器（默认 X0,X1,X2,X8,X29,SP）")
+    ap.add_argument("--auto-args", action="store_true",
+                    help="emulate：按原型自动填参。指针/引用参数指向一块"
+                         "已按 --mem 播种的 scratch，整型参数轮流取 --auto-vals。"
+                         "不开的话带指针参数的例程会在 5~14 步解引用空指针")
+    ap.add_argument("--auto-vals", metavar="V1,V2", default=None,
+                    help="emulate：--auto-args 用的整型取值池（默认 0,1,16）")
+    ap.add_argument("--tls", metavar="BASE", default=None,
+                    help="emulate：装 TLS。arm64 的 `mrs x8, tpidr_el0` 是"
+                         "未翻译指令（几乎每个 C++ 函数序言都用它取 stack "
+                         "canary），不装就永远停在序言。BASE 是 tpidr_el0 的"
+                         "虚拟地址，默认 0（JEB 自己挑）")
+    ap.add_argument("--raw", action="store_true", help="只打 payload")
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+
+    # ── 动词与参数校验（用法错 = 2 / envelope 3）──
+    problems = []
+    if args.verb in NEEDS_BINARY and not args.binary:
+        problems.append("动词 %s 需要目标文件" % args.verb)
+    if args.verb in NEEDS_TARGET and not args.target:
+        problems.append("动词 %s 需要类全名" % args.verb)
+    if args.verb == "script":
+        # script 动词的第二个位置参数是脚本
+        if args.target and not args.script_path:
+            args.script_path, args.target = args.target, ""
+        if not args.script_path:
+            problems.append("动词 script 需要 <user.py>")
+    if problems:
+        for p in problems:
+            sys.stderr.write("jeb-batch: %s\n" % p)
+        return EXIT_USAGE
+
+    # ── 环境 ──
+    jeb_dir = args.jeb or find_jeb_dir()
+    if not jeb_dir:
+        sys.stderr.write("jeb-batch: 找不到 JEB 安装目录（需要 bin/app/jeb.jar）；"
+                         "用 --jeb 指定，或设 JEB_DIR\n")
+        return 5 if not args.envelope else EXIT_USAGE
+    java = args.java or find_java(jeb_dir)
+    if not java:
+        sys.stderr.write("jeb-batch: 找不到 java（JEB 需要 JDK 21）；"
+                         "用 --java 指定，或设 JAVA_HOME\n")
+        return 5 if not args.envelope else EXIT_USAGE
+
+    try:
+        ensure_runner(jeb_dir, java)
+    except RuntimeError as exc:
+        sys.stderr.write("jeb-batch: %s\n" % exc)
+        return 5 if not args.envelope else EXIT_USAGE
+
+    version = jeb_version(jeb_dir, java)
+
+    if args.verb == "version":
+        payload = {"jeb_dir": jeb_dir, "java": java,
+                   "jeb_version": version,
+                   "jar": os.path.join(jeb_dir, "bin", "app", "jeb.jar"),
+                   "runner": os.path.join(DRIVER_DIR, RUNNER_CLASS + ".class"),
+                   "probe": PROBE_SCRIPT}
+        if args.envelope:
+            ev = Evidence(provider="jeb", provider_version=version,
+                          operation="version", subject=None,
+                          authority=AUTHORITY_ARTIFACT)
+            ev.assert_note("JEB 版本可读", version or "unknown")
+            ev.assert_file(os.path.join(jeb_dir, "bin", "app", "jeb.jar"), "jeb.jar 存在")
+            ev.assert_file(os.path.join(DRIVER_DIR, RUNNER_CLASS + ".class"), "引导器已编译")
+            return ev.emit(payload, raw=args.raw)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    # ── 输入 ──
+    if args.binary and args.binary != "-":
+        if not os.path.exists(args.binary):
+            require_input(args.binary, "文件")   # → EXIT_USAGE
+    if args.verb == "script":
+        if not os.path.isfile(args.script_path):
+            require_input(args.script_path, "脚本")
+
+    # ── 工作目录与目标暂存（中文路径过不去 Jython）──
+    workdir = _ascii_workdir()
+    binary_abs = ""
+    limitations = []
+    if args.binary and args.binary != "-":
+        try:
+            binary_abs = os.path.abspath(args.binary)
+            if any(ord(ch) > 127 for ch in binary_abs) or " " in binary_abs:
+                binary_abs = stage_copy(binary_abs, workdir)
+                limitations.append("目标含非 ASCII/空格，已暂存到 %s" % binary_abs)
+        except Exception as exc:
+            sys.stderr.write("jeb-batch: 暂存目标失败: %s\n" % exc)
+            return 4 if not args.envelope else 1
+
+    # ── code-unit 前置检查（2026-12-05 实测）──
+    # types / hierarchy / overrides / disasm / method-info / fields / packages
+    # 等都走 JEB 的 code unit；ELF .so 没有 code unit，JEB 只会抛
+    #   ValueError: 未找到 <addr>  或  「动词 disasm 需要类全名」
+    # 在这里明确报出来，省得调用方拿到裸 ok=False 去猜。
+    _NEED_CU = ('types', 'hierarchy', 'overrides', 'disasm', 'method-info', 'fields', 'packages', 'classes', 'decompile', 'bulk-auto-rename', 'rename', 'comments', 'set-comment', 'add-dex', 'create-package', 'move-to-package', 'rename-pseudo-vars', 'decompiler-events', 'analysis', 'xrefs', 'units')
+    if args.verb in _NEED_CU and args.binary and args.binary != "-":
+        try:
+            with open(args.binary, "rb") as _fh:
+                _magic = _fh.read(4)
+        except OSError:
+            _magic = b""
+        if _magic == b"\x7fELF":
+            sys.stderr.write(
+                "jeb-batch: 动词 %s 需要 JEB code unit（DEX/APK），"
+                "目标是 ELF .so 没有 code unit；请改用 cli-ida / cli-bn / "
+                "cli-ghidra 或 cli-uc 处理 ELF。\n" % args.verb)
+            if not args.envelope:
+                return 4
+
+    # ── 脚本与动词 ──
+    user_script = False
+    if args.verb == "script":
+        script = _stage_script(workdir, args.script_path,
+                               os.path.basename(args.script_path))
+        user_script = True
+        verb_env = "user"
+    elif args.verb == "apk":
+        script = _stage_script(workdir, APK_SCRIPT, "JebApk.py")
+        verb_env = "apk"
+    elif args.verb == "emulate":
+        script = _stage_script(workdir, EMULATE_SCRIPT, "JebEmulate.py")
+        verb_env = "emulate"
+    else:
+        script = _stage_script(workdir, PROBE_SCRIPT, "JebProbe.py")
+        verb_env = args.verb
+
+    extra_env = {"JEB_VERB": verb_env,
+                 "JEB_TARGET": args.target or "",
+                 "JEB_FILTER": args.filter or "",
+                 "JEB_LIMIT": str(args.limit or 0),
+                 "JEB_MINLEN": str(args.min_len or 4)}
+    if args.script_arg:
+        # Jython 侧用逗号分隔读，避免一个参数一个环境变量
+        extra_env["JEB_ARGS"] = ",".join(args.script_arg)
+
+    # ── emulate 专用环境（主动模拟去混淆）──
+    if args.verb == "emulate":
+        if args.mem:
+            # 校验格式，避免把坏串丢给 Jython 后只看到一句裸报错
+            bad_mem = [m for m in args.mem
+                       if ":" not in m or not m.split(":", 1)[1].strip()]
+            if bad_mem:
+                sys.stderr.write(
+                    "jeb-batch: --mem 需要 ADDR:HEX 形式，收到：%s\n"
+                    % ", ".join(bad_mem))
+                return EXIT_USAGE
+            extra_env["JEB_EE_MEM"] = ",".join(args.mem)
+        if args.sweep is not None:
+            try:
+                n = int(args.sweep)
+            except ValueError:
+                sys.stderr.write("jeb-batch: --sweep 需要整数上限\n")
+                return EXIT_USAGE
+            extra_env["JEB_EE_SWEEP"] = str(n if n > 0 else 128)
+        if args.sim_min_len:
+            extra_env["JEB_EE_MINLEN"] = str(args.sim_min_len)
+        if args.stub:
+            extra_env["JEB_EE_STUB"] = "1"
+        if args.sim_max_iter:
+            extra_env["JEB_EE_MAXITER"] = str(args.sim_max_iter)
+        if args.sim_regs:
+            extra_env["JEB_EE_REGS"] = args.sim_regs
+        if args.auto_args:
+            extra_env["JEB_EE_AUTOARGS"] = "1"
+        if args.auto_vals:
+            extra_env["JEB_EE_AUTOVAL"] = args.auto_vals
+        if args.tls is not None:
+            extra_env["JEB_EE_TLS"] = str(args.tls) or "1"
+
+    # ── save 的破坏性防护（2026-12-04 实测踩中）──
+    # 单参 ec.saveProject(key) 会把 JDB2 项目库写到
+    # proj.getPersistenceKey()（= 输入文件绝对路径），原地覆盖输入。
+    # 实测毁掉 BlackDex64.apk(5.28MB→93MB) 与 termux.apk(101MB→233MB)。
+    # 所以：save 必须显式给 save_path，且路径不得等于输入。
+    save_dst = ""
+    if args.verb == "save":
+        for kv in (args.script_arg or []):
+            if kv.startswith("save_path="):
+                save_dst = kv[len("save_path="):]
+                break
+        if not save_dst:
+            sys.stderr.write(
+                "jeb-batch: save 必须显式指定目标：--script-arg save_path=<x.jdb2>\n"
+                "  （单参 saveProject 会原地覆盖输入文件，该路径已被禁用）\n")
+            return EXIT_USAGE
+        save_abs = os.path.abspath(save_dst)
+        if binary_abs and os.path.normcase(save_abs) == os.path.normcase(
+                os.path.abspath(args.binary)):
+            sys.stderr.write(
+                "jeb-batch: save 目标与输入文件相同，拒绝执行（会毁掉输入）：%s\n"
+                % save_abs)
+            return EXIT_USAGE
+        extra_env["JEB_SAVE_DST"] = save_abs
+        save_dst = save_abs
+
+    t0 = time.time()
+    run, out_path = _call_jeb(jeb_dir, java, script, binary_abs,
+                              args.timeout, extra_env)
+    elapsed_s = round(time.time() - t0, 3)
+    payload = _read_out(out_path)
+
+    # JEB 把进度信息打到 stdout/stderr，混着日志；只认 out 文件
+    jeb_err = ""
+    combined = (run.stdout or "") + "\n" + (run.stderr or "")
+    m = re.search(r"JEB_RUNNER_ERROR:\s*(.+)", combined)
+    if m:
+        jeb_err = m.group(1).strip()
+
+    # ── 证据 ──
+    ev = Evidence(provider="jeb", provider_version=version,
+                  operation=args.verb,
+                  subject=args.binary if (args.binary and args.binary != "-") else None,
+                  authority=AUTHORITY_OBSERVED,
+                  limitations=list(limitations))
+    ev.assert_file(os.path.join(jeb_dir, "bin", "app", "jeb.jar"), "JEB 安装完整")
+    if not user_script:
+        # apk 动词用的是 JebApk.py，不是 JebProbe.py；断言的对象必须跟着变，
+        # 否则证据会说"探测脚本存在"而实际跑的是另一个文件。
+        ev.assert_file(APK_SCRIPT if args.verb == "apk" else PROBE_SCRIPT,
+                       "脚本存在")
+    ev.assert_note("JebRunner 退出码(仅记录,不是判据)", run.exit_code)
+    ev.assert_note("耗时", "%ss" % elapsed_s)
+
+    if run.timed_out:
+        ev.assert_unknown("JEB 进程按时结束", "超时 %ss" % args.timeout)
+    elif run.spawn_error:
+        ev.assert_unknown("JEB 进程可启动", run.spawn_error)
+    elif jeb_err:
+        ev.record("JEB 引导器无异常", jeb_err, "no JEB_RUNNER_ERROR", mode="equal", verdict="fail")
+    else:
+        ev.assert_note("JEB 引导器无异常", "ok")
+
+    if payload is None:
+        ev.assert_unknown("产物 JSON 已落盘", "missing: %s" % out_path)
+        ev.limit("JEB 未写出结果文件；stdout 尾部: %s" % (run.tail(8) or "<empty>"))
+    else:
+        ev.assert_json_parses(out_path, "结果 JSON 可解析")
+        # 内置探测脚本会写 ok 键；用户自定义脚本只要求"写出 JSON 且无 error 键"
+        ok_flag = payload.get("ok")
+        if ok_flag is None:
+            ok_flag = "error" not in payload
+        if ok_flag:
+            ev.assert_note("脚本执行成功", "ok")
+        else:
+            msg = payload.get("error") or payload.get("error_type") or "unknown"
+            # 目标不存在属"没找到"，不是"内容错"
+            if "not found" in str(msg).lower():
+                ev.assert_unknown("目标可解析", msg)
+            else:
+                ev.record("脚本执行成功", msg, "ok", mode="equal", verdict="fail")
+
+        if args.verb == "decompile" and payload.get("ok"):
+            src = payload.get("source") or ""
+            ev.assert_nonempty(src, "反编译源码非空")
+            ev.assert_count(len(src.splitlines()), 5, "源码行数 >= 5")
+            if args.out and src:
+                _why = unsafe_output(args.out, [args.input],
+                                     (getattr(args, "work_dir", None),
+                                      getattr(args, "project_dir", None)))
+                if _why:
+                    ev.record("源码落盘不得覆盖样本", _why, "safe path",
+                              mode="equal", verdict="fail")
+                    payload["output_file"] = None
+                    payload["output_refused"] = _why
+                else:
+                    try:
+                        with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
+                            fh.write(src if src.endswith("\n") else src + "\n")
+                        payload["output_file"] = args.out
+                    except OSError as exc:
+                        ev.record("源码落盘", str(exc), "written",
+                                  mode="equal", verdict="fail")
+        if args.verb in ("info", "units") and payload.get("ok"):
+            ev.assert_count(payload.get("unit_count"), 1, "至少 1 个 unit")
+        if args.verb == "classes" and payload.get("ok"):
+            ev.assert_count(payload.get("class_count"), 1, "至少 1 个类")
+        if args.verb == "strings" and payload.get("ok"):
+            ev.assert_count(payload.get("count"), 1, "至少 1 条字符串")
+
+        # ── 代码面动词的证据段 ──
+        # 共同前提：必须真的下钻到 ICodeUnit。找不到 code_unit 就无法验证
+        # 任何后续断言，直接判 unknown（而不是假 pass）。
+        CODE_VERBS = ("xrefs", "comments", "set-comment", "rename",
+                      "hierarchy", "fields", "types", "packages",
+                      "disasm", "method-info", "overrides",
+                      "create-package", "move-to-package",
+                      "add-dex", "bulk-auto-rename", "rename-pseudo-vars",
+                      "decompiler-events", "analysis")
+        if args.verb in CODE_VERBS and payload.get("ok"):
+            ev.assert_note("code unit 已定位",
+                           "%s / %s" % (payload.get("code_unit", "?"),
+                                         payload.get("code_unit_name", "?")))
+
+        if args.verb == "analysis" and payload.get("ok"):
+            # 只断言"结构对", 不断言"有加密" —— 没加密的包 events=0 是
+            # 合法结论, 拿它当 fail 等于用样本内容考工具健壮性(同 ghidra
+            # bytes --text 的教训)。有事件时才校验内部一致性。
+            c = payload.get("crypto") or {}
+            if payload.get("applicable") is False:
+                ev.assert_note("非 DEX, analysis 不适用",
+                               (payload.get("reason") or "")[:120])
+            else:
+                ev.assert_eq(payload.get("decompile_all_ok"), True,
+                             "decompileAllMethods 返回 true")
+                ev.assert_eq(isinstance(c, dict) and
+                             c.get("event_total") == payload.get("events_after"),
+                             True, "crypto.event_total == events_after")
+                if payload.get("events_after", 0) > 0:
+                    ev.assert_eq(bool(c.get("verdict")) and c["verdict"] != "no-signal",
+                                 True, "有事件时 verdict 不得为 no-signal")
+                    ev.assert_note("加密结论", "%s (%d 明文 / %d 字节)" % (
+                        c.get("verdict"), c.get("decrypted_string_count", 0),
+                        c.get("decrypted_bytes_count", 0)))
+                    if c.get("hosts"):
+                        ev.assert_note("解密宿主(前 3)", ", ".join(c["hosts"][:3]))
+                else:
+                    ev.assert_note("事件数", "0(该样本无反编译事件, 非缺陷)")
+
+        # ── native 库定位（对齐官方 MCP find_dynamic_library）──
+        # 判据：lib_count 反映 APK 里真实枚举到的库数；命中数 count 允许为 0
+        # （按名字找不到是合法结论，样本没这个库不是工具缺陷）。命中时必须
+        # 有 unit_path —— 那正是 MCP 的返回值，缺它等于该动词没做完。
+        if args.verb == "find-dynamic-library" and payload.get("ok"):
+            ev.assert_count(payload.get("lib_count"), 0, "native 库枚举完成")
+            if payload.get("libs_error"):
+                ev.assert_unknown("getLibraries", payload["libs_error"][:200])
+            n = payload.get("count") or 0
+            if n:
+                libs = payload.get("libraries") or []
+                ev.assert_eq(all(bool(r.get("unit_path")) for r in libs), True,
+                             "每条命中都带 unit_path（MCP 返回契约）")
+                nelf = len([r for r in libs if r.get("is_elf")])
+                ev.assert_note("命中", "%d 个库，其中 %d 个是真 ELF" % (n, nelf))
+                paths = [r.get("unit_path") for r in libs if r.get("unit_path")]
+                if paths:
+                    ev.assert_note("unit_path", paths[0][:160])
+            else:
+                ev.assert_note("命中数", "0（该样本无此库，非缺陷）")
+
+        if args.verb == "packages" and payload.get("ok"):
+            ev.assert_count(payload.get("count"), 1, "至少 1 个包")
+        if args.verb in ("fields", "types") and payload.get("ok"):
+            ev.assert_count(payload.get("count"), 1, "至少 1 项")
+
+        # ── 新增动词的证据段 ──
+        if args.verb == "input" and payload.get("ok"):
+            n = payload.get("decoded_size")
+            ev.assert_count(n, 1, "至少读到 1 字节")
+            if n:
+                hx = payload.get("hex") or ""
+                ev.assert_eq(bool(bool(hx) and hx.strip("0c") != ""), True, "读到的不是全零/全 0xcc 填充")
+                ev.assert_note("offset 区间", "%s..%s" % (
+                    payload.get("offset"), payload.get("end_offset")))
+
+        if args.verb == "save" and payload.get("ok"):
+            ev.assert_note("project_key", payload.get("project_key") or "-")
+            if payload.get("save_error"):
+                ev.assert_unknown("saveProject", payload.get("save_error")[:200])
+            else:
+                # 判据不能只看返回值 True —— 单参版本曾返回 True 却把
+                # JDB2 原地写进输入文件。必须验产物：存在、非空、且
+                # **不等于**输入文件的大小。
+                ev.assert_file(save_dst, "项目库已落盘") if save_dst else \
+                    ev.assert_unknown("save 目标", "未提供 save_path")
+                if save_dst and os.path.isfile(save_dst):
+                    sz = os.path.getsize(save_dst)
+                    ev.assert_count(sz, 1024, "项目库大小 >= 1 KiB")
+                    if args.binary and os.path.isfile(args.binary):
+                        insz = os.path.getsize(args.binary)
+                        ev.assert_eq(bool(sz != insz), True,
+                                     "项目库与输入文件不是同一份内容"
+                                     "（%s vs %s 字节）" % (sz, insz))
+                ev.assert_note("saveProject 返回", payload.get("save_return") or "ok")
+
+        if args.verb == "add-dex" and payload.get("ok"):
+            ev.assert_eq(bool(bool(payload.get("merged"))), True, "addDex 未抛异常且 merged=True")
+            before, after = payload.get("strings_before"), payload.get("strings_after")
+            if before is not None and after is not None:
+                ev.assert_eq(bool(after >= before), True, "字符串表未缩水（%s -> %s）" % (before, after))
+
+        if args.verb == "bulk-auto-rename" and payload.get("ok"):
+            ev.assert_eq(bool(bool(payload.get("process_ok"))), True, "DexBulkItemRenamer.process 返回 True")
+            ev.assert_count(payload.get("count_of_renames"), 1,
+                            "至少重命名 1 项（0 项说明无进展）")
+
+        if args.verb == "rename-pseudo-vars" and payload.get("ok"):
+            ev.assert_eq(bool(bool(payload.get("method_cached")) or
+                           bool(payload.get("method_cached_after_decompile"))), True, "方法已反编译（官方前置条件）")
+            ev.assert_eq(bool(bool(payload.get("renamed"))), True, "setIdentifierName 返回 True")
+            # 最强判据：伪码文本真的变了（setIdentifierName 返回 True 但文本不变也可能）
+            ev.assert_eq(bool(bool(payload.get("changed"))), True, "伪码文本已改变（read-back）")
+
+        if args.verb == "decompiler-events" and payload.get("ok"):
+            # 能力边界: 非 DEX 单元记 not-applicable, 不能记 pass ——
+            # PE/ELF 上拿到空事件集不是"验证通过", 是这个能力不适用。
+            if payload.get("applicable") is False:
+                ev.assert_not_applicable("decompiler-events 适用性",
+                                         payload.get("reason"))
+            else:
+                ev.assert_note("事件数", str(payload.get("count")))
+                if not payload.get("count"):
+                    ev.assert_unknown("getGlobalDecompilationEvents",
+                                      "0 条事件：该 unit 未做全局反编译，属合法空集")
+                else:
+                    ev.assert_count(payload.get("count"), 1, "至少 1 条反编译事件")
+
+        if args.verb == "analysis" and payload.get("ok"):
+            if payload.get("applicable") is False:
+                ev.assert_not_applicable("analysis 适用性", payload.get("reason"))
+            else:
+                ev.assert_eq(bool(bool(payload.get("decompile_all_ok"))), True,
+                             "decompileAllMethods 返回 True")
+                eb = payload.get("events_before") or 0
+                ea = payload.get("events_after") or 0
+                ev.assert_eq(bool(ea >= eb), True,
+                             "事件数未减少（%s -> %s）" % (eb, ea))
+
+        if args.verb == "unpack" and payload.get("ok"):
+            if payload.get("attempt_unpack") is False:
+                ev.assert_unknown("attemptUnpack",
+                                  "返回 False（多为商业版功能缺失）")
+            else:
+                ev.assert_eq(bool(bool(payload.get("attempt_unpack"))), True, "attemptUnpack 返回 True")
+            ev.assert_note("before", str(payload.get("before")))
+            ev.assert_note("after", str(payload.get("after")))
+
+        if args.verb == "emulate" and payload.get("ok"):
+            # emulate 的核心判据是"模拟真的推进了"，不是"run 没抛异常"。
+            # run 抛 EvaluationException 是常态（绝大多数函数需要外部内存/
+            # 系统调用，模拟器读不到就抛），仍有迭代、仍有内存写，价值就在这里。
+            w = payload.get("wiring") or {}
+            ev.assert_eq(bool(w.get("getHighLevelContext")), True,
+                         "decompiler 已装配（getHighLevelContext 非 null）")
+            if payload.get("mode") == "list":
+                ev.assert_count(payload.get("method_count"), 1, "至少 1 个例程")
+            else:
+                it = payload.get("iteration_count")
+                ev.assert_count(it, 1, "模拟至少推进 1 步（iters=%s）" % it)
+                mw = payload.get("memory_writes")
+                if isinstance(mw, dict):
+                    ev.assert_note("内存写", "%s 条 / %s 字节"
+                                   % (mw.get("count"), mw.get("aggregated_len")))
+                    if mw.get("count"):
+                        ev.assert_count(mw.get("count"), 1, "捕获到内存写")
+                        ev.assert_eq(bool(mw.get("aggregated_hex")), True,
+                                     "聚合字节非空")
+                    elif payload.get("run") == "ok":
+                        # run 完整跑通却 0 写 —— 这是明确的阴性事实（纯计算
+                        # 函数），不是未知。记 note 而非 unknown，避免把
+                        # verdict 压成 partial。
+                        ev.assert_note("内存写", "0 次（run=ok，纯计算例程）")
+                    elif it and int(it) >= 1:
+                        # 推进了但没有写：早期返回/纯读例程，同样是事实
+                        ev.assert_note("内存写",
+                                       "0 次（推进 %s 步后停机，无写）" % it)
+                    else:
+                        ev.assert_unknown("内存写", "run 未完成且 0 写，无法归因")
+                else:
+                    ev.assert_unknown("内存写", str(mw)[:160])
+                if payload.get("run") == "ok":
+                    ev.assert_note("返回值", str(payload.get("return_value")))
+                else:
+                    # EvaluationException 无 message，位置就是全部证据。
+                    # 但它**不是失败**：模拟器读不到外部内存/系统调用是能力
+                    # 边界。只要迭代真的推进了，就说明这个例程是可模拟的，
+                    # 停机点本身就是有价值的静态事实。
+                    pc = payload.get("getPCAddress")
+                    if it and int(it) >= 1:
+                        ev.assert_note(
+                            "停机位置(能力边界, 非缺陷)",
+                            "EvaluationException at %s，已推进 %s 步" % (pc, it))
+                    else:
+                        ev.assert_unknown(
+                            "run 未抛异常",
+                            "EvaluationException（无 message，停机 at %s）" % pc)
+
+        if args.verb in ("xrefs", "hierarchy", "overrides", "disasm",
+                         "rename", "set-comment", "create-package",
+                         "move-to-package", "method-info") and payload.get("ok"):
+            # target 解析不了 = 没找到，不是内容错
+            if not payload.get("target_address") and args.verb not in (
+                    "create-package", "move-to-package"):
+                ev.assert_unknown("target 可解析", "未找到 %s" % (args.target or ""))
+            else:
+                ev.assert_note("target 已解析",
+                               payload.get("target_signature") or "-")
+
+        # 写操作的核心判据：执行返回 True 且 回读能看到新值
+        if args.verb == "rename" and payload.get("ok"):
+            ev.record("prepareExecution", str(payload.get("prepare")), "True",
+                      mode="equal", verdict="fail" if not payload.get("prepare") else "pass")
+            ev.record("executeAction", str(payload.get("execute")), "True",
+                      mode="equal", verdict="fail" if not payload.get("execute") else "pass")
+            # 回读才是真证据：动作返回 True 但名字没变 = 假成功
+            got = payload.get("read_back") or ""
+            want = payload.get("new_name") or ""
+            ev.record("重命名回读", got, want, mode="contains",
+                      verdict="pass" if (want and want in got) else "fail")
+
+        if args.verb == "set-comment" and payload.get("ok"):
+            ev.record("prepareExecution", str(payload.get("prepare")), "True",
+                      mode="equal", verdict="fail" if not payload.get("prepare") else "pass")
+            ev.record("executeAction", str(payload.get("execute")), "True",
+                      mode="equal", verdict="fail" if not payload.get("execute") else "pass")
+            got = payload.get("read_back") or ""
+            want = payload.get("new_comment") or ""
+            ev.record("注释回读", got, want, mode="contains",
+                      verdict="pass" if (want and want in got) else "fail")
+
+        if args.verb == "xrefs" and payload.get("ok"):
+            # xrefs 可以合法为 0（叶子方法），所以只看动作成功
+            ev.record("QUERY_XREFS 已执行", str(payload.get("execute")), "True",
+                      mode="equal", verdict="fail" if not payload.get("execute") else "pass")
+            ev.assert_note("交叉引用数", str(payload.get("count", 0)))
+
+        if args.verb == "create-package" and payload.get("ok"):
+            ev.record("executeAction", str(payload.get("execute")), "True",
+                      mode="equal", verdict="fail" if not payload.get("execute") else "pass")
+            rb = payload.get("read_back") or ""
+            ev.record("包回读", rb, payload.get("package") or "", mode="contains",
+                      verdict="pass" if payload.get("package") and
+                      payload["package"] in rb else "fail")
+
+        if args.verb == "move-to-package" and payload.get("ok"):
+            ev.record("item 类型", str(payload.get("item_kind")),
+                      "class/package", mode="contains",
+                      verdict=("pass" if payload.get("item_kind") in ("class", "package")
+                              else "fail"))
+            pkg = payload.get("pkg_create") or {}
+            if payload.get("pkg_existed"):
+                ev.assert_note("目标包已存在", str(payload.get("dst_package")))
+            else:
+                ev.record("目标包已创建", "exe=%s" % pkg.get("execute"),
+                          "True", mode="contains",
+                          verdict="pass" if pkg.get("execute") else "fail")
+            ev.record("executeAction", str(payload.get("execute")), "True",
+                      mode="equal",
+                      verdict="fail" if not payload.get("execute") else "pass")
+            rb = payload.get("read_back") or ""
+            ev.record("包归属回读", rb, payload.get("dst_package") or "",
+                      mode="contains",
+                      verdict=("pass" if payload.get("dst_package") and
+                              payload["dst_package"] in rb else "fail"))
+
+        if args.verb == "disasm" and payload.get("ok"):
+            if not payload.get("instructions"):
+                ev.assert_unknown("指令可取", payload.get("disasm_err") or "空")
+            else:
+                ev.assert_count(len(payload.get("instructions") or []), 1, "至少 1 条指令")
+
+    if not args.envelope:
+        if payload is None:
+            sys.stderr.write("jeb-batch: JEB 未产出结果（exit=%s）\n%s\n"
+                             % (run.exit_code, run.tail(10)))
+            return 4
+        ok_flag = payload.get("ok")
+        if ok_flag is None:
+            ok_flag = "error" not in payload
+        if not ok_flag:
+            sys.stderr.write("jeb-batch: %s\n" % (payload.get("error") or "failed"))
+            if payload.get("traceback"):
+                sys.stderr.write(payload["traceback"] + "\n")
+            return 4
+        if args.out and payload.get("source"):
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
+    return ev.emit(payload, raw=args.raw)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

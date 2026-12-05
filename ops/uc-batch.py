@@ -1,0 +1,617 @@
+# -*- coding: utf-8 -*-
+"""unicorn arm64 批量模拟器（CLI）。核心实现在 ops/uc_batch_lib.py。"""
+import argparse
+import io
+import json
+import os
+import re
+import sys
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from recli import (  # noqa: E402
+    Evidence, require_input, EXIT_USAGE, AUTHORITY_ARTIFACT, UsageParser)
+from uc_batch_lib import (  # noqa: E402
+    Elf, emulate, printable_runs, fmt_addr, align_down, align_up,
+    SCRATCH, STACK_BASE, STACK_SIZE, PAGE, Cs, ELFFile,
+    CS_ARCH_ARM64, CS_MODE_ARM, sturb_scan)
+
+
+def _ensure_parent(path):
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+
+def _emit(res, args, ev, verb):
+    """按 recli 证据契约输出。"""
+    if args.out:
+        _ensure_parent(args.out)
+        with io.open(args.out, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(res, ensure_ascii=False, indent=2))
+        sys.stderr.write("wrote %s\n" % args.out)
+
+    if not args.envelope:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0 if not (res.get("error") or res.get("fatal")) else 4
+
+    return ev.emit(res, raw=args.raw)
+
+
+def cmd_list(e, args, ev):
+    rows = []
+    pat = re.compile(args.filter, re.I) if args.filter else None
+    for name in sorted(e.syms):
+        if pat and not pat.search(name):
+            continue
+        rows.append({"name": name, "addr": fmt_addr(e.syms[name])})
+
+    ev.assert_count(len(e.syms), 1, "符号表至少 1 个函数")
+    ev.assert_count(len(rows), 1, "过滤后仍有符号（filter=%r）" % args.filter)
+    if len(rows) > args.limit:
+        ev.assert_note("符号被 limit 截断（仅记录）",
+                       "%d -> %d" % (len(rows), args.limit))
+
+    res = {"verb": "list", "elf": e.path, "machine": e.machine,
+           "syms_total": len(e.syms), "count": len(rows),
+           "syms": rows[:args.limit]}
+    return _emit(res, args, ev, "list")
+
+
+def resolve(e, target):
+    if target.startswith("0x") or target.startswith("0X"):
+        return int(target, 16)
+    if target in e.syms:
+        return e.syms[target]
+    low = target.lower()
+    for k, v in e.syms.items():
+        if low in k.lower():
+            return v
+    return None
+
+
+def cmd_run(e, args, ev):
+    addr = resolve(e, args.func)
+    if addr is None:
+        res = {"verb": "run", "elf": e.path, "func": args.func,
+               "error": "function not found: " + args.func}
+        ev.assert_unknown("目标函数可解析", res["error"])
+        return _emit(res, args, ev, "run")
+
+    maps = []
+    for mm in args.map:
+        k, v = mm.split(":", 1)
+        maps.append((k, v))
+    argv = [int(x, 0) for x in args.args.split(",") if x.strip()]
+
+    res = emulate(e, addr, argv, args.max_insn, args.trace, maps,
+                  args.seed, args.dump)
+    res["verb"] = "run"
+    res["elf"] = e.path
+    res["func"] = args.func
+    res["entry"] = fmt_addr(addr)
+    res["args"] = [fmt_addr(a) for a in argv]
+
+    insn = res.get("insn") or 0
+    ev.assert_count(insn, 1, "至少执行 1 条指令（insn=%s）" % insn)
+    run = res.get("run") or "?"
+    if run == "ok":
+        ev.assert_eq(res.get("returned"), True, "函数执行到 ret / 正常返回")
+    elif run == "STOP:extern-exit":
+        ev.assert_note("在未重定位的外部调用处收尾（仅记录）",
+                       "ext_calls=%s" % res.get("ext_calls"))
+    elif run == "STOP:max-insn":
+        # 预算用尽不是失败: 函数在循环里推进, 内存写与抽到的串仍有效
+        ev.assert_note("预算内未跑完（仅记录）",
+                       "%s insn / %s 次写" % (insn, res.get("write_count")))
+    else:
+        ev.assert_unknown("模拟完整跑完", "%s（pc=%s）" % (run, res.get("pc")))
+
+    if res.get("ext_calls"):
+        ev.assert_note("被兜底的外部调用次数（仅记录）", res["ext_calls"])
+    if res.get("strings"):
+        ev.assert_count(len(res["strings"]), 1, "解出可打印明文")
+    else:
+        ev.assert_note("内存写里没有可打印段（仅记录）",
+                       "%d 条写" % len(res.get("writes") or []))
+    return _emit(res, args, ev, "run")
+
+
+def cmd_sweep(e, args, ev):
+    pat = re.compile(args.filter, re.I) if args.filter else None
+    cands = []
+    if args.eh:
+        # 被 strip 的库靠 .eh_frame_hdr 拿函数边界, 没有名字
+        starts = e.recover_eh()
+        for a in starts:
+            nm = "0x%x" % a
+            if pat and not pat.search(nm):
+                continue
+            cands.append((nm, a))
+        if args.budget and len(cands) > args.budget:
+            # 均匀抽样, 避免只看到 .text 开头那一段
+            step = max(1, len(cands) // args.budget)
+            cands = cands[::step][:args.budget]
+    else:
+        for name in sorted(e.syms, key=lambda n: e.syms[n]):
+            if pat and not pat.search(name):
+                continue
+            cands.append((name, e.syms[name]))
+    if args.budget and len(cands) > args.budget:
+        cands = cands[:args.budget]
+
+    hits = []
+    hist = {}
+    errors = []
+    tried = 0
+    seed_blob = b""
+    for sd in (args.seed or []):
+        try:
+            seed_blob += bytes(bytearray.fromhex(sd.split(":", 1)[1]))
+        except Exception:
+            pass
+    pat_args = []
+    if args.argmode == "scratch":
+        # 前 4 个参数指向 0x12000000 起、每 0x10000 一个槽
+        pat_args = [SCRATCH + 0x10000 * i for i in range(4)]
+    for name, addr in cands:
+        tried += 1
+        # 每 gc_every 个候选清一次：emulate() 每次 build_uc 都会把 7 MB 样本
+        # 全量拷进新的 Uc；不主动收，几百个候选后 C 侧堆直接吃满，
+        # 表现为 0xC0000005 硬崩（Python 层接不住）。
+        if args.gc_every and tried % args.gc_every == 0:
+            import gc as _gc
+            _gc.collect()
+        try:
+            res = emulate(e, addr, pat_args, args.max_insn, 0, None,
+                          args.seed)
+        except Exception as ex:
+            if len(errors) < 20:
+                errors.append({"f": name, "e": str(ex)[:120]})
+            continue
+        key = res.get("run", "?")
+        hist[key] = hist.get(key, 0) + 1
+        strs = res.get("strings") or []
+        if args.novel and strs:
+            blob = seed_blob
+            # 只留不在种子里出现过的串, 且排除纯重复字符（AAAA / 000000）
+            strs = [x for x in strs
+                    if x.encode("ascii", "ignore") not in blob
+                    and len(set(x)) > 2]
+        if strs:
+            hits.append({"f": name, "a": fmt_addr(addr),
+                         "insn": res.get("insn"),
+                         "run": res.get("run"),
+                         "strings": strs[:12]})
+        if args.verbose and tried % 50 == 0:
+            sys.stderr.write("  ... %d/%d hits=%d\n"
+                             % (tried, len(cands), len(hits)))
+
+    res = {"verb": "sweep", "elf": e.path, "machine": e.machine,
+           "argmode": args.argmode, "seeds": len(args.seed or []),
+           "novel": bool(args.novel),
+           "eh": bool(args.eh),
+           "eh_total": len(e._eh or []),
+           "candidates": len(cands), "tried": tried,
+           "hits": len(hits), "hist": hist,
+           "hit_rows": hits[:args.max_hits], "errors": errors}
+
+    ev.assert_count(tried, 1, "至少尝试 1 个函数")
+    ev.assert_count(sum(hist.values()), 1, "至少 1 次模拟有结论")
+    ok = hist.get("ok", 0) + hist.get("STOP:extern-exit", 0)
+    ev.assert_count(ok, 1, "至少 1 个函数跑到返回（ok=%d）" % ok)
+    if hits:
+        ev.assert_count(len(hits), 1, "扫出可打印明文")
+    else:
+        ev.assert_note("本轮没有函数产出可打印串（仅记录）",
+                       "hist=%s" % json.dumps(hist, ensure_ascii=False))
+    return _emit(res, args, ev, "sweep")
+
+
+EORS = ("eor", "eon")
+CONSTOPS = ("mov", "movz", "movk", "and", "orr", "add", "sub", "cmp", "lsl",
+            "lsr", "asr", "ubfx", "sbfx", "bfi", "bfxil")
+CALLS = ("bl", "blr", "blraa", "blraaz", "blrab", "blrabz")
+
+
+def _score_func(md, blob, base, max_insn):
+    """返回 dict(n, eor, cst, back, calls)；n 是实际反汇编条数。"""
+    n = eor = cst = back = calls = 0
+    try:
+        for ins in md.disasm(blob, base):
+            n += 1
+            if n > max_insn:
+                break
+            m = ins.mnemonic
+            if m in EORS:
+                eor += 1
+            elif m in CONSTOPS:
+                cst += 1
+            if m in CALLS:
+                calls += 1
+            elif m.startswith("b") and m not in ("bic", "bif"):
+                try:
+                    t = int(ins.op_str.lstrip("#"), 0)
+                    if t < ins.address:
+                        back += 1
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return {"n": n, "eor": eor, "cst": cst, "back": back, "calls": calls}
+
+
+def _classify(run):
+    """把 emulate() 的 run 字符串归成 (bucket, is_expected_failure)。"""
+    if run in ("ok",):
+        return "ok", False
+    if run.startswith("STOP:extern-exit"):
+        return "returned", False
+    if run.startswith("STOP:"):
+        return "budget", False
+    if "Invalid memory read" in run or "Invalid memory write" in run:
+        # --argmode zero 给的是 NULL 指针，解引用失败是预期行为
+        return "expected-null-deref", True
+    if "Invalid instruction" in run or "UC_ERR_EXCEPTION" in run:
+        return "bad-insn", False
+    return "unexplained", False
+
+
+def cmd_hunt(e, args, ev):
+    """静态筛 + 动态验。"""
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    md.detail = False
+    pat = re.compile(args.filter, re.I) if args.filter else None
+
+    # ── 候选 ────────────────────────────────────────────────────────
+    if args.eh:
+        starts = sorted(set(list(e.recover_eh()) + list(e.syms.values())))
+        cands = [("0x%x" % a, a) for a in starts]
+    else:
+        cands = [(nm, e.syms[nm]) for nm in sorted(e.syms, key=lambda x: e.syms[x])]
+    if pat:
+        cands = [(nm, a) for nm, a in cands if pat.search(nm)]
+    if not cands:
+        ev.assert_unknown("候选集非空", "filter=%r eh=%s" % (args.filter, args.eh))
+        return _emit({"verb": "hunt", "elf": e.path, "candidates": 0,
+                      "error": "no candidates"}, args, ev, "hunt")
+
+    # 可执行内存视图
+    exec_segs = []
+    for seg in e.elf.iter_segments():
+        if seg["p_type"] != "PT_LOAD" or not (seg["p_flags"] & 1):
+            continue
+        try:
+            exec_segs.append((seg["p_vaddr"], seg["p_vaddr"] + seg["p_filesz"],
+                              seg.data()))
+        except Exception:
+            pass
+
+    def slice_at(addr, want):
+        for lo, hi, b in exec_segs:
+            if lo <= addr < hi:
+                return b[addr - lo:min(hi, addr + want) - lo]
+        return None
+
+    # ── 静态打分 ────────────────────────────────────────────────────
+    addrs = sorted(set(a for _, a in cands))
+    nxt = {}
+    for i, a in enumerate(addrs):
+        nxt[a] = addrs[i + 1] if i + 1 < len(addrs) else a + 0x800
+    name_of = {}
+    for nm, a in cands:
+        name_of.setdefault(a, nm)
+
+    scored = []
+    for nm, a in cands:
+        span = max(16, min(nxt.get(a, a + 0x800) - a, args.hunt_max_bytes))
+        blob = slice_at(a, span)
+        if not blob:
+            continue
+        s = _score_func(md, blob, a, args.hunt_max_scan)
+        if s["n"] < args.hunt_min_insn or s["n"] > 20000:
+            continue
+        n = float(s["n"])
+        s["a"] = a
+        s["name"] = nm
+        s["xor"] = round(s["eor"] / n, 4)
+        s["cstf"] = round(s["cst"] / n, 4)
+        scored.append(s)
+
+    if not scored:
+        ev.assert_count(len(cands), 1, "候选非空")
+        ev.assert_note("静态筛选后无候选（阈值过严，仅记录）",
+                       "cands=%d min_insn=%d" % (len(cands), args.hunt_min_insn))
+        return _emit({"verb": "hunt", "elf": e.path,
+                      "candidates": len(cands), "scanned": 0, "results": []},
+                     args, ev, "hunt")
+
+    # 两种排序：xor 优先（对称加密）/ back 优先（循环密集）
+    if args.hunt_sort == "loop":
+        scored.sort(key=lambda r: (-r["back"], -r["n"], -r["xor"]))
+    elif args.hunt_sort == "const":
+        scored.sort(key=lambda r: (-r["cstf"], -r["xor"], -r["n"]))
+    else:
+        scored.sort(key=lambda r: (-r["xor"], -r["back"], -r["n"]))
+
+    budget = args.budget or args.top
+    top = scored[:budget]
+
+    # ── 动态验证 ────────────────────────────────────────────────────
+    pat_args = []
+    if args.argmode == "scratch":
+        pat_args = [SCRATCH + 0x10000 * i for i in range(4)]
+
+    seed_blob = b""
+    for sd in (args.seed or []):
+        try:
+            seed_blob += bytes(bytearray.fromhex(sd.split(":", 1)[1]))
+        except Exception:
+            pass
+
+    results = []
+    hist = {}
+    unexpected = []
+    for r in top:
+        try:
+            res = emulate(e, r["a"], pat_args, args.max_insn, 0, None, args.seed)
+        except Exception as ex:
+            hist["EXC:%s" % type(ex).__name__] =                 hist.get("EXC:%s" % type(ex).__name__, 0) + 1
+            unexpected.append({"a": "0x%x" % r["a"], "err": str(ex)[:100]})
+            continue
+        run = res.get("run", "?")
+        bucket, expected = _classify(run)
+        hist[bucket] = hist.get(bucket, 0) + 1
+        if bucket in ("unexplained", "bad-insn"):
+            unexpected.append({"a": "0x%x" % r["a"], "run": run,
+                               "insn": res.get("insn")})
+        strs = res.get("strings") or []
+        if args.novel and strs:
+            strs = [x for x in strs
+                    if x.encode("ascii", "ignore") not in seed_blob
+                    and len(set(x)) > 2]
+        results.append({
+            "a": "0x%x" % r["a"], "name": r["name"], "xor": r["xor"],
+            "cst": r["cstf"], "back": r["back"], "n": r["n"],
+            "run": run, "bucket": bucket, "insn": res.get("insn"),
+            "wc": res.get("write_count"), "spin": res.get("max_same_addr"),
+            "strs": strs[:10],
+        })
+
+    hits = [x for x in results if x.get("strs")]
+    out = {"verb": "hunt", "elf": e.path, "machine": e.machine,
+           "eh": bool(args.eh), "eh_total": len(e._eh or []),
+           "candidates": len(cands), "scanned": len(scored),
+           "sort": args.hunt_sort, "top": len(top),
+           "hist": hist, "hit_count": len(hits),
+           "hits": hits[:args.max_hits],
+           "results": results[:args.max_hits],
+           "unexpected": unexpected[:20]}
+
+    ev.assert_count(len(top), 1, "至少动态验证 1 个函数")
+    ev.assert_count(sum(hist.values()), 1, "至少 1 次模拟有结论")
+    good = hist.get("ok", 0) + hist.get("returned", 0)
+    ev.assert_count(good, 1, "至少 1 个函数正常返回（%d/%d）" % (good, len(top)))
+    # 预期失败是证据的一部分，不是缺陷；但必须显式记录
+    exp = hist.get("expected-null-deref", 0) + hist.get("budget", 0)
+    if exp:
+        ev.assert_note("非正常返回均为预期（NULL 解引用 / 预算用尽）",
+                       "expected=%d hist=%s" % (exp, json.dumps(hist, ensure_ascii=False)))
+    if unexpected:
+        unexp = [x for x in unexpected if not str(x.get("run", "")).startswith("FAIL:Invalid")]
+        if unexp:
+            ev.assert_unknown("未解释的模拟失败", json.dumps(unexp[:3], ensure_ascii=False)[:300])
+    if hits:
+        ev.assert_count(len(hits), 1, "扫出可打印明文")
+    else:
+        ev.assert_note("本轮无明文（仅记录 top=%d 的静态分与动态桶）" % len(top),
+                       "hist=%s" % json.dumps(hist, ensure_ascii=False))
+    return _emit(out, args, ev, "hunt")
+
+
+def cmd_sturb(e, args, ev):
+    """逐字节 sturb 字符串混淆还原。
+
+    静态扫描（strings / grep / .rodata）对这一类**必然 0 命中**，因为密文
+    被展开成逐字节 `mov` 立即数，文件里不存在明文或密文字节。
+    """
+    r = sturb_scan(e, minlen=args.min_len or 12,
+                   min_score=args.sturb_min_score,
+                   only_func=(int(args.func, 0) if args.func else None))
+    if args.filter:
+        import re as _re
+        try:
+            rx = _re.compile(args.filter, _re.I)
+        except Exception:
+            rx = None
+        if rx is not None:
+            r["found"] = [f for f in r["found"] if rx.search(f["text"])]
+            r["n"] = len(r["found"])
+    if args.limit:
+        r["found"] = r["found"][:args.limit]
+    r["returned"] = len(r["found"])
+    ev.assert_count(r["funcs"], 1, "函数数 >= 1")
+    ev.assert_note("含 sturb 段的函数", str(r["funcs_with_sturb"]))
+    ev.assert_count(r["n"], 1, "解出至少 1 条字符串")
+    for f in r["found"][:5]:
+        ev.assert_note("样例 %s" % f["ea"], f["text"][:110])
+    return _emit(r, args, ev, "sturb")
+
+VERBS = ("list", "run", "sweep", "hunt", "plt", "sturb")
+NEEDS_TARGET = ("run",)
+
+
+def cmd_plt(e, args, ev):
+    """PLT/GOT 反查：地址 -> 外部符号名。"""
+    import struct as _struct
+    R_JS = 1026
+    A = AUTHORITY_ARTIFACT
+
+    dynsym = {}
+    for sec in e.elf.iter_sections():
+        if sec.name == ".dynsym":
+            for i, s in enumerate(sec.iter_symbols()):
+                dynsym[i] = s.name
+
+    got2name = {}
+    rela_plt = e.elf.get_section_by_name(".rela.plt")
+    if rela_plt is not None:
+        for r in rela_plt.iter_relocations():
+            if r["r_info_type"] == R_JS:
+                got2name[r["r_offset"]] = dynsym.get(r["r_info_sym"], "?")
+
+    plt = {}
+    for sec in e.elf.iter_sections():
+        if sec.name != ".plt":
+            continue
+        base, size = sec.header.sh_addr, sec.header.sh_size
+        blob = e.read_at(base, size)
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        md.detail = True
+        for off in range(0, size, 16):
+            a = base + off
+            chunk = blob[off:off + 16]
+            if len(chunk) < 16:
+                break
+            ins = list(md.disasm(chunk, a))
+            if len(ins) != 4:
+                continue
+            m = [i.mnemonic for i in ins]
+            if m != ["adrp", "ldr", "add", "br"]:
+                continue
+            try:
+                page = ins[0].operands[1].imm
+                disp = ins[1].operands[1].mem.disp
+            except Exception:
+                continue
+            slot = page + disp
+            plt[a] = {"plt": a, "got": slot, "name": got2name.get(slot, "?")}
+
+    # 多种查询模式
+    if args.plt_grep:
+        pat = args.plt_grep.lower()
+        rows = [v for k, v in sorted(plt.items()) if pat in (v["name"] or "").lower()]
+    elif args.at:
+        rows = []
+        for s in args.at:
+            v = int(s, 0)
+            if v in plt:
+                rows.append(plt[v])
+            elif v in got2name:
+                rows.append({"plt": None, "got": v, "name": got2name[v]})
+            else:
+                rows.append({"plt": v, "got": None, "name": "<not PLT/GOT>"})
+    else:
+        rows = [v for k, v in sorted(plt.items())][:args.limit]
+
+    res = {"plt_entries": len(plt), "got_slots": len(got2name),
+           "returned": len(rows),
+           "rows": [{"plt": fmt_addr(r["plt"]) if r["plt"] else None,
+                     "got": fmt_addr(r["got"]) if r["got"] else None,
+                     "name": r["name"]} for r in rows]}
+    ev.assert_note("plt", "%d/%d 条" % (len(rows), len(plt)))
+    ev.assert_count(len(plt), 1, "PLT 条目数")
+    return _emit(res, args, ev, "plt")
+
+
+def main():
+    ap = UsageParser(prog="uc-batch",
+                     description="unicorn arm64 模拟器（JEB EEmulator 的替代）")
+    ap.add_argument("verb", choices=list(VERBS))
+    ap.add_argument("elf", nargs="?", default="")
+    ap.add_argument("func", nargs="?", default="")
+    ap.add_argument("--out")
+    ap.add_argument("--limit", type=int, default=80)
+    ap.add_argument("--filter", default="")
+    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--max-insn", type=int, default=200000)
+    ap.add_argument("--budget", type=int, default=0)
+    ap.add_argument("--max-hits", type=int, default=40)
+    ap.add_argument("--trace", type=int, default=0)
+    ap.add_argument("--args", default="")
+    ap.add_argument("--map", action="append", default=[])
+    ap.add_argument("--seed", action="append", default=[])
+    ap.add_argument("--eh", action="store_true",
+                    help="用 .eh_frame_hdr 恢复函数边界（含被 strip 的）")
+    ap.add_argument("--novel", action="store_true",
+                    help="只报种子里没有的串")
+    ap.add_argument("--plt-grep", dest="plt_grep", default=None,
+                    help="plt 动词：按外部符号名过滤")
+    ap.add_argument("--gc-every", dest="gc_every", type=int, default=25,
+                    help="sweep/hunt: 每 N 个候选做一次 gc（防 C 侧累积）")
+    ap.add_argument("--at", action="append", default=[],
+                    help="plt 动词：要解析的地址，可重复")
+    ap.add_argument("--argmode", default="zero",
+                    choices=["zero", "scratch"])
+    ap.add_argument("--dump", action="append", default=[],
+                    help="ADDR:LEN, 跑完导出内存")
+    ap.add_argument("--sturb-min-score", dest="sturb_min_score",
+                    type=int, default=3,
+                    help="sturb: 英文词表打分阈值")
+    ap.add_argument("--min-len", dest="min_len", type=int, default=12,
+                    help="sturb: 还原串最小长度")
+    ap.add_argument("--envelope", action="store_true")
+    ap.add_argument("--raw", action="store_true")
+    ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--top", type=int, default=24,
+                    help="hunt: 静态排名前 N 个进入动态验证")
+    ap.add_argument("--hunt-sort", default="xor",
+                    choices=["xor", "loop", "const"],
+                    help="hunt: 静态排序依据（xor 密度 / 循环强度 / 立即数密度）")
+    ap.add_argument("--hunt-min-insn", type=int, default=30,
+                    help="hunt: 少于该指令数的函数视为碎片跳过")
+    ap.add_argument("--hunt-max-scan", type=int, default=4000,
+                    help="hunt: 每个函数最多反汇编多少条用于打分")
+    ap.add_argument("--hunt-max-bytes", type=int, default=65536,
+                    help="hunt: 每个函数最多取多少字节")
+    args = ap.parse_args()
+
+    if ELFFile is None:
+        sys.stderr.write("pyelftools 未安装\n")
+        return 5 if not args.envelope else EXIT_USAGE
+    if Cs is None:
+        sys.stderr.write("capstone 未安装\n")
+        return 5 if not args.envelope else EXIT_USAGE
+    if not args.elf:
+        sys.stderr.write("%s 需要 <elf>\n" % args.verb)
+        return 2 if not args.envelope else EXIT_USAGE
+    if args.verb in NEEDS_TARGET and not args.func:
+        sys.stderr.write("%s 需要 <函数名或 0x 地址>\n" % args.verb)
+        return 2 if not args.envelope else EXIT_USAGE
+    if not os.path.exists(args.elf):
+        sys.stderr.write("输入不存在: %s\n" % args.elf)
+        return 3 if not args.envelope else EXIT_USAGE
+    require_input(args.elf, "输入文件")
+
+    e = Elf(args.elf)
+    if not e.readable():
+        sys.stderr.write("不是 AArch64（machine=%s）\n" % e.machine)
+        return 3 if not args.envelope else EXIT_USAGE
+
+    ev = Evidence(provider="unicorn",
+                  provider_version=getattr(__import__("unicorn"), "__version__", "?"),
+                  operation=args.verb,
+                  subject=args.elf,
+                  authority=AUTHORITY_ARTIFACT)
+
+    handlers = {"list": cmd_list, "run": cmd_run, "sweep": cmd_sweep,
+                "hunt": cmd_hunt, "plt": cmd_plt,
+                "sturb": cmd_sturb}
+    try:
+        return handlers[args.verb](e, args, ev)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        import traceback
+        payload = {"verb": args.verb, "fatal": "unhandled: %s: %s"
+                   % (type(exc).__name__, exc),
+                   "traceback": traceback.format_exc()[-1500:]}
+        ev.assert_unknown("驱动未崩溃", payload["fatal"])
+        if args.envelope:
+            return ev.emit(payload, raw=args.raw)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main())

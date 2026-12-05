@@ -1,0 +1,326 @@
+{
+ "_comment": [
+  "逆向工具链清单 —— ops/re_upgrade.py 的数据源。",
+  "每条记录回答三个问题：本地在哪(p path)、怎么问版本(version_cmd/regex)、上游是谁(upstream/package)。",
+  "kind 决定升级通道：github = 下 asset 替换；pypi/uvtool = 包管理器；manual = 只能人工。",
+  "asset_regex 只在有匹配的 release 附件时才允许一键安装 —— 空则只做版本提示。",
+  "version_cmd 里的路径是机器实况，换机器要改；local_version 可在探测失败时硬写。"
+ ],
+ "tools": [
+  {
+   "name": "kuna",
+   "kind": "github",
+   "upstream": "Noelo-Lab/kuna",
+   "path": "C:\\Users\\20484\\tools\\kuna\\kuna.exe",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\kuna\\kuna.exe",
+    "--version"
+   ],
+   "version_regex": "kuna\\s+v?([0-9][0-9.]*)",
+   "asset_regex": "windows.*x86_64.*\\.zip$|kuna.*win.*\\.zip$",
+   "install": "解压 kuna-v*-windows-x86_64/kuna.exe 覆盖 tools\\kuna\\kuna.exe，并复制一份为 k2.exe（本机 k2 是同字节别名）",
+   "note": "kuna 是 Ghidra 反编译器的 Rust 重写（SLEIGH 规格编进二进制），本机的 Ghidra 核心替换件；k2.exe 是同字节别名，mirror_to 会在升级后自动同步",
+   "mirror_to": [
+    "C:\\Users\\20484\\tools\\kuna\\k2.exe"
+   ]
+  },
+  {
+   "name": "radare2",
+   "kind": "github",
+   "upstream": "radareorg/radare2",
+   "path": "C:\\Users\\20484\\tools\\radare2\\current\\bin\\radare2.EXE",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\radare2\\current\\bin\\radare2.EXE",
+    "-v"
+   ],
+   "version_regex": "radare2\\s+([0-9][^\\s]*)",
+   "asset_regex": "radare2-.*-w64\\.zip$",
+   "install": "整树铺到 tools\\radare2\\current（固定目录，版本写进 current\\VERSION）",
+   "note": "目录名不再带版本：tree 模式落到固定 current/，path 不随升级变化",
+   "install_mode": "tree",
+   "install_dir": "C:\\Users\\20484\\tools\\radare2\\current"
+  },
+  {
+   "name": "jadx",
+   "kind": "github",
+   "upstream": "skylot/jadx",
+   "path": "C:\\Users\\20484\\tools\\jadx-current\\bin\\jadx.bat",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\jadx-current\\bin\\jadx.bat",
+    "--version"
+   ],
+   "version_regex": "^([0-9][0-9.]*)",
+   "asset_regex": "jadx-.*\\.zip$",
+   "install": "整树铺到 tools\\jadx-current（固定目录）。不走 choco：choco 目录是管理员 ACL，且 shim 还停在 1.5.5",
+   "note": "改为 tree 模式 + tools\\jadx-current，原因是 choco shim 停在 1.5.5 且 ProgramData\\chocolatey 无写权限；tree 安装后需把 PATH 的 jadx 指向 current\\bin",
+   "install_mode": "tree",
+   "install_dir": "C:\\Users\\20484\\tools\\jadx-current"
+  },
+  {
+   "name": "apktool",
+   "kind": "github",
+   "upstream": "iBotPeaches/Apktool",
+   "path": "C:\\Users\\20484\\tools\\apktool.bat",
+   "version_cmd": [
+    "cmd",
+    "/c",
+    "C:\\Users\\20484\\tools\\apktool.bat",
+    "--version"
+   ],
+   "version_regex": "^([0-9][0-9.]*)",
+   "asset_regex": "apktool_[0-9.]+\\.jar$",
+   "install": "把新 apktool_<ver>.jar 覆盖到 tools\\apktool.jar（apktool.bat 引用它），jar 名变了要同步改 bat",
+   "note": "bat 包一层 java -jar；jar 文件名含版本，升级时 bat 内的路径要一起改"
+  },
+  {
+   "name": "capa",
+   "kind": "github",
+   "upstream": "mandiant/capa",
+   "path": "C:\\Users\\20484\\tools\\capa\\capa.EXE",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\capa\\capa.EXE",
+    "--version"
+   ],
+   "version_regex": "([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "asset_regex": "capa-.*windows.*\\.zip$",
+   "install": "解压覆盖 tools\\capa\\（保留 rules 目录，规则集与二进制要同版本）",
+   "note": "PyInstaller 单文件；升级后必须 `capa --version` + 跑一次规则加载验证"
+  },
+  {
+   "name": "floss",
+   "kind": "github",
+   "upstream": "mandiant/flare-floss",
+   "path": "C:\\Users\\20484\\tools\\floss\\floss.EXE",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\floss\\floss.EXE",
+    "--version"
+   ],
+   "version_regex": "v([0-9][^\\s-]*)",
+   "asset_regex": "floss-.*windows.*\\.zip$",
+   "install": "解压覆盖 tools\\floss\\",
+   "note": "版本串形如 v3.2.0-0-g69e8ea2（git describe），vkey 会吃掉 -0-g 后缀"
+  },
+  {
+   "name": "yara-x",
+   "kind": "github",
+   "upstream": "VirusTotal/yara-x",
+   "path": "C:\\Users\\20484\\tools\\yara-x\\yr.EXE",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\yara-x\\yr.EXE",
+    "--version"
+   ],
+   "version_regex": "yara-x-cli\\s+([0-9][0-9.]*)",
+   "asset_regex": "yara-x-.*windows.*\\.zip$",
+   "install": "解压覆盖 tools\\yara-x\\（yr / yara-x 两个 exe 一起换）",
+   "note": "Rust 实现，发布节奏快；rules 格式与旧 YARA 不 100% 兼容"
+  },
+  {
+   "name": "die",
+   "kind": "github",
+   "upstream": "horsicq/Detect-It-Easy",
+   "path": "C:\\Users\\20484\\tools\\die\\die.exe",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\die\\die.exe",
+    "--version"
+   ],
+   "version_regex": "v([0-9][0-9.]*)",
+   "asset_regex": "die_win64.*\\.zip$|DIE.*win.*\\.zip$",
+   "install": "解压覆盖 tools\\die\\（db/ 签名库与 exe 必须同版本）",
+   "note": "release 附件命名历史上变过（die_win64_portable / DIE_Win64），asset_regex 命中不了就只提示版本"
+  },
+  {
+   "name": "de4dot",
+   "kind": "github",
+   "upstream": "de4dot/de4dot",
+   "path": "C:\\Users\\20484\\tools\\de4dot-cex\\de4dot-x64.exe",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\de4dot-cex\\de4dot-x64.exe",
+    "--help"
+   ],
+   "version_regex": "de4dot\\s+v([0-9][0-9.]*)",
+   "asset_regex": "",
+   "install": "上游已多年不发 release；只能从 CI artifact 或 fork 取，人工替换",
+   "note": ".NET 脱壳；原仓库 0xd4d/de4dot 归档，本机用的是 de4dot-cex 变体"
+  },
+  {
+   "name": "goresym",
+   "kind": "github",
+   "upstream": "mandiant/GoReSym",
+   "path": "C:\\Users\\20484\\tools\\goresym\\GoReSym.EXE",
+   "version_cmd": [
+    "C:\\Users\\20484\\tools\\goresym\\GoReSym.EXE",
+    "-about"
+   ],
+   "version_regex": "Version:\\s*v?([0-9][0-9.]*)",
+   "asset_regex": "GoReSym.*\\.zip$|GoReSym_windows.*",
+   "install": "覆盖 tools\\goresym\\GoReSym.EXE",
+   "note": "Go 符号恢复；-h/--version 都不打印版本（go flag 包），只有 -about 才有 Version 行"
+  },
+  {
+   "name": "frida",
+   "kind": "pypi",
+   "package": "frida",
+   "path": "D:\\Scripts\\frida.EXE",
+   "version_cmd": [
+    "D:\\Scripts\\frida.EXE",
+    "--version"
+   ],
+   "version_regex": "^([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "upgrade_cmd": [
+    "D:\\python.exe",
+    "-m",
+    "pip",
+    "install",
+    "-U",
+    "frida",
+    "frida-tools"
+   ],
+   "install": "pip install -U frida frida-tools（D:\\python.exe 的环境，不是系统 python）",
+   "note": "动态插桩核心；frida-tools 依赖它，升级 frida 时 frida-tools 一起升"
+  },
+  {
+   "name": "objection",
+   "kind": "pypi",
+   "package": "objection",
+   "path": "D:\\Scripts\\objection.EXE",
+   "version_cmd": [
+    "D:\\Scripts\\objection.EXE",
+    "--version"
+   ],
+   "version_regex": "([0-9]+\\.[0-9]+\\.[0-9]+)",
+   "upgrade_cmd": [
+    "D:\\python.exe",
+    "-m",
+    "pip",
+    "install",
+    "-U",
+    "objection"
+   ],
+   "install": "pip install -U objection；**当前已坏**（click 参数不兼容），升级本身就是修复手段",
+   "note": "frida 的命令行封装；曾因 click 8.1.8 不支持 deprecated= 而整体不可用，requires 记录这个隐性依赖",
+   "requires": {
+    "click": ">=8.2"
+   }
+  },
+  {
+   "name": "uv",
+   "kind": "github",
+   "upstream": "astral-sh/uv",
+   "path": "C:\\Users\\20484\\.local\\bin\\uv.EXE",
+   "version_cmd": [
+    "C:\\Users\\20484\\.local\\bin\\uv.EXE",
+    "--version"
+   ],
+   "version_regex": "uv\\s+([0-9][0-9.]*)",
+   "asset_regex": "uv-x86_64-pc-windows-msvc\\.zip$",
+   "install": "解压覆盖到 .local\\bin\\；或 `uv self update`",
+   "note": "uv 托管着 pyghidra-mcp / semble / wireshark-mcp / skillevaluator，先升它再升那批"
+  },
+  {
+   "name": "x64dbg",
+   "kind": "github",
+   "upstream": "x64dbg/x64dbg",
+   "path": "C:\\Users\\20484\\tools\\x64dbg\\release\\x64\\x64dbg.exe",
+   "version_cmd": [],
+   "version_scheme": "date",
+   "tag_regex": "^(\\d{4}\\.\\d{2}\\.\\d{2})$",
+   "asset_regex": "snapshot_.*\\.zip$",
+   "install": "快照包解压覆盖 tools\\x64dbg\\release\\",
+   "note": "上游只发 snapshot 快照（tag 形如 2026.05.27），没有语义版本。快照日期从包内 release-notes.md 首行 <!-- 2026.05.27 --> 读，**不要用 mtime**：mtime 是解压时间不是快照日期，实测会误报成更新",
+   "date_from": "C:\\Users\\20484\\tools\\x64dbg\\release\\release-notes.md"
+  },
+  {
+   "name": "gda",
+   "kind": "manual",
+   "path": "C:\\Users\\20484\\tools\\gda4.12\\GDA.exe",
+   "local_version": "4.12",
+   "note": "GDA 闭源，官网 http://www.gda.wiki:9090/ 下载，只做版本提示"
+  },
+  {
+   "name": "ida",
+   "kind": "manual",
+   "path": "C:\\Program Files\\IDA Professional 9.4\\ida.exe",
+   "local_version": "9.4",
+   "note": "Hex-Rays 商业授权，升级走官方安装包；不要自动替换"
+  },
+  {
+   "name": "binaryninja",
+   "kind": "manual",
+   "path": "C:\\Users\\20484\\Documents\\Default Project\\bn_personal\\binaryninja.exe",
+   "local_version": "6.0.10601",
+   "note": "Vector 35 商业授权（Personal）；升级在 GUI 内 Check for Updates"
+  },
+  {
+   "name": "jeb",
+   "kind": "manual",
+   "path": "C:\\Users\\20484\\Documents\\Default Project\\jeb\\bin\\app\\jeb.jar",
+   "local_version": "5.48",
+   "note": "PNF Software 商业授权；覆盖 jar 会让 license 校验失效，只做版本提示"
+  },
+  {
+   "name": "ghidra",
+   "kind": "github",
+   "upstream": "NationalSecurityAgency/ghidra",
+   "path": "C:\\Users\\20484\\tools\\ghidra_12.2_PUBLIC\\support\\analyzeHeadless.bat",
+   "local_version": "12.2",
+   "asset_regex": "",
+   "install": "Ghidra 官方不发 release asset，只发 github release 正文里的下载链接；人工解压",
+   "note": "本机用 cli-ghidra(pyghidra) 调用；kuna 已替代它的反编译主力位置"
+  },
+  {
+   "name": "pyghidra-mcp",
+   "kind": "uvtool",
+   "package": "pyghidra-mcp",
+   "upstream": "clearbluejar/pyghidra-mcp",
+   "path": "",
+   "version_cmd": [
+    "C:\\Users\\20484\\.local\\bin\\uv.EXE",
+    "tool",
+    "list"
+   ],
+   "version_regex": "pyghidra-mcp v([0-9][0-9.]*)",
+   "install": "uv tool upgrade pyghidra-mcp",
+   "note": "uv 托管；升级后要重启 MCP 后端"
+  },
+  {
+   "name": "semble",
+   "kind": "uvtool",
+   "package": "semble",
+   "upstream": "MinishLab/semble",
+   "path": "",
+   "version_cmd": [
+    "C:\\Users\\20484\\.local\\bin\\uv.EXE",
+    "tool",
+    "list"
+   ],
+   "version_regex": "semble v([0-9][0-9.]*)",
+   "install": "uv tool upgrade semble",
+   "note": "代码检索 MCP；升级后 ~/.claude.json 里的启动命令不用改"
+  },
+  {
+   "name": "wireshark-mcp",
+   "kind": "uvtool",
+   "package": "wireshark-mcp",
+   "upstream": "",
+   "path": "",
+   "version_cmd": [
+    "C:\\Users\\20484\\.local\\bin\\uv.EXE",
+    "tool",
+    "list"
+   ],
+   "version_regex": "wireshark-mcp v([0-9][0-9.]*)",
+   "install": "uv tool upgrade wireshark-mcp",
+   "note": "依赖系统 Wireshark/tshark；升级 MCP 不会升 tshark"
+  },
+  {
+   "name": "mcp-server-frida",
+   "kind": "pypi",
+   "package": "frida-mcp",
+   "path": "",
+   "local_version": null,
+   "install": "pip install -U frida-mcp",
+   "note": "frida 的 MCP 封装（PyPI 包名 frida-mcp，命令名 mcp-server-frida）；已装 0.1.1",
+   "version_cmd": null
+  }
+ ]
+}

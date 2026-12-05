@@ -1,0 +1,50 @@
+# Verification overlay generated from the mosi block in
+# ~/.dsh/profiles/desktop/cordis.patch.yml -- proves that exact profile body
+# passes the llm-pi-ai config schema and serves a real request.
+- id: llm-pi-ai
+  config:
+    providers:
+      mosi:
+        displayName: MOSI (Nex-N2.6)
+        api: openai-completions
+        baseURL: https://api.mosi.cn/v1
+        apiKeyEnv: MOSI_API_KEY
+        maxRequestImageBytes: 6291456
+        compat:
+          thinkingFormat: deepseek
+        models:
+        - id: nex-n2.6
+          name: Nex-N2.6 别名 (MOSI·限时免费)
+          contextWindow: 262144
+          maxTokens: 32768
+          input:
+          - text
+          - image
+          reasoningEfforts:
+            'off': null
+            minimal: minimal
+            low: low
+            medium: medium
+            high: high
+            xhigh: xhigh
+            max: max
+        - id: nex-n2.6-2026-11-05
+          name: Nex-N2.6 1105 快照 (MOSI·限时免费)
+          contextWindow: 262144
+          maxTokens: 32768
+          input:
+          - text
+          - image
+          reasoningEfforts:
+            'off': null
+            minimal: minimal
+            low: low
+            medium: medium
+            high: high
+            xhigh: xhigh
+            max: max
+- id: agent-default-model
+  config:
+    provider: mosi
+    model: nex-n2.6
+    reasoningEffort: high

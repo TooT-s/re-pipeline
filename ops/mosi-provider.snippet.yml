@@ -1,0 +1,49 @@
+      # ── MOSI 开放平台（api.mosi.cn）· Nex-N2.6（基于 GLM-5.3-Flash 后训练）──
+      # 密钥：.credentials.yaml 里的 MOSI_API_KEY（该文件有 watcher，改完即生效）。
+      # 这段属于 profile 的 patch 层，只在 DSH 启动时装载 —— 改完要重启应用才会出现。
+      # 丢了怎么补：D:\python.exe "ops\apply-mosi-provider.py"（幂等，先备份再校验）。
+      # 实测要点（2026-11-17/18 直连 curl 验证，不是照文档抄）：
+      #   · nex-n2.6 是别名，实际落到快照 nex-n2.6-2026-11-05（看响应 model 字段）
+      #   · 上下文 256K = 262144；实测 150020 prompt tokens 仍 200，排除 128K 上限
+      #   · 输出默认 8192 / 上限 131072；思考与回答共享 max_tokens，故给 32768
+      #   · 思考关不掉：thinking:{type:disabled} → 400 "Nex does not support
+      #     disabling thinking"；故 off 映射 null = 不发该字段，保留默认思考
+      #   · reasoning_effort 的 minimal..max 六档网关全部接受（不校验取值）
+      #   · 输入 text+image（data URL 可用，URL 形式会 400）、输出 text
+      #   · 单请求体 ≤ 10 MiB，故 maxRequestImageBytes 压到 6 MiB（默认 20 MiB 会超）
+      #   · tob-kimi-k3 在 /v1/models 里但当前 key 调用 403，不挂载
+      mosi:
+        displayName: MOSI (Nex-N2.6)
+        api: openai-completions
+        baseURL: https://api.mosi.cn/v1
+        apiKeyEnv: MOSI_API_KEY
+        maxRequestImageBytes: 6291456
+        compat:
+          thinkingFormat: deepseek
+        models:
+          - id: nex-n2.6
+            name: Nex-N2.6 别名 (MOSI·限时免费)
+            contextWindow: 262144
+            maxTokens: 32768
+            input: [text, image]
+            reasoningEfforts:
+              'off': null
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: nex-n2.6-2026-11-05
+            name: Nex-N2.6 1105 快照 (MOSI·限时免费)
+            contextWindow: 262144
+            maxTokens: 32768
+            input: [text, image]
+            reasoningEfforts:
+              'off': null
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max

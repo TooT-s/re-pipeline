@@ -1,0 +1,137 @@
+{
+ "kuna": {
+  "at": 1796308668.7139828,
+  "latest": "1.1014",
+  "note": "GitHub Noelo-Lab/kuna releases/latest",
+  "asset_url": "https://github.com/Noelo-Lab/kuna/releases/download/v1.1014/kuna-v1.1014-windows-x86_64.zip",
+  "asset_name": "kuna-v1.1014-windows-x86_64.zip"
+ },
+ "radare2": {
+  "at": 1796308668.7139828,
+  "latest": "6.2.6",
+  "note": "GitHub radareorg/radare2 releases/latest",
+  "asset_url": "https://github.com/radareorg/radare2/releases/download/6.2.6/radare2-6.2.6-w64.zip",
+  "asset_name": "radare2-6.2.6-w64.zip"
+ },
+ "jadx": {
+  "at": 1796308668.7139828,
+  "latest": "1.5.7",
+  "note": "GitHub skylot/jadx releases/latest",
+  "asset_url": "https://github.com/skylot/jadx/releases/download/v1.5.7/jadx-1.5.7.zip",
+  "asset_name": "jadx-1.5.7.zip"
+ },
+ "apktool": {
+  "at": 1796308668.7139828,
+  "latest": "3.0.3",
+  "note": "GitHub iBotPeaches/Apktool releases/latest",
+  "asset_url": "https://github.com/iBotPeaches/Apktool/releases/download/v3.0.3/apktool_3.0.3.jar",
+  "asset_name": "apktool_3.0.3.jar"
+ },
+ "capa": {
+  "at": 1796308668.7139828,
+  "latest": "10.0.0",
+  "note": "GitHub mandiant/capa releases/latest",
+  "asset_url": "https://github.com/mandiant/capa/releases/download/v10.0.0/capa-v10.0.0-windows.zip",
+  "asset_name": "capa-v10.0.0-windows.zip"
+ },
+ "floss": {
+  "at": 1796308668.7139828,
+  "latest": "3.2.0",
+  "note": "GitHub mandiant/flare-floss releases/latest",
+  "asset_url": "https://github.com/mandiant/flare-floss/releases/download/v3.2.0/floss-v3.2.0-windows.zip",
+  "asset_name": "floss-v3.2.0-windows.zip"
+ },
+ "yara-x": {
+  "at": 1796308668.7139828,
+  "latest": "1.25.0",
+  "note": "GitHub VirusTotal/yara-x releases/latest",
+  "asset_url": "https://github.com/VirusTotal/yara-x/releases/download/v1.25.0/yara-x-v1.25.0-x86_64-pc-windows-msvc.zip",
+  "asset_name": "yara-x-v1.25.0-x86_64-pc-windows-msvc.zip"
+ },
+ "goresym": {
+  "at": 1796308668.7139828,
+  "latest": "3.4.1",
+  "note": "GitHub mandiant/GoReSym releases/latest",
+  "asset_url": "https://github.com/mandiant/GoReSym/releases/download/v3.4.1/GoReSym-windows.zip",
+  "asset_name": "GoReSym-windows.zip"
+ },
+ "frida": {
+  "at": 1796308668.7139828,
+  "latest": "17.30.1",
+  "note": "PyPI frida"
+ },
+ "objection": {
+  "at": 1796308668.7139828,
+  "latest": "1.12.5",
+  "note": "PyPI objection"
+ },
+ "uv": {
+  "at": 1796308668.7139828,
+  "latest": "0.13.12",
+  "note": "GitHub astral-sh/uv releases/latest",
+  "asset_url": "https://github.com/astral-sh/uv/releases/download/0.13.12/uv-x86_64-pc-windows-msvc.zip",
+  "asset_name": "uv-x86_64-pc-windows-msvc.zip"
+ },
+ "x64dbg": {
+  "at": 1796308668.7139828,
+  "latest": "2026.05.27",
+  "note": "GitHub x64dbg/x64dbg releases/latest",
+  "asset_url": "https://github.com/x64dbg/x64dbg/releases/download/2026.05.27/snapshot_2026-05-27_12-11.zip",
+  "asset_name": "snapshot_2026-05-27_12-11.zip"
+ },
+ "gda": {
+  "at": 1796308668.7139828,
+  "latest": null,
+  "note": "GDA 闭源，官网 http://www.gda.wiki:9090/ 下载，只做版本提示"
+ },
+ "ida": {
+  "at": 1796308668.7139828,
+  "latest": null,
+  "note": "Hex-Rays 商业授权，升级走官方安装包；不要自动替换"
+ },
+ "binaryninja": {
+  "at": 1796308668.7139828,
+  "latest": null,
+  "note": "Vector 35 商业授权（Personal）；升级在 GUI 内 Check for Updates"
+ },
+ "jeb": {
+  "at": 1796308668.7139828,
+  "latest": null,
+  "note": "PNF Software 商业授权；覆盖 jar 会让 license 校验失效，只做版本提示"
+ },
+ "pyghidra-mcp": {
+  "at": 1796308668.7139828,
+  "latest": "0.3.0",
+  "note": "PyPI pyghidra-mcp（uv tool upgrade pyghidra-mcp）"
+ },
+ "semble": {
+  "at": 1796308668.7139828,
+  "latest": "0.8.0",
+  "note": "PyPI semble（uv tool upgrade semble）"
+ },
+ "wireshark-mcp": {
+  "at": 1796308668.7139828,
+  "latest": "4.1.0",
+  "note": "PyPI wireshark-mcp（uv tool upgrade wireshark-mcp）"
+ },
+ "mcp-server-frida": {
+  "at": 1796308668.7139828,
+  "latest": "0.1.1",
+  "note": "PyPI frida-mcp"
+ },
+ "die": {
+  "at": 1796308668.7139828,
+  "latest": null,
+  "note": "GitHub horsicq/Detect-It-Easy atom feed 无带版本号的标签"
+ },
+ "de4dot": {
+  "at": 1796308668.7139828,
+  "latest": null,
+  "note": "GitHub de4dot/de4dot atom feed 无带版本号的标签"
+ },
+ "ghidra": {
+  "at": 1796308668.7139828,
+  "latest": "12.2",
+  "note": "GitHub NationalSecurityAgency/ghidra releases/latest"
+ }
+}

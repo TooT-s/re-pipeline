@@ -1,0 +1,4065 @@
+{
+ "jadx": {
+  "name": "jadx",
+  "repo": "skylot/jadx",
+  "why": "jadx / jadx-mcp 后端",
+  "at": "2026-12-03T21:15:11",
+  "release": {
+   "tag": "v1.5.7",
+   "heading": "1.5.7",
+   "when": "2026-11-18T20:44:35Z",
+   "url": "https://github.com/skylot/jadx/releases/tag/v1.5.7"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 422
+  },
+  "issues": [
+   {
+    "num": 2479,
+    "title": "[core] switch region decompilation error",
+    "labels": [],
+    "comments": 2,
+    "opened": "on May 10, 2025",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 2970,
+    "title": "Offering of help",
+    "labels": [],
+    "comments": 20,
+    "opened": "on Sep 30, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 3113,
+    "title": "[feature] Feature Request: Refactor/move jadx-core test infrastructure to its own jadx-test-infrastructure module",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 3047,
+    "title": "[core] Code after a try/catch is dropped from the catch path when the try throws its own caught exception",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 1, 2026",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 2856,
+    "title": "[gui] Chinese chars not displayed properly",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Apr 24, 2026",
+    "updated": "on Nov 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 2799,
+    "title": "[core] NullPointerException in pass: LoopRegionVisitor",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Feb 23, 2026",
+    "updated": "on Nov 5, 2026",
+    "hot": false
+   },
+   {
+    "num": 3032,
+    "title": "[feature] jadx-gui-api: expose GUI state that plugins now reach through internals",
+    "labels": [],
+    "comments": 10,
+    "opened": "on Oct 25, 2026",
+    "updated": "on Oct 28, 2026",
+    "hot": false
+   },
+   {
+    "num": 3031,
+    "title": "[feature] API: expose class hierarchy, method descriptors and fallback code",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Oct 25, 2026",
+    "updated": "on Oct 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 3025,
+    "title": "[gui] Tab rework in master breaks third-party plugins using TabbedPane internals (NoSuchMethodError)",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 20, 2026",
+    "updated": "on Oct 22, 2026",
+    "hot": false
+   },
+   {
+    "num": 2459,
+    "title": "[core] SignatureProcessor erroneous resolution of type",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Apr 13, 2025",
+    "updated": "on Oct 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 2964,
+    "title": "Misleading and non-compilable output from replaceConsts, try/finally lowering, and switch reconstruction (JADX 1.5.6)",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 25, 2026",
+    "updated": "on Sep 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 2963,
+    "title": "Decompiled output is often not valid Java: illegal statements emitted from control flow, constructors, exceptions and identifier renaming",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 25, 2026",
+    "updated": "on Sep 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 2842,
+    "title": "Jadx seems to use a lot of memory.",
+    "labels": [],
+    "comments": 17,
+    "opened": "on Apr 4, 2026",
+    "updated": "on Sep 22, 2026",
+    "hot": true
+   },
+   {
+    "num": 2953,
+    "title": "[core] New enum pattern with anonymous classes adds invalid synthetic constructor/ external vars with dx/d8",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 11, 2026",
+    "updated": "on Sep 12, 2026",
+    "hot": false
+   },
+   {
+    "num": 2938,
+    "title": "java.lang.OutOfMemoryError: Java heap space",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 20, 2026",
+    "updated": "on Aug 30, 2026",
+    "hot": true
+   },
+   {
+    "num": 2922,
+    "title": "[feature] JADX-GUI on Android",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jul 25, 2026",
+    "updated": "on Aug 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 2926,
+    "title": "[gui] GUI Application fails to launch if ran from a Unicode path",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Jul 30, 2026",
+    "updated": "on Jul 31, 2026",
+    "hot": false
+   },
+   {
+    "num": 2909,
+    "title": "[core] region maker drops an else and runs the else-branch unconditionally (java/class input)",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jul 4, 2026",
+    "updated": "on Jul 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 2892,
+    "title": "[gui] Inconsistent variable name generation",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jun 19, 2026",
+    "updated": "on Jul 8, 2026",
+    "hot": false
+   },
+   {
+    "num": 2659,
+    "title": "JadxRuntimeException: Failed to build hash for inputs",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Oct 15, 2025",
+    "updated": "on Jul 6, 2026",
+    "hot": false
+   },
+   {
+    "num": 2072,
+    "title": "/* JADX WARN: Code restructure failed: missing block: B:10:0x0017, code lost: r11.oo00000 = r7; r11.oo000000 = r8; r11.oo000 = r3; */",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Dec 31, 2023",
+    "updated": "on Jul 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 2894,
+    "title": "[core] empty synthetic class kept after method inlining",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jun 19, 2026",
+    "updated": "on Jul 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 2904,
+    "title": "[core] \"Instruction removed from duplicated block ... please report this as an issue\" on correct output",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jul 1, 2026",
+    "updated": "on Jul 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 2893,
+    "title": "[feature] Add support to move classes into parent class",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jun 19, 2026",
+    "updated": "on Jun 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 2891,
+    "title": "[gui] Renaming package doesn't actually rename it",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jun 19, 2026",
+    "updated": "on Jun 19, 2026",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 2842,
+    "title": "Jadx seems to use a lot of memory.",
+    "labels": [],
+    "comments": 17,
+    "opened": "on Apr 4, 2026",
+    "updated": "on Sep 22, 2026",
+    "hot": true
+   },
+   {
+    "num": 2938,
+    "title": "java.lang.OutOfMemoryError: Java heap space",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 20, 2026",
+    "updated": "on Aug 30, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "semble": {
+  "name": "semble",
+  "repo": "MinishLab/semble",
+  "why": "代码语义检索 MCP",
+  "at": "2026-12-03T21:17:17",
+  "release": {
+   "tag": "v0.8.0",
+   "heading": "v0.8.0",
+   "when": "2026-11-28T18:30:01Z",
+   "url": "https://github.com/MinishLab/semble/releases/tag/v0.8.0"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 8
+  },
+  "issues": [
+   {
+    "num": 337,
+    "title": "grep is used instead of rg for the following literal string search",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 339,
+    "title": "Which repo searches benefit from Blink over Potion?",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Dec 2, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 336,
+    "title": "MCP tools return index errors as a normal result",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 334,
+    "title": "Emit literal Unicode in CLI JSON on UTF streams",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 27, 2026",
+    "updated": "on Nov 27, 2026",
+    "hot": false
+   },
+   {
+    "num": 328,
+    "title": "search hangs with no error when the Hub is unreachable and the model cache is cold",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 17, 2026",
+    "updated": "on Nov 27, 2026",
+    "hot": true
+   },
+   {
+    "num": 323,
+    "title": "Parent .gitignore rules are ignored when searching a subdirectory of a repository",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 6, 2026",
+    "updated": "on Nov 6, 2026",
+    "hot": false
+   },
+   {
+    "num": 290,
+    "title": "Shipped subagent definitions are CLI-only for every client: subagents can't use the MCP server semble install registers",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Oct 8, 2026",
+    "updated": "on Oct 9, 2026",
+    "hot": true
+   },
+   {
+    "num": 232,
+    "title": "Awesome!",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jul 25, 2026",
+    "updated": "on Jul 25, 2026",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 328,
+    "title": "search hangs with no error when the Hub is unreachable and the model cache is cold",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 17, 2026",
+    "updated": "on Nov 27, 2026",
+    "hot": true
+   },
+   {
+    "num": 290,
+    "title": "Shipped subagent definitions are CLI-only for every client: subagents can't use the MCP server semble install registers",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Oct 8, 2026",
+    "updated": "on Oct 9, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "capa": {
+  "name": "capa",
+  "repo": "mandiant/capa",
+  "why": "能力识别",
+  "at": "2026-12-03T21:15:28",
+  "release": {
+   "tag": "v10.0.0",
+   "heading": "v10.0.0",
+   "when": "2026-10-16T14:03:38Z",
+   "url": "https://github.com/mandiant/capa/releases/tag/v10.0.0"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 257
+  },
+  "issues": [
+   {
+    "num": 3252,
+    "title": "Go: mark standard library functions as library code using pclntab",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Dec 2, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 3005,
+    "title": "migrate freeze format to protobuf",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Apr 13, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": true
+   },
+   {
+    "num": 3112,
+    "title": "linter pass that checks nursery rule namespaces against existing directory structure",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Jun 19, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 3149,
+    "title": "tree-sitter: support UTF-16 and UTF-8 encodings",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Aug 12, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 3241,
+    "title": "viv: stack slots like [esp+0x3c] are extracted as offset features",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Nov 24, 2026",
+    "updated": "on Nov 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 3245,
+    "title": "binja: operand[1].offset missing for loads",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 25, 2026",
+    "updated": "on Nov 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 3246,
+    "title": "binja: offsets extracted from indexed stack operands",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 25, 2026",
+    "updated": "on Nov 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 3239,
+    "title": "Rules with an empty bytes feature load without error and match any bytes",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Nov 21, 2026",
+    "updated": "on Nov 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 3237,
+    "title": "capa Explorer Web rejects results from capa v10.0.0 with \"Unsupported Version\" error",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 21, 2026",
+    "updated": "on Nov 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 3170,
+    "title": "elffile: crash with ValueError: max() iterable argument is empty when DT_GNU_HASH points at a removed .gnu.hash section",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 6, 2026",
+    "updated": "on Nov 19, 2026",
+    "hot": true
+   },
+   {
+    "num": 3171,
+    "title": "elffile: crash with RuntimeError: generator raised StopIteration when a relocation table tag lacks its companion size or entry-size tag",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 7, 2026",
+    "updated": "on Nov 19, 2026",
+    "hot": true
+   },
+   {
+    "num": 3111,
+    "title": "Document JSON schema",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jun 17, 2026",
+    "updated": "on Nov 9, 2026",
+    "hot": false
+   },
+   {
+    "num": 3222,
+    "title": "ida: address IDA 9.5 IDAPython DeprecationWarnings",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Nov 3, 2026",
+    "updated": "on Nov 5, 2026",
+    "hot": false
+   },
+   {
+    "num": 3084,
+    "title": "Global Sub-rule Suppression Causes Silent Loss of Independent Capability Matches in Default CLI Output",
+    "labels": [],
+    "comments": 2,
+    "opened": "on May 19, 2026",
+    "updated": "on Nov 4, 2026",
+    "hot": false
+   },
+   {
+    "num": 3085,
+    "title": "freeze format may emit import features with key \"import_\" rather than \"import\"",
+    "labels": [],
+    "comments": 6,
+    "opened": "on May 20, 2026",
+    "updated": "on Nov 4, 2026",
+    "hot": true
+   },
+   {
+    "num": 3153,
+    "title": "tree-sitter: enable CI to verify scripts contain proper guards",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Aug 13, 2026",
+    "updated": "on Nov 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 3079,
+    "title": "viv_utils: vivisect version mismatch warning",
+    "labels": [],
+    "comments": 1,
+    "opened": "on May 18, 2026",
+    "updated": "on Oct 28, 2026",
+    "hot": false
+   },
+   {
+    "num": 3141,
+    "title": "testfiles: consider reevaluating all files to ensure runtime requirement is met",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Aug 11, 2026",
+    "updated": "on Oct 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 3196,
+    "title": "rules cache returns stale capa/path and capa/nursery after a rule file is moved",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Oct 15, 2026",
+    "updated": "on Oct 23, 2026",
+    "hot": false
+   },
+   {
+    "num": 2748,
+    "title": "binja: embedded pe: offsets are virtual addresses rather than file offsets",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Nov 3, 2025",
+    "updated": "on Oct 14, 2026",
+    "hot": false
+   },
+   {
+    "num": 2746,
+    "title": "ida: embedded pe: offsets are virtual addresses rather than file offsets",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 3, 2025",
+    "updated": "on Oct 14, 2026",
+    "hot": false
+   },
+   {
+    "num": 2745,
+    "title": "embedded pe: offsets are virtual addresses rather than file offsets",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 3, 2025",
+    "updated": "on Oct 14, 2026",
+    "hot": false
+   },
+   {
+    "num": 3152,
+    "title": "tree-sitter: extract string features at file scope",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 13, 2026",
+    "updated": "on Oct 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 3155,
+    "title": "elffile.py:181 yields Arch(\"arm\"), which is not in VALID_ARCH",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 15, 2026",
+    "updated": "on Aug 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 3158,
+    "title": "tree-sitter: fit script constants and attributes into existing feature set",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Aug 17, 2026",
+    "updated": "on Aug 18, 2026",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 3005,
+    "title": "migrate freeze format to protobuf",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Apr 13, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": true
+   },
+   {
+    "num": 3170,
+    "title": "elffile: crash with ValueError: max() iterable argument is empty when DT_GNU_HASH points at a removed .gnu.hash section",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 6, 2026",
+    "updated": "on Nov 19, 2026",
+    "hot": true
+   },
+   {
+    "num": 3171,
+    "title": "elffile: crash with RuntimeError: generator raised StopIteration when a relocation table tag lacks its companion size or entry-size tag",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 7, 2026",
+    "updated": "on Nov 19, 2026",
+    "hot": true
+   },
+   {
+    "num": 3085,
+    "title": "freeze format may emit import features with key \"import_\" rather than \"import\"",
+    "labels": [],
+    "comments": 6,
+    "opened": "on May 20, 2026",
+    "updated": "on Nov 4, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "kuna": {
+  "name": "kuna",
+  "repo": "Noelo-Lab/kuna",
+  "why": "本机 Ghidra 反编译器替代品",
+  "at": "2026-12-03T21:14:50",
+  "release": {
+   "tag": "v1.1014",
+   "heading": "kuna v1.1014",
+   "when": "2026-12-03T06:35:08Z",
+   "url": "https://github.com/Noelo-Lab/kuna/releases/tag/v1.1014"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 24
+  },
+  "issues": [
+   {
+    "num": 2123,
+    "title": "[PROPOSAL] feature: compact C output mode to suppress provenance comments and verbose C99 union puns for LLM agents",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 2122,
+    "title": "[AUTOMATED] bug(pe32): kuna functions vs decompile interior-to contradiction and dropped /O2 register callee args",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 2121,
+    "title": "[AUTOMATED] bug(x86-32): MSVC __thiscall + SEH + /GS drops stack parameters, aliases onto local_4, and corrupts ExceptionList restore",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": true
+   },
+   {
+    "num": 2120,
+    "title": "[AUTOMATED] bug(kuna_ghidra): x86-32 pre-pushed outer call arguments attached to inner callee when signatures are DEFAULT",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 2119,
+    "title": "[AUTOMATED] bug(kuna_ghidra): x86-32 mixed int/float __stdcall parameter-slot shift drops trailing float param after RET 8 callee",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 2061,
+    "title": "Unresolved reference in program memory",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": true
+   },
+   {
+    "num": 2094,
+    "title": "Kuna fails to demangle Rust symbols in Mach-O binaries.",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 2, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 1157,
+    "title": "Decompiler hangs on a function with two byte-indexed jump tables (never terminates; 600 s budget and reliable mode both time out)",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Oct 18, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 1916,
+    "title": "[AUTOMATED] A wrapper that passes a stack argument calls its callee with no arguments",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Nov 24, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 1811,
+    "title": "A prototype assert that repeats the current declaration changes other functions' signatures",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 19, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 1824,
+    "title": "xrefs misses jump-table case bodies that decompile recovers (linear dispatch_slice / guard_limit)",
+    "labels": [],
+    "comments": 9,
+    "opened": "on Nov 19, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 1883,
+    "title": "x86-64 float/double returns lost after DIV/IDIV and MOVD+CVTDQ2PS",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Nov 22, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 2046,
+    "title": "Packed/aligned structs & flexible array members are unsupported in kuna's C parser.",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 2043,
+    "title": "feature: Structured decompiler output",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 1995,
+    "title": "[PROPOSAL] Make this tool available though package managers",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 26, 2026",
+    "updated": "on Nov 28, 2026",
+    "hot": false
+   },
+   {
+    "num": 1972,
+    "title": "[PROPOSAL] outlining: collapse repeated inline expansions into synthesised helper calls",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Nov 25, 2026",
+    "updated": "on Nov 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 1970,
+    "title": "feature: vftable recovery without RTTI (shape + ctor-store evidence, slot symbols, typed this)",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Nov 25, 2026",
+    "updated": "on Nov 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 1969,
+    "title": "bug: spill-and-indexed-reload (float half selection) loses the scalar type, the index parameter and the arithmetic",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 25, 2026",
+    "updated": "on Nov 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 1971,
+    "title": "feature: caller-supplied function boundaries (--boundaries), per-function output files, --rva",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 25, 2026",
+    "updated": "on Nov 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 1918,
+    "title": "[AUTOMATED] A call to an import without a prototype drops its arguments",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 24, 2026",
+    "updated": "on Nov 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 1920,
+    "title": "[AUTOMATED] i386 PE: frame offsets go wrong after calls to an in-image memset and memcpy",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 24, 2026",
+    "updated": "on Nov 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 1919,
+    "title": "[AUTOMATED] A stack buffer rounded up to an alignment loses the rounding",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 24, 2026",
+    "updated": "on Nov 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 890,
+    "title": "[AUTOMATED] Tracking: pre-existing bugs found while reviewing the 2026-10-01 PR wave",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 3, 2026",
+    "updated": "on Nov 14, 2026",
+    "hot": false
+   },
+   {
+    "num": 261,
+    "title": "Kuna 2026 Roadmap",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Aug 4, 2026",
+    "updated": "on Nov 9, 2026",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 2121,
+    "title": "[AUTOMATED] bug(x86-32): MSVC __thiscall + SEH + /GS drops stack parameters, aliases onto local_4, and corrupts ExceptionList restore",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": true
+   },
+   {
+    "num": 2061,
+    "title": "Unresolved reference in program memory",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": true
+   },
+   {
+    "num": 1157,
+    "title": "Decompiler hangs on a function with two byte-indexed jump tables (never terminates; 600 s budget and reliable mode both time out)",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Oct 18, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 1811,
+    "title": "A prototype assert that repeats the current declaration changes other functions' signatures",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 19, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "radare2": {
+  "name": "radare2",
+  "repo": "radareorg/radare2",
+  "why": "r2 MCP 后端",
+  "at": "2026-12-03T21:15:00",
+  "release": {
+   "tag": "6.2.6",
+   "heading": "6.2.6",
+   "when": "2026-11-05T18:32:14Z",
+   "url": "https://github.com/radareorg/radare2/releases/tag/6.2.6"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 719
+  },
+  "issues": [
+   {
+    "num": 27549,
+    "title": "PE COFF symbols become GLOBAL FUNC exports and data symbols are dropped",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-11-19T19:32:15.000Z",
+    "updated": "2026-11-29T17:21:04.000Z",
+    "hot": false
+   },
+   {
+    "num": 27604,
+    "title": "x86: wrong stack effects for ret imm16 and retf",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-11-28T11:54:06.000Z",
+    "updated": "2026-11-28T11:54:06.000Z",
+    "hot": false
+   },
+   {
+    "num": 27586,
+    "title": "Add fs.slack to search file slack in mounted filesystems",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-11-24T17:14:04.000Z",
+    "updated": "2026-11-24T17:14:04.000Z",
+    "hot": false
+   },
+   {
+    "num": 27544,
+    "title": "Function discovery ignores sized symbols and eh_frame FDE ranges",
+    "labels": [],
+    "comments": 3,
+    "opened": "2026-11-19T13:25:49.000Z",
+    "updated": "2026-11-19T19:55:00.000Z",
+    "hot": false
+   },
+   {
+    "num": 27545,
+    "title": "Noreturn facts come only from name lists",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-11-19T13:30:01.000Z",
+    "updated": "2026-11-19T19:54:13.000Z",
+    "hot": false
+   },
+   {
+    "num": 27546,
+    "title": "afv recovers arguments and stack vars one instruction at a time",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-11-19T13:32:34.000Z",
+    "updated": "2026-11-19T19:52:44.000Z",
+    "hot": false
+   },
+   {
+    "num": 27548,
+    "title": "Each reloc.<symbol> flag goes to the symbol's last relocation record, so GOT slots lose their name",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-11-19T19:32:14.000Z",
+    "updated": "2026-11-19T19:32:14.000Z",
+    "hot": false
+   },
+   {
+    "num": 27543,
+    "title": "ESIL gaps are silent and register effects have three sources",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-11-19T13:22:10.000Z",
+    "updated": "2026-11-19T13:22:10.000Z",
+    "hot": false
+   },
+   {
+    "num": 27282,
+    "title": "Loop-aware emulation for function-pointer tables and an aV value-set store (user, emulation, r2frida traces)",
+    "labels": [],
+    "comments": 4,
+    "opened": "2026-10-30T11:06:42.000Z",
+    "updated": "2026-11-11T12:35:07.000Z",
+    "hot": false
+   },
+   {
+    "num": 27395,
+    "title": "COFF common symbols are listed as 4-byte imports",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-11-09T07:39:04.000Z",
+    "updated": "2026-11-09T07:39:04.000Z",
+    "hot": false
+   },
+   {
+    "num": 18219,
+    "title": "Set io.unalloc=true and optimize it",
+    "labels": [],
+    "comments": 1,
+    "opened": "2021-01-13T09:04:35.000Z",
+    "updated": "2026-11-05T10:14:55.000Z",
+    "hot": false
+   },
+   {
+    "num": 23724,
+    "title": "Append Lc root commands help in ? help message",
+    "labels": [],
+    "comments": 0,
+    "opened": "2024-12-03T11:55:10.000Z",
+    "updated": "2026-11-05T10:14:27.000Z",
+    "hot": false
+   },
+   {
+    "num": 23813,
+    "title": "Access to the Windows PEB structure.",
+    "labels": [],
+    "comments": 5,
+    "opened": "2024-12-18T18:57:46.000Z",
+    "updated": "2026-11-05T10:14:18.000Z",
+    "hot": true
+   },
+   {
+    "num": 27285,
+    "title": "Reduce RAnalFunction size and per-function allocation overhead",
+    "labels": [],
+    "comments": 3,
+    "opened": "2026-10-30T17:29:26.000Z",
+    "updated": "2026-10-30T19:48:40.000Z",
+    "hot": false
+   },
+   {
+    "num": 16193,
+    "title": "Colorize the pf output (especially in r2 -nn binary case)",
+    "labels": [],
+    "comments": 3,
+    "opened": "2020-03-12T10:56:58.000Z",
+    "updated": "2026-10-27T06:09:02.000Z",
+    "hot": false
+   },
+   {
+    "num": 27004,
+    "title": "x86 analysis makes a data reference of any immediate that lands in a mapped section",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-10-16T08:40:07.000Z",
+    "updated": "2026-10-16T08:40:21.000Z",
+    "hot": false
+   },
+   {
+    "num": 26951,
+    "title": "globals followups",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-10-12T17:24:06.000Z",
+    "updated": "2026-10-12T21:19:40.000Z",
+    "hot": false
+   },
+   {
+    "num": 24423,
+    "title": "rename mach0 to macho",
+    "labels": [],
+    "comments": 1,
+    "opened": "2025-07-10T16:41:58.000Z",
+    "updated": "2026-09-28T04:23:10.000Z",
+    "hot": false
+   },
+   {
+    "num": 26783,
+    "title": "Follow up RIODescInfo consolidation: target info, size and IO capabilities",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-09-22T09:31:07.000Z",
+    "updated": "2026-09-27T17:15:48.000Z",
+    "hot": false
+   },
+   {
+    "num": 26321,
+    "title": "Windows Defender claiming OSX/Metaspoit.J exists in radare2/libr/egg/p/sc/src/armle-osx-reverse.c",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-07-22T00:21:23.000Z",
+    "updated": "2026-07-22T16:48:07.000Z",
+    "hot": true
+   },
+   {
+    "num": 23475,
+    "title": "r2: expanding a file size not working as expected",
+    "labels": [],
+    "comments": 4,
+    "opened": "2024-10-14T12:07:35.000Z",
+    "updated": "2026-04-12T06:34:01.000Z",
+    "hot": false
+   },
+   {
+    "num": 20014,
+    "title": "Compile in CI with -Wshadow -Werror",
+    "labels": [],
+    "comments": 0,
+    "opened": "2022-04-28T23:08:51.000Z",
+    "updated": "2026-03-30T16:44:36.000Z",
+    "hot": false
+   },
+   {
+    "num": 17134,
+    "title": "META - vtable detection for C++, ObjectiveC, Dlang and Swift binaries",
+    "labels": [],
+    "comments": 36,
+    "opened": "2017-02-26T14:08:01.000Z",
+    "updated": "2026-03-19T12:53:59.000Z",
+    "hot": false
+   },
+   {
+    "num": 7179,
+    "title": "Warning/error message if there is no such asm.cpu",
+    "labels": [],
+    "comments": 3,
+    "opened": "2017-03-29T17:46:20.000Z",
+    "updated": "2026-03-19T12:41:01.000Z",
+    "hot": false
+   },
+   {
+    "num": 23034,
+    "title": "Add a command to check timestamp of plugins to reload them",
+    "labels": [],
+    "comments": 0,
+    "opened": "2024-06-12T10:19:47.000Z",
+    "updated": "2026-02-16T17:18:29.000Z",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 23813,
+    "title": "Access to the Windows PEB structure.",
+    "labels": [],
+    "comments": 5,
+    "opened": "2024-12-18T18:57:46.000Z",
+    "updated": "2026-11-05T10:14:18.000Z",
+    "hot": true
+   },
+   {
+    "num": 26321,
+    "title": "Windows Defender claiming OSX/Metaspoit.J exists in radare2/libr/egg/p/sc/src/armle-osx-reverse.c",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-07-22T00:21:23.000Z",
+    "updated": "2026-07-22T16:48:07.000Z",
+    "hot": true
+   }
+  ]
+ },
+ "apktool": {
+  "name": "apktool",
+  "repo": "iBotPeaches/Apktool",
+  "why": "APK 反编译/重打包",
+  "at": "2026-12-03T21:15:19",
+  "release": {
+   "tag": "v3.0.3",
+   "heading": "v3.0.3",
+   "when": "2026-07-20T10:37:54Z",
+   "url": "https://github.com/iBotPeaches/Apktool/releases/tag/v3.0.3"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 73
+  },
+  "issues": [
+   {
+    "num": 4267,
+    "title": "[BUG] package 2 resources not extracted in API 37 framework app",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 15, 2026",
+    "updated": "on Nov 15, 2026",
+    "hot": false
+   },
+   {
+    "num": 3942,
+    "title": "[BUG] Directory Traversal is not allowed in a subst filesystem",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Aug 8, 2025",
+    "updated": "on Nov 15, 2026",
+    "hot": false
+   },
+   {
+    "num": 3637,
+    "title": "[BUG] Unable to recompile decompiled apk",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Jul 11, 2024",
+    "updated": "on Sep 2, 2026",
+    "hot": true
+   },
+   {
+    "num": 4028,
+    "title": "[BUG] Invalid CEN header (encrypted entry)",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Nov 23, 2025",
+    "updated": "on Aug 5, 2026",
+    "hot": false
+   },
+   {
+    "num": 1948,
+    "title": "apktool decode with resources removes/moves files - crashes on runtime",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Nov 29, 2018",
+    "updated": "on Jun 30, 2026",
+    "hot": true
+   },
+   {
+    "num": 4107,
+    "title": "[BUG]为什么使用aapt2在windows系统上会乱码编译不过",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Mar 18, 2026",
+    "updated": "on May 31, 2026",
+    "hot": true
+   },
+   {
+    "num": 4127,
+    "title": "[BUG] Unresolved style reference (Could not decode attribute value) (TikTok)",
+    "labels": [],
+    "comments": 13,
+    "opened": "on Apr 14, 2026",
+    "updated": "on May 13, 2026",
+    "hot": false
+   },
+   {
+    "num": 3633,
+    "title": "Unknown chunk type after skipping bad string block",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Jun 30, 2024",
+    "updated": "on Mar 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 3953,
+    "title": "[BUG] invalid CEN header (bad compression method)",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Aug 22, 2025",
+    "updated": "on Dec 9, 2025",
+    "hot": false
+   },
+   {
+    "num": 3532,
+    "title": "[BUG] Missing res-xml file after building",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Mar 6, 2024",
+    "updated": "on Oct 14, 2025",
+    "hot": false
+   },
+   {
+    "num": 3553,
+    "title": "[BUG] Can't recompile YouTube 1.6.21",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Mar 28, 2024",
+    "updated": "on Oct 9, 2025",
+    "hot": true
+   },
+   {
+    "num": 3847,
+    "title": "[BUG] ApkEditor Protect: decode error with big unicode character in dex name",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Apr 14, 2025",
+    "updated": "on Sep 17, 2025",
+    "hot": false
+   },
+   {
+    "num": 2601,
+    "title": "[BUG] <annotation> tags are escaped to &lt;annotation> in plurals.xml",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Jun 30, 2021",
+    "updated": "on Jul 25, 2025",
+    "hot": false
+   },
+   {
+    "num": 3691,
+    "title": "[BUG] apktool b fails",
+    "labels": [],
+    "comments": 10,
+    "opened": "on Sep 15, 2024",
+    "updated": "on Jul 15, 2025",
+    "hot": false
+   },
+   {
+    "num": 3619,
+    "title": "[BUG] Repackaging App with Adaptive Icons shows Stock Android Icon",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jun 11, 2024",
+    "updated": "on Jul 1, 2025",
+    "hot": false
+   },
+   {
+    "num": 3743,
+    "title": "[BUG] Qualifier omittion causes conflict (Android 15 AOSP)",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Dec 16, 2024",
+    "updated": "on Jun 11, 2025",
+    "hot": false
+   },
+   {
+    "num": 3869,
+    "title": "[BUG] apktool d spits out an error",
+    "labels": [],
+    "comments": 2,
+    "opened": "on May 10, 2025",
+    "updated": "on Jun 4, 2025",
+    "hot": false
+   },
+   {
+    "num": 3877,
+    "title": "[BUG] Recompilation error on \"Hungry Shark Evolution\" APK after decompiling with Apktool",
+    "labels": [],
+    "comments": 3,
+    "opened": "on May 19, 2025",
+    "updated": "on Jun 4, 2025",
+    "hot": false
+   },
+   {
+    "num": 3616,
+    "title": "[BUG] AndroidRuntime: java.lang.IncompatibleClassChangeError: Found interface, but class was expected",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jun 9, 2024",
+    "updated": "on May 14, 2025",
+    "hot": true
+   },
+   {
+    "num": 3779,
+    "title": "[BUG]Preserve original signature scheme v2, v3, v4 in modded APK",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Jan 23, 2025",
+    "updated": "on Apr 10, 2025",
+    "hot": false
+   },
+   {
+    "num": 3806,
+    "title": "[FEAT] XAPK Support - Support Resource Decompilation in XAPK | @null in XML Resources When Decompiling XAPK Base APK",
+    "labels": [],
+    "comments": 17,
+    "opened": "on Feb 14, 2025",
+    "updated": "on Apr 4, 2025",
+    "hot": false
+   },
+   {
+    "num": 3565,
+    "title": "[BUG]When the assets directory contains the Assets folder, the generated apk cannot run",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Apr 8, 2024",
+    "updated": "on Feb 25, 2025",
+    "hot": true
+   },
+   {
+    "num": 3775,
+    "title": "[BUG] Samsung Android 15 malformed compiled jar",
+    "labels": [],
+    "comments": 9,
+    "opened": "on Jan 17, 2025",
+    "updated": "on Jan 22, 2025",
+    "hot": false
+   },
+   {
+    "num": 3489,
+    "title": "[BUG] Cromite v120.0.6099.199 crashes after unmodified recompilation with apktool 2.9.2",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jan 9, 2024",
+    "updated": "on Jan 4, 2025",
+    "hot": true
+   },
+   {
+    "num": 2618,
+    "title": "[BUG] Recompilation error: \"invalid value for type 'layout'. Expected a reference\"",
+    "labels": [],
+    "comments": 20,
+    "opened": "on Jul 19, 2021",
+    "updated": "on Dec 26, 2024",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 3637,
+    "title": "[BUG] Unable to recompile decompiled apk",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Jul 11, 2024",
+    "updated": "on Sep 2, 2026",
+    "hot": true
+   },
+   {
+    "num": 1948,
+    "title": "apktool decode with resources removes/moves files - crashes on runtime",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Nov 29, 2018",
+    "updated": "on Jun 30, 2026",
+    "hot": true
+   },
+   {
+    "num": 4107,
+    "title": "[BUG]为什么使用aapt2在windows系统上会乱码编译不过",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Mar 18, 2026",
+    "updated": "on May 31, 2026",
+    "hot": true
+   },
+   {
+    "num": 3553,
+    "title": "[BUG] Can't recompile YouTube 1.6.21",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Mar 28, 2024",
+    "updated": "on Oct 9, 2025",
+    "hot": true
+   },
+   {
+    "num": 3616,
+    "title": "[BUG] AndroidRuntime: java.lang.IncompatibleClassChangeError: Found interface, but class was expected",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jun 9, 2024",
+    "updated": "on May 14, 2025",
+    "hot": true
+   },
+   {
+    "num": 3565,
+    "title": "[BUG]When the assets directory contains the Assets folder, the generated apk cannot run",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Apr 8, 2024",
+    "updated": "on Feb 25, 2025",
+    "hot": true
+   },
+   {
+    "num": 3489,
+    "title": "[BUG] Cromite v120.0.6099.199 crashes after unmodified recompilation with apktool 2.9.2",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jan 9, 2024",
+    "updated": "on Jan 4, 2025",
+    "hot": true
+   }
+  ]
+ },
+ "floss": {
+  "name": "floss",
+  "repo": "mandiant/flare-floss",
+  "why": "字符串解密",
+  "at": "2026-12-03T21:15:35",
+  "release": {
+   "tag": "v3.2.0",
+   "heading": "v3.2.0",
+   "when": "2026-10-16T10:51:32Z",
+   "url": "https://github.com/mandiant/flare-floss/releases/tag/v3.2.0"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 97
+  },
+  "issues": [
+   {
+    "num": 1547,
+    "title": "document CLI changes for users migrating from 3.x to 4.0",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": true
+   },
+   {
+    "num": 1365,
+    "title": "Feature Request: Token-efficient --llm output mode for AI agent consumption",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 17, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 1460,
+    "title": "PE import/export symbol names still mapped via pefile name_offset (virtual padding mismap)",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Oct 6, 2026",
+    "updated": "on Nov 22, 2026",
+    "hot": false
+   },
+   {
+    "num": 1496,
+    "title": "--max-strings ranking and #duplicate handling in --interesting",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Nov 13, 2026",
+    "hot": false
+   },
+   {
+    "num": 1502,
+    "title": "Forced --language go/rust crashes on non-PE input",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Nov 13, 2026",
+    "hot": true
+   },
+   {
+    "num": 1535,
+    "title": "JSON output stores static strings twice when layout is present",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 12, 2026",
+    "updated": "on Nov 12, 2026",
+    "hot": false
+   },
+   {
+    "num": 1530,
+    "title": "consider techniques from rust crate",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Oct 26, 2026",
+    "updated": "on Nov 10, 2026",
+    "hot": false
+   },
+   {
+    "num": 1529,
+    "title": "Render-script follow-ups from #1528: ELF/Mach-O/shellcode static strings, single Ghidra transaction",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 25, 2026",
+    "updated": "on Oct 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 1160,
+    "title": "IDA and x64dbg render scripts do not take in all of the exported strings into the database.",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 20, 2025",
+    "updated": "on Oct 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 1503,
+    "title": "Cached .NET results are never reused with default flags",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 1501,
+    "title": "layout: unguarded structure slices in collect_pe_structures can collapse the PE layout",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 1500,
+    "title": "tags: #msvc matches on non-PE binaries and generic words in msvc_v143.jsonl.gz",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": true
+   },
+   {
+    "num": 1495,
+    "title": "#code tags real strings as code",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 1494,
+    "title": "--interesting drops #winapi #common strings used for dynamic API resolution",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 1492,
+    "title": "Layout filter flags are ignored with -j",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 713,
+    "title": "gp: collect string global prevalence data",
+    "labels": [],
+    "comments": 8,
+    "opened": "on May 4, 2023",
+    "updated": "on Oct 16, 2026",
+    "hot": false
+   },
+   {
+    "num": 702,
+    "title": "develop interactive user interface for reviewing strings",
+    "labels": [],
+    "comments": 1,
+    "opened": "on May 4, 2023",
+    "updated": "on Oct 16, 2026",
+    "hot": false
+   },
+   {
+    "num": 1311,
+    "title": "Create sample test corpus/benchmark to track progress of string tagging",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jun 2, 2026",
+    "updated": "on Sep 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 1429,
+    "title": "auto build string dbs from capa rules",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 7, 2026",
+    "updated": "on Sep 7, 2026",
+    "hot": false
+   },
+   {
+    "num": 369,
+    "title": "consider implementing floss via the speakeasy emulator",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jun 1, 2021",
+    "updated": "on Sep 4, 2026",
+    "hot": false
+   },
+   {
+    "num": 1420,
+    "title": "qs: consider tagging debug info strings or sections",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 2, 2026",
+    "updated": "on Sep 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 1408,
+    "title": "Use Idalib instead of lancelot",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Aug 27, 2026",
+    "updated": "on Aug 27, 2026",
+    "hot": false
+   },
+   {
+    "num": 1369,
+    "title": "Cache key does not cover analysis options",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Aug 18, 2026",
+    "updated": "on Aug 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 1402,
+    "title": "viewer: add basic tests (lint/build in CI + smoke test)",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Aug 24, 2026",
+    "updated": "on Aug 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 1379,
+    "title": "Decide the default string-deobfuscation behavior (all vs. static-only opt-in)",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Aug 19, 2026",
+    "updated": "on Aug 19, 2026",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 1547,
+    "title": "document CLI changes for users migrating from 3.x to 4.0",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 3, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": true
+   },
+   {
+    "num": 1502,
+    "title": "Forced --language go/rust crashes on non-PE input",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Nov 13, 2026",
+    "hot": true
+   },
+   {
+    "num": 1500,
+    "title": "tags: #msvc matches on non-PE binaries and generic words in msvc_v143.jsonl.gz",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "yara-x": {
+  "name": "yara-x",
+  "repo": "VirusTotal/yara-x",
+  "why": "YARA 规则引擎",
+  "at": "2026-12-03T21:15:43",
+  "release": {
+   "tag": "v1.25.0",
+   "heading": "v1.25.0",
+   "when": "2026-11-26T09:25:36Z",
+   "url": "https://github.com/VirusTotal/yara-x/releases/tag/v1.25.0"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 21
+  },
+  "issues": [
+   {
+    "num": 863,
+    "title": "Patterns far apart cause false positives in large inputs: add a within operator",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Nov 9, 2026",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 924,
+    "title": "Patterns that reach max_matches_per_pattern drop matches silently",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 520,
+    "title": "Hashing Custom JSON Based Pattern Identifier Payload",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Dec 29, 2025",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 284,
+    "title": "Improve python bindings to return objects where appropriate",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jan 10, 2025",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 558,
+    "title": "Feature request: ability to specify (version/module/variable) requirements for imports/rules (should be used or skipped)",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Feb 12, 2026",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 870,
+    "title": "Let #[module_export] functions in external crates take structs, arrays, maps and regexps",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 11, 2026",
+    "updated": "on Nov 28, 2026",
+    "hot": false
+   },
+   {
+    "num": 617,
+    "title": "Yara-X CAPI - Select a Rule For Scanning",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Apr 8, 2026",
+    "updated": "on Nov 27, 2026",
+    "hot": false
+   },
+   {
+    "num": 232,
+    "title": "Feature Request: Add strftime and strptime-like functions to YARA's time module",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 28, 2024",
+    "updated": "on Nov 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 786,
+    "title": "Get Count of Strings Matching a String Variable With Wildcard: $cmd_*",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Oct 1, 2026",
+    "updated": "on Nov 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 745,
+    "title": "Adding More Utility Functions to the String Module",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Aug 25, 2026",
+    "updated": "on Aug 31, 2026",
+    "hot": false
+   },
+   {
+    "num": 662,
+    "title": "Document a validation and performance pipeline",
+    "labels": [],
+    "comments": 0,
+    "opened": "on May 27, 2026",
+    "updated": "on May 27, 2026",
+    "hot": true
+   },
+   {
+    "num": 611,
+    "title": "Adding Membership Operator",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Mar 28, 2026",
+    "updated": "on Apr 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 574,
+    "title": "Scan archives without opening them",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Feb 24, 2026",
+    "updated": "on Mar 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 199,
+    "title": "Feature-Request: scan processes via PID",
+    "labels": [],
+    "comments": 11,
+    "opened": "on Sep 17, 2024",
+    "updated": "on Oct 29, 2025",
+    "hot": false
+   },
+   {
+    "num": 241,
+    "title": "Error linking on FreeBSD",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Nov 10, 2024",
+    "updated": "on Oct 10, 2025",
+    "hot": false
+   },
+   {
+    "num": 454,
+    "title": "Access the value passed into compiler.add_source(_, origin=<filename>)",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 20, 2025",
+    "updated": "on Sep 22, 2025",
+    "hot": false
+   },
+   {
+    "num": 71,
+    "title": "Pre-processing modules system",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jan 10, 2024",
+    "updated": "on Jun 23, 2025",
+    "hot": false
+   },
+   {
+    "num": 15,
+    "title": "Implement bitwise masking in hex patterns.",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Apr 5, 2023",
+    "updated": "on Jun 22, 2025",
+    "hot": false
+   },
+   {
+    "num": 344,
+    "title": "Android Build Issue for Yara-x CAPI",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Apr 10, 2025",
+    "updated": "on Jun 12, 2025",
+    "hot": false
+   },
+   {
+    "num": 278,
+    "title": "Expose yr dump via language bindings",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jan 2, 2025",
+    "updated": "on May 20, 2025",
+    "hot": false
+   },
+   {
+    "num": 177,
+    "title": "Implement API for accessing module outputs in Go library",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 13, 2024",
+    "updated": "on Aug 13, 2024",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 662,
+    "title": "Document a validation and performance pipeline",
+    "labels": [],
+    "comments": 0,
+    "opened": "on May 27, 2026",
+    "updated": "on May 27, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "die": {
+  "name": "die",
+  "repo": "horsicq/Detect-It-Easy",
+  "why": "查壳/编译器识别",
+  "at": "2026-12-03T21:15:52",
+  "release": {
+   "tag": "releases",
+   "heading": "Releases",
+   "when": "2026-04-16T14:24:49Z",
+   "url": "https://github.com/horsicq/Detect-It-Easy/releases"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 25
+  },
+  "issues": [
+   {
+    "num": 149,
+    "title": "Feature Request: Analyze in-memory file",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Apr 11, 2023",
+    "updated": "on Nov 25, 2026",
+    "hot": true
+   },
+   {
+    "num": 332,
+    "title": "Feature Request - Save Project",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Feb 4, 2026",
+    "updated": "on Nov 25, 2026",
+    "hot": false
+   },
+   {
+    "num": 442,
+    "title": "Add detection for Tauri",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 17, 2026",
+    "updated": "on Nov 17, 2026",
+    "hot": false
+   },
+   {
+    "num": 387,
+    "title": "diec.exe vs die.exe",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 18, 2026",
+    "updated": "on Sep 18, 2026",
+    "hot": false
+   },
+   {
+    "num": 384,
+    "title": "Python",
+    "labels": [],
+    "comments": 10,
+    "opened": "on Sep 12, 2026",
+    "updated": "on Sep 13, 2026",
+    "hot": false
+   },
+   {
+    "num": 381,
+    "title": "Maybe",
+    "labels": [],
+    "comments": 12,
+    "opened": "on Sep 10, 2026",
+    "updated": "on Sep 11, 2026",
+    "hot": false
+   },
+   {
+    "num": 348,
+    "title": "Different results between GUI DiE and CLI diec",
+    "labels": [],
+    "comments": 7,
+    "opened": "on May 5, 2026",
+    "updated": "on Jul 28, 2026",
+    "hot": false
+   },
+   {
+    "num": 360,
+    "title": "Threat Actors using ZIP smuggling technique to spread the malware",
+    "labels": [],
+    "comments": 2,
+    "opened": "on May 31, 2026",
+    "updated": "on Jul 15, 2026",
+    "hot": false
+   },
+   {
+    "num": 365,
+    "title": "Windows Install via Chocolatey results in unusable Shortcut",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jul 8, 2026",
+    "updated": "on Jul 15, 2026",
+    "hot": true
+   },
+   {
+    "num": 307,
+    "title": "Die3.11beta - some empty record in the image optional header",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Jul 21, 2025",
+    "updated": "on Jun 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 299,
+    "title": "GUI related question on binary detailed window",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jun 29, 2025",
+    "updated": "on Jun 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 311,
+    "title": "Visual Studio 6 signature scan missing libc type?",
+    "labels": [],
+    "comments": 9,
+    "opened": "on Sep 15, 2025",
+    "updated": "on Mar 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 303,
+    "title": "Feature Request cx_freeze main stub detection",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jul 21, 2025",
+    "updated": "on Dec 25, 2025",
+    "hot": true
+   },
+   {
+    "num": 144,
+    "title": "Feature Request - Replace the x,y values of Entropy's graph with x = offset_in_file, y = entropy_at_that_position",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jan 12, 2023",
+    "updated": "on Dec 21, 2025",
+    "hot": false
+   },
+   {
+    "num": 143,
+    "title": "Feature Request - Add partial hashes feature to the command line version",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jan 11, 2023",
+    "updated": "on Dec 21, 2025",
+    "hot": false
+   },
+   {
+    "num": 14,
+    "title": "Live signatures DB update with users feedback.",
+    "labels": [],
+    "comments": 4,
+    "opened": "on May 12, 2016",
+    "updated": "on Aug 10, 2025",
+    "hot": false
+   },
+   {
+    "num": 22,
+    "title": "What about doing something like flare-floss.",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 21, 2016",
+    "updated": "on Aug 10, 2025",
+    "hot": false
+   },
+   {
+    "num": 17,
+    "title": "Dictionary based text clasification.",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jun 2, 2016",
+    "updated": "on Aug 10, 2025",
+    "hot": false
+   },
+   {
+    "num": 298,
+    "title": "Feature Request - Detect It Easy Console also should have extraction module",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jun 28, 2025",
+    "updated": "on Jun 28, 2025",
+    "hot": false
+   },
+   {
+    "num": 226,
+    "title": "feature request: add viewing/editing of bitmaps, dialogs, menus, etc (anything in the .rsrc folder of exes)",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 4, 2024",
+    "updated": "on Jun 15, 2025",
+    "hot": false
+   },
+   {
+    "num": 236,
+    "title": "Directory scan with filter for filetype",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Oct 12, 2024",
+    "updated": "on Nov 4, 2024",
+    "hot": false
+   },
+   {
+    "num": 233,
+    "title": "feature request: Add support for timestamp detection for various formats",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 4, 2024",
+    "updated": "on Sep 4, 2024",
+    "hot": false
+   },
+   {
+    "num": 141,
+    "title": "Feature Request - Add max length for strings extraction",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jan 11, 2023",
+    "updated": "on Jul 6, 2024",
+    "hot": false
+   },
+   {
+    "num": 142,
+    "title": "Feature Request - Add a search feature to strings output",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jan 11, 2023",
+    "updated": "on Jul 6, 2024",
+    "hot": false
+   },
+   {
+    "num": 118,
+    "title": "Add feature: Copy entry point on single mouse click to EntryPoint field (and all other fields)",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jun 12, 2022",
+    "updated": "on Jun 10, 2024",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 149,
+    "title": "Feature Request: Analyze in-memory file",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Apr 11, 2023",
+    "updated": "on Nov 25, 2026",
+    "hot": true
+   },
+   {
+    "num": 365,
+    "title": "Windows Install via Chocolatey results in unusable Shortcut",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jul 8, 2026",
+    "updated": "on Jul 15, 2026",
+    "hot": true
+   },
+   {
+    "num": 303,
+    "title": "Feature Request cx_freeze main stub detection",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jul 21, 2025",
+    "updated": "on Dec 25, 2025",
+    "hot": true
+   }
+  ]
+ },
+ "de4dot": {
+  "name": "de4dot",
+  "repo": "de4dot/de4dot",
+  "why": ".NET 脱壳",
+  "at": "2026-12-03T21:16:00",
+  "release": {
+   "tag": "releases",
+   "heading": "Releases",
+   "when": "",
+   "url": "https://github.com/de4dot/de4dot/releases"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": null
+  },
+  "issues": [],
+  "hot": []
+ },
+ "goresym": {
+  "name": "goresym",
+  "repo": "mandiant/GoReSym",
+  "why": "Go 符号恢复",
+  "at": "2026-12-03T21:16:08",
+  "release": {
+   "tag": "v3.4.1",
+   "heading": "v3.4.1",
+   "when": "2026-09-14T17:08:29Z",
+   "url": "https://github.com/mandiant/GoReSym/releases/tag/v3.4.1"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 6
+  },
+  "issues": [
+   {
+    "num": 90,
+    "title": "Add Go 1.27 support",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Mar 6, 2026",
+    "updated": "on Nov 13, 2026",
+    "hot": false
+   },
+   {
+    "num": 16,
+    "title": "Feature request: implement Gimphash calculation",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Jan 26, 2023",
+    "updated": "on Nov 5, 2026",
+    "hot": false
+   },
+   {
+    "num": 95,
+    "title": "go1.24.3 Error",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Apr 8, 2026",
+    "updated": "on Apr 16, 2026",
+    "hot": false
+   },
+   {
+    "num": 72,
+    "title": "go1.18.10 Error",
+    "labels": [],
+    "comments": 4,
+    "opened": "on May 29, 2025",
+    "updated": "on Apr 16, 2026",
+    "hot": false
+   },
+   {
+    "num": 53,
+    "title": "Research Inlined Instance data",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Apr 16, 2024",
+    "updated": "on Jan 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 67,
+    "title": "Macho Miss",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 30, 2024",
+    "updated": "on Oct 25, 2024",
+    "hot": false
+   }
+  ],
+  "hot": []
+ },
+ "frida": {
+  "name": "frida",
+  "repo": "frida/frida",
+  "why": "动态插桩",
+  "at": "2026-12-03T21:16:19",
+  "release": {
+   "tag": "17.30.1",
+   "heading": "Frida 17.30.1",
+   "when": "2026-12-02T18:33:49Z",
+   "url": "https://github.com/frida/frida/releases/tag/17.30.1"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 2
+  },
+  "issues": [
+   {
+    "num": 3821,
+    "title": "Frida 17.27.5 Windows wheel: bundled DLL terms and build records",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 26, 2026",
+    "updated": "on Nov 26, 2026",
+    "hot": true
+   },
+   {
+    "num": 3815,
+    "title": "[Windows] USB transport regression in Frida 17.24.x",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Oct 30, 2026",
+    "updated": "on Nov 16, 2026",
+    "hot": true
+   },
+   {
+    "num": 3819,
+    "title": "[Android 17 Emulator] Official ARM64 Frida Gadget crashes with SIGABRT while x86_64 Gadget works",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 6, 2026",
+    "updated": "on Nov 11, 2026",
+    "hot": true
+   },
+   {
+    "num": 1855,
+    "title": "Emulator x86: Process crashed: Bad access due to protection failure",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 13, 2021",
+    "updated": "on Nov 7, 2026",
+    "hot": true
+   },
+   {
+    "num": 2039,
+    "title": "Process crashed: Bad access due to protection failure",
+    "labels": [],
+    "comments": 14,
+    "opened": "on Mar 16, 2022",
+    "updated": "on Nov 7, 2026",
+    "hot": true
+   },
+   {
+    "num": 3813,
+    "title": "Frida-inject error on android 16 cloud phone",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 27, 2026",
+    "updated": "on Nov 6, 2026",
+    "hot": false
+   },
+   {
+    "num": 3799,
+    "title": "Frida Gadget 17.23.0 crashes with EXC_BREAKPOINT (brk #1337) on iOS 27.0.1",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Oct 8, 2026",
+    "updated": "on Nov 5, 2026",
+    "hot": true
+   },
+   {
+    "num": 1990,
+    "title": "Apps crash on start if frida-server is running on Android 10 Samsung Galaxy S10",
+    "labels": [],
+    "comments": 10,
+    "opened": "on Jan 13, 2022",
+    "updated": "on Nov 5, 2026",
+    "hot": true
+   },
+   {
+    "num": 3811,
+    "title": "submodules: Pin frida-core to the modulate arch-detection fix",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 26, 2026",
+    "updated": "on Nov 4, 2026",
+    "hot": false
+   },
+   {
+    "num": 2698,
+    "title": "How to get older versions of frida-server of iOS?",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Nov 22, 2023",
+    "updated": "on Oct 28, 2026",
+    "hot": false
+   },
+   {
+    "num": 2676,
+    "title": "Childgating freezes Android Applications",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Oct 31, 2023",
+    "updated": "on Oct 27, 2026",
+    "hot": true
+   },
+   {
+    "num": 3423,
+    "title": "Frida cannot be used normally on Android 16 W version, causing the phone to restart.",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Apr 3, 2025",
+    "updated": "on Oct 27, 2026",
+    "hot": true
+   },
+   {
+    "num": 3303,
+    "title": "Failed to enumerate applications: failed to open USB device: Input/Output Error",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Nov 18, 2024",
+    "updated": "on Oct 27, 2026",
+    "hot": false
+   },
+   {
+    "num": 3810,
+    "title": "\"il2cpp.perform()\" fails in emulated environments (e.g., Houdini) when using Frida Gadget with an automated \"gadget.config\"",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 21, 2026",
+    "updated": "on Oct 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 2533,
+    "title": "Error when trying to hook a golang executable using frida",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Jun 3, 2023",
+    "updated": "on Oct 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 3806,
+    "title": "Session terminates when REPL input touches any Java if connected to server with -H option",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 20, 2026",
+    "hot": false
+   },
+   {
+    "num": 3808,
+    "title": "[Android] Connection terminated when calling any Java code",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 20, 2026",
+    "hot": false
+   },
+   {
+    "num": 3805,
+    "title": "SIGSEGV in ART MarkCompact GC (DecodeGcMasksOnly) on Android 16 x86_64 with Frida 17.24.2",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 19, 2026",
+    "hot": false
+   },
+   {
+    "num": 2466,
+    "title": "Phone lags using Frida-Server",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Apr 3, 2023",
+    "updated": "on Oct 18, 2026",
+    "hot": false
+   },
+   {
+    "num": 3783,
+    "title": "Android 15 (Tensor G3): first Java.perform() aborts ART during class resolution — Check failed: method_index < num_methods_ (65535 < 127) in InstallStubsForClass",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 8, 2026",
+    "updated": "on Oct 16, 2026",
+    "hot": true
+   },
+   {
+    "num": 3802,
+    "title": "Server Runtime Issue",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 14, 2026",
+    "updated": "on Oct 14, 2026",
+    "hot": false
+   },
+   {
+    "num": 3796,
+    "title": "device.spawn() on arm64e iOS 26 aborts in dyld: the suspended-init ___CFInitialize call trips libdyld's TPRO guard",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 30, 2026",
+    "updated": "on Oct 13, 2026",
+    "hot": false
+   },
+   {
+    "num": 3800,
+    "title": "Darwin resolver fails to resolve _exit through nested reexports on iOS",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 10, 2026",
+    "updated": "on Oct 10, 2026",
+    "hot": false
+   },
+   {
+    "num": 1669,
+    "title": "Process crashed: Bad access due to Invalid Address",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Mar 22, 2021",
+    "updated": "on Oct 8, 2026",
+    "hot": true
+   },
+   {
+    "num": 3797,
+    "title": "Failed to attach: agent connection closed unexpectedly",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 30, 2026",
+    "updated": "on Oct 4, 2026",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 3821,
+    "title": "Frida 17.27.5 Windows wheel: bundled DLL terms and build records",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 26, 2026",
+    "updated": "on Nov 26, 2026",
+    "hot": true
+   },
+   {
+    "num": 3815,
+    "title": "[Windows] USB transport regression in Frida 17.24.x",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Oct 30, 2026",
+    "updated": "on Nov 16, 2026",
+    "hot": true
+   },
+   {
+    "num": 3819,
+    "title": "[Android 17 Emulator] Official ARM64 Frida Gadget crashes with SIGABRT while x86_64 Gadget works",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 6, 2026",
+    "updated": "on Nov 11, 2026",
+    "hot": true
+   },
+   {
+    "num": 1855,
+    "title": "Emulator x86: Process crashed: Bad access due to protection failure",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 13, 2021",
+    "updated": "on Nov 7, 2026",
+    "hot": true
+   },
+   {
+    "num": 2039,
+    "title": "Process crashed: Bad access due to protection failure",
+    "labels": [],
+    "comments": 14,
+    "opened": "on Mar 16, 2022",
+    "updated": "on Nov 7, 2026",
+    "hot": true
+   },
+   {
+    "num": 3799,
+    "title": "Frida Gadget 17.23.0 crashes with EXC_BREAKPOINT (brk #1337) on iOS 27.0.1",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Oct 8, 2026",
+    "updated": "on Nov 5, 2026",
+    "hot": true
+   },
+   {
+    "num": 1990,
+    "title": "Apps crash on start if frida-server is running on Android 10 Samsung Galaxy S10",
+    "labels": [],
+    "comments": 10,
+    "opened": "on Jan 13, 2022",
+    "updated": "on Nov 5, 2026",
+    "hot": true
+   },
+   {
+    "num": 2676,
+    "title": "Childgating freezes Android Applications",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Oct 31, 2023",
+    "updated": "on Oct 27, 2026",
+    "hot": true
+   },
+   {
+    "num": 3423,
+    "title": "Frida cannot be used normally on Android 16 W version, causing the phone to restart.",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Apr 3, 2025",
+    "updated": "on Oct 27, 2026",
+    "hot": true
+   },
+   {
+    "num": 3783,
+    "title": "Android 15 (Tensor G3): first Java.perform() aborts ART during class resolution — Check failed: method_index < num_methods_ (65535 < 127) in InstallStubsForClass",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 8, 2026",
+    "updated": "on Oct 16, 2026",
+    "hot": true
+   },
+   {
+    "num": 1669,
+    "title": "Process crashed: Bad access due to Invalid Address",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Mar 22, 2021",
+    "updated": "on Oct 8, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "objection": {
+  "name": "objection",
+  "repo": "sensepost/objection",
+  "why": "Frida 运行时工具集",
+  "at": "2026-12-03T21:16:26",
+  "release": {
+   "tag": "1.12.5",
+   "heading": "1.12.5",
+   "when": "2026-06-02T09:35:54Z",
+   "url": "https://github.com/sensepost/objection/releases/tag/1.12.5"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 44
+  },
+  "issues": [
+   {
+    "num": 826,
+    "title": "filesystem download --folder: device-controlled filenames escape the destination directory on Windows",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 18, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": true
+   },
+   {
+    "num": 808,
+    "title": "[bug] Objection fails with normal js frida scripts",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jul 23, 2026",
+    "updated": "on Nov 4, 2026",
+    "hot": false
+   },
+   {
+    "num": 823,
+    "title": "Connection terminated once java is invoked",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Oct 19, 2026",
+    "updated": "on Oct 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 755,
+    "title": "Allow disabling the update checker",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 17, 2025",
+    "updated": "on Jul 18, 2026",
+    "hot": false
+   },
+   {
+    "num": 485,
+    "title": "Wiki minor update Suggestion",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 14, 2021",
+    "updated": "on Jul 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 661,
+    "title": "[bug] App crashing on startup | no errors while patching | IOS",
+    "labels": [],
+    "comments": 8,
+    "opened": "on Jan 25, 2024",
+    "updated": "on Jul 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 738,
+    "title": "[bug] After patching ios app crashes",
+    "labels": [],
+    "comments": 8,
+    "opened": "on May 30, 2025",
+    "updated": "on Jul 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 751,
+    "title": "So the networked connection mode is just apply to jailbroken device? Just want to confirm.",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Aug 28, 2025",
+    "updated": "on Jul 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 773,
+    "title": "[bug] Device not detected",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Nov 28, 2025",
+    "updated": "on Jul 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 679,
+    "title": "[bug] APK Crashes after patching",
+    "labels": [],
+    "comments": 8,
+    "opened": "on May 21, 2024",
+    "updated": "on Apr 22, 2026",
+    "hot": true
+   },
+   {
+    "num": 793,
+    "title": "Unable to find target application.",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Apr 10, 2026",
+    "updated": "on Apr 17, 2026",
+    "hot": true
+   },
+   {
+    "num": 609,
+    "title": "[bug] objection patchipa freezes indefinitely when .mobileprovision is invalid",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Mar 29, 2023",
+    "updated": "on Apr 12, 2026",
+    "hot": true
+   },
+   {
+    "num": 674,
+    "title": "[bug] Failed to connect to networked devices",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Apr 20, 2024",
+    "updated": "on Nov 27, 2025",
+    "hot": false
+   },
+   {
+    "num": 701,
+    "title": "Android print encryption and decryption key",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 23, 2024",
+    "updated": "on Apr 11, 2025",
+    "hot": false
+   },
+   {
+    "num": 593,
+    "title": "Unable to find aapt. Install it with: apt install aapt (Kali Linux) before continuing (Windows 11)",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Dec 16, 2022",
+    "updated": "on Jan 16, 2025",
+    "hot": true
+   },
+   {
+    "num": 618,
+    "title": "TypeError: cannot read property '$className' of null when running the command 'android hooking get current_activity'",
+    "labels": [],
+    "comments": 1,
+    "opened": "on May 29, 2023",
+    "updated": "on Jan 16, 2025",
+    "hot": true
+   },
+   {
+    "num": 641,
+    "title": "Does objection have the function of exporting results?",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 28, 2023",
+    "updated": "on Jan 16, 2025",
+    "hot": false
+   },
+   {
+    "num": 155,
+    "title": "iOS Hooking List Output",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Oct 19, 2018",
+    "updated": "on Sep 18, 2024",
+    "hot": false
+   },
+   {
+    "num": 544,
+    "title": "Pause/Resume when a hook is reached",
+    "labels": [],
+    "comments": 9,
+    "opened": "on May 16, 2022",
+    "updated": "on Sep 9, 2024",
+    "hot": false
+   },
+   {
+    "num": 629,
+    "title": "[bug] Running patchapk results in IO value error",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 4, 2023",
+    "updated": "on Jun 17, 2024",
+    "hot": false
+   },
+   {
+    "num": 625,
+    "title": "Add ability to patch native libraries as an alternative injection method",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jul 7, 2023",
+    "updated": "on Jul 7, 2023",
+    "hot": false
+   },
+   {
+    "num": 313,
+    "title": "iOS: list app group directory paths with env",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Jan 2, 2020",
+    "updated": "on Apr 25, 2023",
+    "hot": false
+   },
+   {
+    "num": 571,
+    "title": "[bug & solution] Suggest change to the bypassing SSL-Pinning of Okhttp3 since original code doesn't work",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Oct 11, 2022",
+    "updated": "on Oct 12, 2022",
+    "hot": true
+   },
+   {
+    "num": 111,
+    "title": "Feature Request: Rename Frida Gadget",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Jul 23, 2018",
+    "updated": "on Sep 24, 2022",
+    "hot": false
+   },
+   {
+    "num": 528,
+    "title": "Provide Official Docker Images",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Feb 17, 2022",
+    "updated": "on Mar 7, 2022",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 826,
+    "title": "filesystem download --folder: device-controlled filenames escape the destination directory on Windows",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 18, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": true
+   },
+   {
+    "num": 661,
+    "title": "[bug] App crashing on startup | no errors while patching | IOS",
+    "labels": [],
+    "comments": 8,
+    "opened": "on Jan 25, 2024",
+    "updated": "on Jul 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 738,
+    "title": "[bug] After patching ios app crashes",
+    "labels": [],
+    "comments": 8,
+    "opened": "on May 30, 2025",
+    "updated": "on Jul 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 751,
+    "title": "So the networked connection mode is just apply to jailbroken device? Just want to confirm.",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Aug 28, 2025",
+    "updated": "on Jul 1, 2026",
+    "hot": true
+   },
+   {
+    "num": 679,
+    "title": "[bug] APK Crashes after patching",
+    "labels": [],
+    "comments": 8,
+    "opened": "on May 21, 2024",
+    "updated": "on Apr 22, 2026",
+    "hot": true
+   },
+   {
+    "num": 793,
+    "title": "Unable to find target application.",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Apr 10, 2026",
+    "updated": "on Apr 17, 2026",
+    "hot": true
+   },
+   {
+    "num": 609,
+    "title": "[bug] objection patchipa freezes indefinitely when .mobileprovision is invalid",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Mar 29, 2023",
+    "updated": "on Apr 12, 2026",
+    "hot": true
+   },
+   {
+    "num": 593,
+    "title": "Unable to find aapt. Install it with: apt install aapt (Kali Linux) before continuing (Windows 11)",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Dec 16, 2022",
+    "updated": "on Jan 16, 2025",
+    "hot": true
+   },
+   {
+    "num": 618,
+    "title": "TypeError: cannot read property '$className' of null when running the command 'android hooking get current_activity'",
+    "labels": [],
+    "comments": 1,
+    "opened": "on May 29, 2023",
+    "updated": "on Jan 16, 2025",
+    "hot": true
+   },
+   {
+    "num": 571,
+    "title": "[bug & solution] Suggest change to the bypassing SSL-Pinning of Okhttp3 since original code doesn't work",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Oct 11, 2022",
+    "updated": "on Oct 12, 2022",
+    "hot": true
+   }
+  ]
+ },
+ "uv": {
+  "name": "uv",
+  "repo": "astral-sh/uv",
+  "why": "Python 工具链管理器",
+  "at": "2026-12-03T21:16:36",
+  "release": {
+   "tag": "0.13.12",
+   "heading": "0.13.12",
+   "when": "2026-12-01T22:25:48Z",
+   "url": "https://github.com/astral-sh/uv/releases/tag/0.13.12"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 2
+  },
+  "issues": [
+   {
+    "num": 15357,
+    "title": "Stabilize conflicting modules warning",
+    "labels": [],
+    "comments": 3,
+    "opened": "2025-08-18T16:36:55.000Z",
+    "updated": "2026-12-03T12:56:11.000Z",
+    "hot": false
+   },
+   {
+    "num": 22043,
+    "title": "Wheel variant preview implementation tracker",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-09-28T16:08:20.000Z",
+    "updated": "2026-12-03T12:38:41.000Z",
+    "hot": false
+   },
+   {
+    "num": 2658,
+    "title": "Dependency Dashboard",
+    "labels": [],
+    "comments": 0,
+    "opened": "2024-03-25T19:27:54.000Z",
+    "updated": "2026-12-03T12:34:58.000Z",
+    "hot": false
+   },
+   {
+    "num": 8737,
+    "title": "Request: Official uv devcontainer",
+    "labels": [],
+    "comments": 11,
+    "opened": "2024-10-31T23:55:59.000Z",
+    "updated": "2026-12-03T10:03:30.000Z",
+    "hot": false
+   },
+   {
+    "num": 23478,
+    "title": "Cannot declare conflicts between root dependency groups in a workspace root without [project]",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-12-01T11:42:10.000Z",
+    "updated": "2026-12-03T04:29:20.000Z",
+    "hot": true
+   },
+   {
+    "num": 21968,
+    "title": "uv sync leaves an environment with missing NCCL library unchanged",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-09-24T15:45:51.000Z",
+    "updated": "2026-12-03T03:00:08.000Z",
+    "hot": true
+   },
+   {
+    "num": 23519,
+    "title": "uv run exits 2 with a child PID error after Ctrl-C on macOS",
+    "labels": [],
+    "comments": 3,
+    "opened": "2026-12-02T19:47:15.000Z",
+    "updated": "2026-12-02T22:37:49.000Z",
+    "hot": false
+   },
+   {
+    "num": 23502,
+    "title": "python_find::python_find_search_path test regression in 0.13.12 or 0.13.11",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-12-02T06:30:53.000Z",
+    "updated": "2026-12-02T22:07:04.000Z",
+    "hot": true
+   },
+   {
+    "num": 23284,
+    "title": "Report HTTP proxy errors",
+    "labels": [],
+    "comments": 6,
+    "opened": "2026-11-18T14:20:26.000Z",
+    "updated": "2026-12-02T19:38:18.000Z",
+    "hot": false
+   },
+   {
+    "num": 23509,
+    "title": "Request: Cache option to keep all wheels",
+    "labels": [],
+    "comments": 3,
+    "opened": "2026-10-24T00:57:11.000Z",
+    "updated": "2026-12-02T18:56:32.000Z",
+    "hot": false
+   },
+   {
+    "num": 23386,
+    "title": "read_venv_redirect errors unconditionally on empty/invalid .venv when preview features are disabled",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-11-24T14:26:38.000Z",
+    "updated": "2026-12-02T13:46:20.000Z",
+    "hot": false
+   },
+   {
+    "num": 23060,
+    "title": "activate.fish runs commands from a path or prompt",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-11-02T12:40:12.000Z",
+    "updated": "2026-12-02T08:45:04.000Z",
+    "hot": false
+   },
+   {
+    "num": 23501,
+    "title": "failure to inspect Python interpreter graalpy-25.0.5.1-windows-amd64",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-12-02T05:49:54.000Z",
+    "updated": "2026-12-02T05:49:54.000Z",
+    "hot": true
+   },
+   {
+    "num": 7454,
+    "title": "✨ Allow patching third-party packages via new command uv patch <pkg_name>",
+    "labels": [],
+    "comments": 17,
+    "opened": "2024-09-17T10:47:11.000Z",
+    "updated": "2026-12-01T20:04:25.000Z",
+    "hot": false
+   },
+   {
+    "num": 13111,
+    "title": "uv export --format pylock.toml should support exporting a uv.lock into a multi-use pylock.toml",
+    "labels": [],
+    "comments": 2,
+    "opened": "2025-04-26T01:35:20.000Z",
+    "updated": "2026-12-01T15:52:11.000Z",
+    "hot": false
+   },
+   {
+    "num": 23053,
+    "title": "No paging in uv help?",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-11-02T12:00:49.000Z",
+    "updated": "2026-12-01T12:56:48.000Z",
+    "hot": false
+   },
+   {
+    "num": 12988,
+    "title": "Improve UX when uv add or uv sync are run in a directory with no pyproject.toml",
+    "labels": [],
+    "comments": 1,
+    "opened": "2025-04-20T13:06:39.000Z",
+    "updated": "2026-12-01T09:29:00.000Z",
+    "hot": false
+   },
+   {
+    "num": 7521,
+    "title": "Impossible to use a virtualenv created against an interpreter not named python",
+    "labels": [],
+    "comments": 6,
+    "opened": "2024-09-18T22:57:33.000Z",
+    "updated": "2026-12-01T08:01:19.000Z",
+    "hot": false
+   },
+   {
+    "num": 23465,
+    "title": "Update aws-lc-rs to 1.18.1+ and aws-lc-sys to 0.45.0+ (GHSA-xv35-xp83-5wrf)",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-11-30T17:57:21.000Z",
+    "updated": "2026-11-30T22:36:28.000Z",
+    "hot": false
+   },
+   {
+    "num": 18922,
+    "title": "exclude-newer: Parsing failures should become an error",
+    "labels": [],
+    "comments": 3,
+    "opened": "2026-04-08T15:45:40.000Z",
+    "updated": "2026-11-30T19:50:06.000Z",
+    "hot": false
+   },
+   {
+    "num": 22911,
+    "title": "Prevent older uv versions from downgrading the lockfile revision",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-10-25T08:40:20.000Z",
+    "updated": "2026-11-30T16:00:23.000Z",
+    "hot": false
+   },
+   {
+    "num": 17038,
+    "title": "Exclude packages from no-build setting",
+    "labels": [],
+    "comments": 4,
+    "opened": "2025-12-08T21:04:56.000Z",
+    "updated": "2026-11-30T15:59:38.000Z",
+    "hot": false
+   },
+   {
+    "num": 23065,
+    "title": "Remove misleading note from uv documentation",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-11-02T21:08:13.000Z",
+    "updated": "2026-11-30T15:51:11.000Z",
+    "hot": false
+   },
+   {
+    "num": 20768,
+    "title": "Publish flat uv release archives on all platforms (no top-level directory)",
+    "labels": [],
+    "comments": 3,
+    "opened": "2026-07-28T12:25:29.000Z",
+    "updated": "2026-11-30T15:51:03.000Z",
+    "hot": false
+   },
+   {
+    "num": 6444,
+    "title": "Prefer python in a later PATH entry over pythonX.Y in an earlier entry",
+    "labels": [],
+    "comments": 6,
+    "opened": "2024-08-22T15:27:42.000Z",
+    "updated": "2026-11-30T15:50:32.000Z",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 23478,
+    "title": "Cannot declare conflicts between root dependency groups in a workspace root without [project]",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-12-01T11:42:10.000Z",
+    "updated": "2026-12-03T04:29:20.000Z",
+    "hot": true
+   },
+   {
+    "num": 21968,
+    "title": "uv sync leaves an environment with missing NCCL library unchanged",
+    "labels": [],
+    "comments": 1,
+    "opened": "2026-09-24T15:45:51.000Z",
+    "updated": "2026-12-03T03:00:08.000Z",
+    "hot": true
+   },
+   {
+    "num": 23502,
+    "title": "python_find::python_find_search_path test regression in 0.13.12 or 0.13.11",
+    "labels": [],
+    "comments": 2,
+    "opened": "2026-12-02T06:30:53.000Z",
+    "updated": "2026-12-02T22:07:04.000Z",
+    "hot": true
+   },
+   {
+    "num": 23501,
+    "title": "failure to inspect Python interpreter graalpy-25.0.5.1-windows-amd64",
+    "labels": [],
+    "comments": 0,
+    "opened": "2026-12-02T05:49:54.000Z",
+    "updated": "2026-12-02T05:49:54.000Z",
+    "hot": true
+   }
+  ]
+ },
+ "x64dbg": {
+  "name": "x64dbg",
+  "repo": "x64dbg/x64dbg",
+  "why": "Windows 调试器",
+  "at": "2026-12-03T21:16:46",
+  "release": {
+   "tag": "2026.05.27",
+   "heading": "2026.05.27",
+   "when": "2026-05-27T13:04:55Z",
+   "url": "https://github.com/x64dbg/x64dbg/releases/tag/2026.05.27"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 558
+  },
+  "issues": [
+   {
+    "num": 4001,
+    "title": "While debugging, the suspend count of all threads in the target process spikes to 127",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 21, 2026",
+    "updated": "on Oct 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 611,
+    "title": "support long paths",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Mar 16, 2016",
+    "updated": "on Oct 20, 2026",
+    "hot": false
+   },
+   {
+    "num": 3998,
+    "title": "Headless to GUI switching (via a \"start_gui()\") for scripting",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 20, 2026",
+    "updated": "on Oct 20, 2026",
+    "hot": false
+   },
+   {
+    "num": 3805,
+    "title": "Upgrade C++ target version to C++ 17 or C++ 20",
+    "labels": [],
+    "comments": 9,
+    "opened": "on Feb 27, 2026",
+    "updated": "on Oct 18, 2026",
+    "hot": true
+   },
+   {
+    "num": 3902,
+    "title": "Skip INT3 Stepping does not work on current builds",
+    "labels": [],
+    "comments": 7,
+    "opened": "on Jul 11, 2026",
+    "updated": "on Oct 13, 2026",
+    "hot": false
+   },
+   {
+    "num": 3986,
+    "title": "Skip JIT debugging for session 0, or run in active session",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Oct 10, 2026",
+    "updated": "on Oct 10, 2026",
+    "hot": false
+   },
+   {
+    "num": 3983,
+    "title": "Proposal: optional external debug engine",
+    "labels": [],
+    "comments": 8,
+    "opened": "on Oct 1, 2026",
+    "updated": "on Oct 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 3962,
+    "title": "Debug setp into / over in current thread",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 15, 2026",
+    "updated": "on Sep 15, 2026",
+    "hot": false
+   },
+   {
+    "num": 3412,
+    "title": "Switch to CMake and fix compilation with VS2022",
+    "labels": [],
+    "comments": 6,
+    "opened": "on Aug 4, 2024",
+    "updated": "on Sep 14, 2026",
+    "hot": false
+   },
+   {
+    "num": 3949,
+    "title": "Qt 6",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Sep 8, 2026",
+    "updated": "on Sep 8, 2026",
+    "hot": false
+   },
+   {
+    "num": 3947,
+    "title": "内存窗口文本显示错误",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 7, 2026",
+    "updated": "on Sep 8, 2026",
+    "hot": false
+   },
+   {
+    "num": 2536,
+    "title": "Fix whole module analysis (Ctrl+A)",
+    "labels": [],
+    "comments": 16,
+    "opened": "on Dec 5, 2020",
+    "updated": "on Aug 22, 2026",
+    "hot": false
+   },
+   {
+    "num": 3932,
+    "title": "Attach dialog shows malformed arguments when the launch path differs from the image path",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Aug 20, 2026",
+    "updated": "on Aug 20, 2026",
+    "hot": false
+   },
+   {
+    "num": 3931,
+    "title": "Trace Log Format",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Aug 18, 2026",
+    "updated": "on Aug 18, 2026",
+    "hot": false
+   },
+   {
+    "num": 3925,
+    "title": "Call Stack and Handles windows don't support Shift multi-selection for copying",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Aug 5, 2026",
+    "updated": "on Aug 5, 2026",
+    "hot": true
+   },
+   {
+    "num": 2991,
+    "title": "Just In Time Debugger",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Dec 8, 2022",
+    "updated": "on Jul 26, 2026",
+    "hot": false
+   },
+   {
+    "num": 2836,
+    "title": "Database does not save or export",
+    "labels": [],
+    "comments": 11,
+    "opened": "on Feb 16, 2022",
+    "updated": "on Jul 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 3876,
+    "title": "Output a warning when the log file becomes too large and needs to be truncated",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jun 4, 2026",
+    "updated": "on Jul 18, 2026",
+    "hot": false
+   },
+   {
+    "num": 3899,
+    "title": "Crash in Qt accessibility path (x64gui+0xBD90C / x32gui+0xA40E2)",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Jul 8, 2026",
+    "updated": "on Jul 8, 2026",
+    "hot": true
+   },
+   {
+    "num": 3420,
+    "title": "x64dbg terminates with \"Debugging Stopped\"",
+    "labels": [],
+    "comments": 17,
+    "opened": "on Aug 15, 2024",
+    "updated": "on Jul 5, 2026",
+    "hot": false
+   },
+   {
+    "num": 3897,
+    "title": "Question for experience users",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jul 2, 2026",
+    "updated": "on Jul 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 3892,
+    "title": "Please add a new feature",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Jun 28, 2026",
+    "updated": "on Jul 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 3886,
+    "title": "Feature request: plugin mechanism for observing realtime log messages",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Jun 23, 2026",
+    "updated": "on Jun 27, 2026",
+    "hot": false
+   },
+   {
+    "num": 3888,
+    "title": "x64dbg的trace记录功能不正常",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jun 24, 2026",
+    "updated": "on Jun 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 143,
+    "title": "dwarf (gcc) symbol support",
+    "labels": [],
+    "comments": 19,
+    "opened": "on Apr 12, 2015",
+    "updated": "on Jun 12, 2026",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 3805,
+    "title": "Upgrade C++ target version to C++ 17 or C++ 20",
+    "labels": [],
+    "comments": 9,
+    "opened": "on Feb 27, 2026",
+    "updated": "on Oct 18, 2026",
+    "hot": true
+   },
+   {
+    "num": 3925,
+    "title": "Call Stack and Handles windows don't support Shift multi-selection for copying",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Aug 5, 2026",
+    "updated": "on Aug 5, 2026",
+    "hot": true
+   },
+   {
+    "num": 3899,
+    "title": "Crash in Qt accessibility path (x64gui+0xBD90C / x32gui+0xA40E2)",
+    "labels": [],
+    "comments": 4,
+    "opened": "on Jul 8, 2026",
+    "updated": "on Jul 8, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "ghidra": {
+  "name": "ghidra",
+  "repo": "NationalSecurityAgency/ghidra",
+  "why": "pyghidra-mcp 内核",
+  "at": "2026-12-03T21:16:55",
+  "release": {
+   "tag": "Ghidra_12.2_build",
+   "heading": "Ghidra 12.2",
+   "when": "2026-10-22T08:31:12Z",
+   "url": "https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 1
+  },
+  "issues": [
+   {
+    "num": 10350,
+    "title": "dynamicLocation gets sign extended on MIPS32r2 causing error",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 10050,
+    "title": "M16C/60: Some instructions fail to dissassemble",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Oct 28, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 10354,
+    "title": "GhidraObjectInputFilter rejects primitive Class objects",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Dec 3, 2026",
+    "hot": false
+   },
+   {
+    "num": 9046,
+    "title": "Support for creating a copy of a variable on the stack via a function call (like Borland's F_SPUSH)",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Mar 16, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 10349,
+    "title": "Feature Request: Allow loading Hex as image for GDB debugger",
+    "labels": [],
+    "comments": 12,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 10251,
+    "title": "x86 CVTSS2SI/CVTSD2SI (SSE and VEX) are lifted as TRUNC(ROUND(x)): wrong for ties, and the emulator and decompiler disagree on ROUND",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 21, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 10303,
+    "title": "x86 VSQRTSD / VSQRTSS (VEX): square root taken of src1 and upper lanes copied from src2 (operands swapped)",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 25, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 10375,
+    "title": "Decompiler: \"PTRSUB off of non structured pointer type\" error on pointers to functions",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Dec 1, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 10107,
+    "title": "ARM: VMRS reads wrong register for FPINST source",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 3, 2026",
+    "updated": "on Dec 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 1630,
+    "title": "Tricore mfcr/mtcr not showing in decompilation",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Mar 13, 2020",
+    "updated": "on Dec 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 10333,
+    "title": "Decompiler: StackSolver commits hardcoded extrapop guess of 4 for calls with unknown extrapop",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 10332,
+    "title": "SharedReturnAnalysisCmd treats computed jump as unconditional jump to its first target",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Dec 1, 2026",
+    "hot": false
+   },
+   {
+    "num": 10291,
+    "title": "GCC exception analyzer fails on extended-length DWARF .debug_frame records.",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 23, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10347,
+    "title": "Exception while decompiling: Decompiler process died",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Nov 29, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10352,
+    "title": "golang analysis fails with trivial obfuscation",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10324,
+    "title": "AArch64 scalar BFCVT produces FP16 bits instead of BF16 in p-code emulation",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 28, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10323,
+    "title": "AArch64 BFCVTN and BFCVTN2 emit incorrect BF16 p-code and operand arrangements",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 28, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10320,
+    "title": "Decompiler: function typed void when its return value is also dereferenced, stored or branched on",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 27, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10318,
+    "title": "Decompiler: unsigned compare on a 64-bit value printed as x - 1U < c, which C evaluates as signed",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 27, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10351,
+    "title": "Sync function signatures when all the used datatypes are shared",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Nov 30, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 10075,
+    "title": "Stripped 32-bit ARM (Thumb-2) PIE: main and functions reached only through function-pointer tables are never created",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Oct 31, 2026",
+    "updated": "on Nov 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 981,
+    "title": "Incorrect relative CALL decoding on x86-16 bit targets",
+    "labels": [],
+    "comments": 14,
+    "opened": "on Sep 5, 2019",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 199,
+    "title": "Add support for tainted near/far pointers",
+    "labels": [],
+    "comments": 11,
+    "opened": "on Mar 14, 2019",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 496,
+    "title": "Is pacal calling convention supported?",
+    "labels": [],
+    "comments": 12,
+    "opened": "on Apr 23, 2019",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   },
+   {
+    "num": 817,
+    "title": "Decompiler is not handling far pointers to stack/ram data correctly",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Jul 20, 2019",
+    "updated": "on Nov 29, 2026",
+    "hot": false
+   }
+  ],
+  "hot": []
+ },
+ "pyghidra-mcp": {
+  "name": "pyghidra-mcp",
+  "repo": "clearbluejar/pyghidra-mcp",
+  "why": "Ghidra MCP 服务",
+  "at": "2026-12-03T21:17:10",
+  "release": {
+   "tag": "v0.3.0",
+   "heading": "pyghidra-mcp v0.3.0 — MCP SDK 1 and 2 support",
+   "when": "2026-11-02T13:59:36Z",
+   "url": "https://github.com/clearbluejar/pyghidra-mcp/releases/tag/v0.3.0"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 19
+  },
+  "issues": [
+   {
+    "num": 100,
+    "title": "pyghidra MCP server sometimes become unavailable：",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Jun 12, 2026",
+    "updated": "on Nov 24, 2026",
+    "hot": false
+   },
+   {
+    "num": 130,
+    "title": "pyghidra-mcp-cli doesnt work",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 30, 2026",
+    "updated": "on Oct 30, 2026",
+    "hot": false
+   },
+   {
+    "num": 116,
+    "title": "Support renaming DAT_ fields at memory addresses",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Sep 3, 2026",
+    "updated": "on Oct 15, 2026",
+    "hot": true
+   },
+   {
+    "num": 123,
+    "title": "PyGhidraMCP GUI not Populating Visually When Opening from Command Line",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Oct 7, 2026",
+    "updated": "on Oct 7, 2026",
+    "hot": false
+   },
+   {
+    "num": 122,
+    "title": "gen_callgraph(direction=\"called\") never returns and blocks the whole MCP server",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 27, 2026",
+    "updated": "on Sep 27, 2026",
+    "hot": false
+   },
+   {
+    "num": 103,
+    "title": "How does pyghidra-mcp index code or strings?",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jun 25, 2026",
+    "updated": "on Sep 9, 2026",
+    "hot": false
+   },
+   {
+    "num": 95,
+    "title": "Feature: Support ghidra server",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Jun 2, 2026",
+    "updated": "on Jul 18, 2026",
+    "hot": false
+   },
+   {
+    "num": 102,
+    "title": "resolve_NOP_SLED_block",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jun 21, 2026",
+    "updated": "on Jun 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 93,
+    "title": "Connecting through domain names is impossible, because fastmcp returns http 421 because the domain name is not in the list of allowed hosts",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Jun 2, 2026",
+    "updated": "on Jun 2, 2026",
+    "hot": false
+   },
+   {
+    "num": 90,
+    "title": "Feature: new set_structure_definition tool",
+    "labels": [],
+    "comments": 0,
+    "opened": "on May 21, 2026",
+    "updated": "on May 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 73,
+    "title": "Investigate old macOS Ghidra CI compatibility",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Apr 21, 2026",
+    "updated": "on Apr 21, 2026",
+    "hot": false
+   },
+   {
+    "num": 57,
+    "title": "support python 3.14?",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Mar 9, 2026",
+    "updated": "on Mar 25, 2026",
+    "hot": true
+   },
+   {
+    "num": 11,
+    "title": "Having Major issues with running the server on Claude",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Sep 6, 2025",
+    "updated": "on Feb 5, 2026",
+    "hot": false
+   },
+   {
+    "num": 33,
+    "title": "Opening too many programs",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Dec 21, 2025",
+    "updated": "on Dec 21, 2025",
+    "hot": false
+   },
+   {
+    "num": 22,
+    "title": "Set mcp[cli] <=1.12.2",
+    "labels": [],
+    "comments": 1,
+    "opened": "on Sep 24, 2025",
+    "updated": "on Dec 3, 2025",
+    "hot": false
+   },
+   {
+    "num": 25,
+    "title": "bug:ERROR:pyghidra_mcp.context:Failed to decompile Unwind@10006119c: 'NoneType' object has no attribute 'getC' ERROR:pyghidra_mcp.tools:Error in decompile_function: 'NoneType' object has no attribute 'getC'",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Nov 28, 2025",
+    "updated": "on Nov 28, 2025",
+    "hot": false
+   },
+   {
+    "num": 10,
+    "title": "Usage with Cursor",
+    "labels": [],
+    "comments": 5,
+    "opened": "on Sep 2, 2025",
+    "updated": "on Sep 14, 2025",
+    "hot": false
+   },
+   {
+    "num": 7,
+    "title": "Support Setting Language and Loader on Import",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Aug 22, 2025",
+    "updated": "on Aug 22, 2025",
+    "hot": false
+   },
+   {
+    "num": 6,
+    "title": "Existing project naming convention",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Aug 22, 2025",
+    "updated": "on Aug 22, 2025",
+    "hot": false
+   }
+  ],
+  "hot": [
+   {
+    "num": 116,
+    "title": "Support renaming DAT_ fields at memory addresses",
+    "labels": [],
+    "comments": 3,
+    "opened": "on Sep 3, 2026",
+    "updated": "on Oct 15, 2026",
+    "hot": true
+   },
+   {
+    "num": 57,
+    "title": "support python 3.14?",
+    "labels": [],
+    "comments": 2,
+    "opened": "on Mar 9, 2026",
+    "updated": "on Mar 25, 2026",
+    "hot": true
+   }
+  ]
+ },
+ "wireshark-mcp": {
+  "name": "wireshark-mcp",
+  "repo": "bx33661/Wireshark-MCP",
+  "why": "抓包分析 MCP",
+  "at": "2026-12-03T21:17:23",
+  "release": {
+   "tag": "v4.1.0",
+   "heading": "v4.1.0",
+   "when": "2026-12-01T14:59:45Z",
+   "url": "https://github.com/bx33661/Wireshark-MCP/releases/tag/v4.1.0"
+  },
+  "issueCounter": {
+   "counter": null,
+   "fromBody": 1
+  },
+  "issues": [
+   {
+    "num": 37,
+    "title": "[Feature request] Support uploading PCAP content over MCP",
+    "labels": [],
+    "comments": 0,
+    "opened": "on Sep 21, 2026",
+    "updated": "on Sep 21, 2026",
+    "hot": false
+   }
+  ],
+  "hot": []
+ }
+}
