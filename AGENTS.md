@@ -137,9 +137,10 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
   词表，阳性对照证明 `SELECT password FROM ...` 100% 正确还原却被丢弃（score=1 < min_score=3）。
   现改为「词表 | URL 方案名 | 语言结构」三选一 + 解码结果不得含 `\x00`。
   四段 gate 全 PASS：自造 25 条 24/25、**金标准 7/7**（`libsaasCorePlayer.so` 上报告人工确认过
-  的 7 条密文，delta 与长度逐条吻合）、全库误报 **0/351**、138 库扫描面逐样本不变。
-  诚实边界：**判据修好后 corpus 138 库上并没有多检出真串**（n 仍是 2，且都是同一误报串，
-  现已排除）——逐字节 `sturb` 是对 `libsaasCorePlayer` 定向使用的手法，不是编译器共性。
+  的 7 条密文，delta 与长度逐条吻合）、全库误报 **1 个唯一串**（`OuSy[w_zavcx`，跨 2 库 ×
+  2 个 minlen = 4 行）、138 库扫描面逐样本不变。
+  诚实边界：**判据修好后 corpus 138 库上并没有多检出真串**（全库 n=2，两条都是同一误报串
+  `OuSy[w_zavcx`）——逐字节 `sturb` 是对 `libsaasCorePlayer` 定向使用的手法，不是编译器共性。
 - `ops/` 56 个 .py / 1.25 MB；`uc-batch` 实测：`sweep --budget 40` **26.89 s → 0.77 s**，
   `build_uc` **635 ms → 3.4 ms**。
 - 已知未做：`sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默返回 `funcs=0/n=0`
