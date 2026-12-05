@@ -254,13 +254,15 @@ xor=0.1  cst=0.4  back=2  n=80  run=ok
 |---|---|---|
 | 1a | 自造 25 条真实形态 | 24/25（`Forbidden` 单单词刻意接受漏判） |
 | 1b | 金标准 7 条 | **7/7**，delta/长度逐条吻合，多报 3 条 |
-| 2 | 全库误报（minlen={8,12}，max-over-deltas，351 条） | **0** |
+| 2 | 全库误报（生产路径 `sturb_scan(min_score=0)` 产生 351 条候选） | **1 个唯一串** `OuSy[w_zavcx`（4 行） |
 | 3 | 138 库扫描面（funcs / with_sturb） | 逐样本相等 |
 
 ### 7.6 诚实边界：修好判据并没有多检出真串
 
 全库仍是 **n=11**（`libsaasCorePlayer` 单库 7 条金标准 + 4 条可读片段），
-`corpus/native/arm64-v8a` 的 138 个 F-Droid 库里 **n 仍是 0**。
+`corpus/native/arm64-v8a` 的 138 个 F-Droid 库里 **n=2，两条都是同一误报串
+`OuSy[w_zavcx`**（`de.lihotzki.pixelflood__libpixelflood.so` 与
+`eu.droogers.smsmatrix__librealm-jni.so` 各 2 个 minlen）。
 
 这跟报告第 10 节的结论一致：逐字节 `sturb` 是**针对 `libsaasCorePlayer`
 定向使用**的混淆手法，不是编译器共性产物。修判据的价值不在「多挖到东西」，
