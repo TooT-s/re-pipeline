@@ -1562,7 +1562,9 @@ def evaluate(ev, mode, payload, run, out_file=None):
                 ev.record("局部变量表可读", err, "lvar rows", verdict="fail")
         else:
             ev.assert_count(payload.get("lvar_count"), 0, "局部变量数可读")
-            ev.cap(payload.get("lvar_count"))
+            # 该脚本按 `range(len(lv))` 全量遍历, 不分页 —— lvar_count 就是
+            # 上游全量。returned 写自己, truncated 才会是 False 而非 None。
+            ev.cap(payload.get("lvar_count"), payload.get("lvar_count"))
             # 给了 --rename 就必须证明改成了:记录 + 读回比对
             renames = payload.get("renames")
             if renames:

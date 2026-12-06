@@ -242,7 +242,9 @@ def cmd_semantic(jadx, jadx_path, args, ev):
     if args.mode == "semantics":
         ev.assert_count(payload.get("class_count"), 1, "类数 >= 1")
         ev.assert_count(payload.get("package_count"), 1, "包数 >= 1")
-        ev.cap(payload.get("class_count"))
+        # q_info 不产列表也不分页, 两个数都是上游全量 —— 把 returned 也写成
+        # 它自己, truncated 才会是确定的 False 而不是 None(不知道)。
+        ev.cap(payload.get("class_count"), payload.get("class_count"))
         # 0 错误是这份输入的正常态; 有错要显式记录, 不能吞。
         ev.record("jadx 加载错误数", payload.get("error_count"), "0",
                   verdict="pass" if not payload.get("error_count") else "fail")
@@ -301,8 +303,12 @@ def _judge_gap_mode(mode, payload, ev):
         ev.assert_nonempty(payload.get("type"), "解析出组件类型")
     elif mode == "resources":
         ev.assert_count(payload.get("resource_file_count"), 1, "资源文件数 >= 1")
-        ev.cap(payload.get("resource_file_count"))
+        # caps 描述的是 `files` 这个列表(文件名, 含 arsc 子项), 不是资源包数。
+        # 原来 cap(resource_file_count): 一个列 132 个包、另一个列 N 个文件,
+        # 两个口径混在一起, 消费者读到的数两边都不成立。
+        ev.cap(payload.get("name_total"), payload.get("count"))
         ev.assert_note("arsc 子项数", payload.get("arsc_subfile_count"))
+        ev.assert_note("资源包数", payload.get("resource_file_count"))
     elif mode == "resource":
         ev.assert_nonempty(payload.get("type"), "识别出资源类型")
         if payload.get("type") == "resource/text":

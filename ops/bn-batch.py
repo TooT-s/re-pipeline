@@ -1985,11 +1985,25 @@ def build_payload(bn, bv, mode, target, args):
         if mlil is None:
             payload["error"] = "mlil is None"
             return payload
+        # 不限量 = 全量, 不加默认上限 —— 这一条是 mlil 原有的行为, 改 caps
+        # 真值不该顺手把「不限量」变成「默认 100」(M1/M7 就是为抓这个回归写的)。
         lim = _limit(args)
         rows = []
+        block_total = 0
+        insn_total = 0
         for bb in mlil.basic_blocks:
+            # 计数不能停。2026-12-06 实测 sub_41b2f4 真有 358 个基本块,
+            # 而 --limit 1 时 payload.block_count 与 caps.total 都变成 1,
+            # 信封还是 pass —— 消费者读到"这个函数只有 1 个基本块"。
+            # 这句假话比 unknown 更坏: unknown 会让人去查, 假话不会。
+            block_total += 1
+            blk_insns = 0
             insns = []
             for i in bb:
+                blk_insns += 1
+                insn_total += 1
+                if lim and (len(rows) >= lim or len(insns) >= lim):
+                    continue
                 txt = ""
                 try:
                     txt = str(i)
@@ -1997,14 +2011,18 @@ def build_payload(bn, bv, mode, target, args):
                     txt = "<unprintable>"
                 insns.append({"addr": i.address, "op": str(getattr(i, "operation", "")),
                               "text": txt})
-                if lim and len(insns) >= lim:
-                    break
-            rows.append({"start": bb.start, "end": bb.end,
-                         "insn_count": len(insns), "insns": insns})
             if lim and len(rows) >= lim:
-                break
+                continue
+            rows.append({"start": bb.start, "end": bb.end,
+                         "insn_count": blk_insns, "returned_insns": len(insns),
+                         "insns": insns})
         payload["blocks"] = rows
-        payload["block_count"] = len(rows)
+        # block_count / insn_count 是真值; returned* 是本次收集到的。
+        payload["block_count"] = block_total
+        payload["returned"] = len(rows)
+        payload["insn_count"] = insn_total
+        payload["insn_returned"] = sum(len(b.get("insns") or []) for b in rows)
+        payload["truncated"] = block_total > len(rows)
         return payload
 
     if mode in ("xrefs", "callers", "callees"):
@@ -2483,7 +2501,9 @@ def evaluate(ev, mode, payload, out_dir=None):
 
     elif mode == "info":
         ev.assert_count(payload.get("function_count"), 1, "函数数 >= 1")
-        ev.cap(payload.get("function_count"))
+        # info 不分页, function_count 是上游全量。returned 写自己 ->
+        # truncated 是确定的 False 而不是 None(不知道)。
+        ev.cap(payload.get("function_count"), payload.get("function_count"))
 
     elif mode == "funcs":
         ev.assert_nonempty(payload.get("functions"), "函数表非空")
@@ -2516,7 +2536,10 @@ def evaluate(ev, mode, payload, out_dir=None):
         else:
             ev.assert_nonempty(payload.get("vars"), "SSA 变量表非空")
             ev.assert_count(payload.get("var_count"), 1, "SSA 变量数 >= 1")
-            ev.cap(payload.get("var_count"))
+            # var_count 是 len(list(ssa.vars)) —— 上游全量(实测 --limit 1 时
+            # 仍是 1631, 而 vars 列表只有 1 条)。所以 total 对, 缺的只是
+            # returned, 让 truncated 从 None 变成确定的 True。
+            ev.cap(payload.get("var_count"), len(payload.get("vars") or []))
             # 有变量却一条 def/use 都定位不到 = SSA 构建退化成非 SSA, 必须显式标出。
             located = sum(1 for v in (payload.get("vars") or [])
                           if (v.get("def_count") or 0) > 0 or (v.get("use_count") or 0) > 0)
@@ -2529,8 +2552,11 @@ def evaluate(ev, mode, payload, out_dir=None):
         else:
             ev.assert_nonempty(payload.get("blocks"), "MLIL 基本块非空")
             ev.assert_count(payload.get("block_count"), 1, "基本块数 >= 1")
-            ev.cap(payload.get("block_count"))
-            # 块存在但每块 0 条指令 = 结构拿到了、内容没拿到, 不能算 pass。
+            # 双参: block_count 是上游真值(实测 sub_41b2f4 = 358),
+            # returned 是本次收集到的块数。单参时 block_count 本身就
+            # 跟着 --limit 缩水, caps 于是把 358 说成 1。
+            ev.cap(payload.get("block_count"), payload.get("returned"))
+            # 块存在但每条 0 指令 = 结构拿到了、内容没拿到, 不能算 pass。
             insns = sum((b.get("insn_count") or 0) for b in (payload.get("blocks") or []))
             ev.assert_count(insns, 1, "MLIL 指令数 >= 1")
 
