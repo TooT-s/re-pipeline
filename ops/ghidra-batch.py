@@ -290,12 +290,20 @@ def build_payload(mode, target, program, args):
         return payload
 
     if mode == "imports":
-        # Ghidra 的外部符号/导入表 —— 旧版完全没有这个动词
+        # Ghidra 的外部符号/导入表 —— 旧版完全没有这个动词。
+        #
+        # --limit 此前被静默忽略(该分支不读 args)。实测 ACE-IDS64.dll:
+        # `imports --limit 3` 返回 156 条。现在收集可以停, 计数不能停。
+        lim = _limit(args) or 200
         rows = []
+        total = 0
         try:
             st = program.getSymbolTable()
             ext = st.getExternalSymbols()
             for s in ext:
+                total += 1
+                if len(rows) >= lim:
+                    continue
                 parent = None
                 try:
                     ns = s.getParentNamespace()
@@ -305,7 +313,9 @@ def build_payload(mode, target, program, args):
                 rows.append({"name": s.getName(), "namespace": parent})
         except Exception as exc:
             payload["error"] = "import enumeration failed: %s" % exc
+        payload["total"] = total
         payload["count"] = len(rows)
+        payload["truncated"] = total > len(rows)
         payload["modules"] = rows
         return payload
 
@@ -697,9 +707,18 @@ def read_segments(program, args):
     """
     段表。Ghidra 的 MemoryBlock 名字是 Headers/.text/.rdata 这类真实节名,
     与 BN 的 <segment: 0x...> 完全不同 —— 这里能拿到名字,所以直接给。
+
+    --limit 此前被静默忽略: 该函数不读 args, 永远返回全部内存块。实测
+    `ghidra segments --limit 3` 返回 8 条, 调用方以为拿到前 3 个。
+    现在收集可以停, 计数不能停 —— 与 read_data 同一手法。
     """
+    lim = _limit(args) or 100
     rows = []
+    total = 0
     for b in program.getMemory().getBlocks():
+        total += 1
+        if len(rows) >= lim:
+            continue
         try:
             rows.append({"name": str(b.getName()),
                          "start": b.getStart().getOffset(),
@@ -710,7 +729,8 @@ def read_segments(program, args):
                          "initialized": bool(b.isInitialized())})
         except Exception as exc:
             rows.append({"name": str(b.getName()), "error": str(exc)[:80]})
-    return {"count": len(rows), "segments": rows}
+    return {"total": total, "count": len(rows), "truncated": total > len(rows),
+            "segments": rows}
 
 
 # 命名空间类符号的类型名(Ghidra SymbolType 的 toString)
@@ -1672,7 +1692,10 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.assert_unknown("外部符号枚举成功", payload["error"])
         else:
             ev.assert_note("外部符号条数", payload.get("count"))
-        ev.cap(payload.get("count"))
+        # 双参: total 是上游全量, count 是本次返回。此前 imports 分支不读
+        # --limit（永远全量）, 所以单参碰巧不出错; 现在该分支支持 limit,
+        # 单参就会把 min(limit, real) 报成"一共这么多"。
+        ev.cap(payload.get("total"), payload.get("count"))
 
     # ── 新增读动词 ────────────────────────────────────────────────
     elif mode in ("methods", "search", "funcs"):
@@ -1682,6 +1705,9 @@ def evaluate(ev, mode, payload, out_dir=None):
     elif mode == "segments":
         ev.assert_nonempty(payload.get("segments"), "段表非空")
         ev.assert_count(payload.get("count"), 1, "段数 >= 1")
+        # 该分支此前完全没有 ev.cap —— 即使 payload 带 total/count/truncated,
+        # caps 四个字段仍是 None, 调用方无法判断段表是全量还是被截过。
+        ev.cap(payload.get("total"), payload.get("count"))
         # 段必须真的带地址范围 —— 只回一个名字不算读到了段
         segs = payload.get("segments") or []
         ok_addr = [s for s in segs if isinstance(s.get("start"), int)

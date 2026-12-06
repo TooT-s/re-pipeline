@@ -387,34 +387,45 @@ payload = {"count": len(rows), "total": total, "min_len": minlen,
 
     # 旧版完全没有。注意 IDA 9.4 **没有** ida_imports 模块(实测 ModuleNotFoundError),
     # 必须走 ida_nalt 的三个函数。
+    #
+    # --limit 此前被静默忽略: 脚本不读 _limit(), 永远返回全部模块。
+    # 更坏的是 caps 用 import_count(符号数=156) 去描述 modules(模块数=2) ——
+    # 两个不同口径的数套在一起, caps 在说一件两边都不成立的事。
+    # 现在: modules 受 limit 约束, 全部四个数分开记, caps 只描述 modules 长度。
     "imports": r'''
 modules = []
-handler_rows = {}
-
-def _cb(ea, name, ordinal):
-    cur = handler_rows.setdefault("current", [])
-    cur.append({"ea": int(ea), "name": name, "ordinal": int(ordinal or 0)})
-    return True
-
+lim = _limit() or 200
+import_total = 0
 try:
     qty = ida_nalt.get_import_module_qty()
 except Exception:
     qty = 0
+
 for i in range(qty):
-    handler_rows = {"current": []}
-    modname = None
-    try:
-        modname = ida_nalt.get_import_module_name(i)
-    except Exception:
-        pass
+    rows = []
+
+    def _cb(ea, name, ordinal, _rows=rows):
+        _rows.append({"ea": int(ea), "name": name, "ordinal": int(ordinal or 0)})
+        return True
+
     try:
         ida_nalt.enum_import_names(i, _cb)
     except Exception:
         pass
-    modules.append({"index": i, "module": modname, "imports": handler_rows.get("current", [])})
+    # 收集可以停, 计数不能停 —— 否则 import_total 会跟着 limit 缩水。
+    import_total += len(rows)
+    if len(modules) < lim:
+        modname = None
+        try:
+            modname = ida_nalt.get_import_module_name(i)
+        except Exception:
+            pass
+        modules.append({"index": i, "module": modname, "imports": rows})
 
-total = sum(len(m["imports"]) for m in modules)
-payload = {"module_count": len(modules), "import_count": total, "modules": modules}
+payload = {"module_count": len(modules), "module_total": qty,
+           "import_count": sum(len(m["imports"]) for m in modules),
+           "import_total": import_total,
+           "truncated": qty > len(modules), "modules": modules}
 ''',
 
     "entries": r'''
@@ -440,8 +451,11 @@ payload = {"count": len(rows), "entries": rows}
 
     "segments": r'''
 rows = []
+lim = _limit() or 200
 qty = ida_segment.get_segm_qty()
 for i in range(qty):
+    if len(rows) >= lim:
+        break
     seg = ida_segment.getnseg(i)
     if not seg:
         continue
@@ -453,7 +467,8 @@ for i in range(qty):
         name = None
     rows.append({"name": name, "start": int(seg.start_ea), "end": int(seg.end_ea),
                  "size": int(seg.end_ea - seg.start_ea), "perm": int(getattr(seg, "perm", 0))})
-payload = {"count": len(rows), "segments": rows}
+payload = {"count": len(rows), "total": qty, "segments": rows,
+           "truncated": qty > len(rows)}
 ''',
 
     # 旧版做不到的事:一次反编译 N 个函数。
@@ -1326,15 +1341,24 @@ def evaluate(ev, mode, payload, run, out_file=None):
 
     elif mode == "imports":
         ev.assert_count(payload.get("module_count"), 1, "导入模块数 >= 1")
-        ev.assert_count(payload.get("import_count"), 1, "导入符号数 >= 1")
-        ev.cap(payload.get("import_count"))
+        ev.assert_count(payload.get("import_total"), 1, "导入符号数 >= 1")
+        # 双参描述 modules(受 limit 约束的那个列表)。此前这里喂的是
+        # import_count —— 模块表只有 2 条, 却报 total=156(符号数), 两个口径混用。
+        ev.cap(payload.get("module_total"), payload.get("module_count"))
+        # 符号数是另一个维度, 单独记(不能进 caps)。
+        diff = (payload.get("import_total"), payload.get("import_count"))
+        if diff[0] != diff[1]:
+            ev.assert_note("导入符号被截断", "%d/%d" % diff)
 
     elif mode == "entries":
         ev.assert_count(payload.get("count"), 1, "入口点 >= 1")
 
     elif mode == "segments":
         ev.assert_count(payload.get("count"), 1, "段数 >= 1")
-        ev.cap(payload.get("count"))
+        # 双参: total 是上游全量, count 是本次返回。此前脚本不读 _limit(),
+        # 永远全量, 单参碰巧不出错; 现在支持 limit 后单参会把 min(limit,real)
+        # 报成"一共这么多"。
+        ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "batch":
         ev.assert_eq(payload.get("hexrays"), True, "Hex-Rays 可用")
