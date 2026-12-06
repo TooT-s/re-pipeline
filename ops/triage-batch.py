@@ -179,6 +179,51 @@ def cmd_version(name, args, ev):
             "exit_code": run.exit_code, "raw": raw[:300]}
 
 
+def capa_parse_hits(data):
+    """从 capa `-j` 的 JSON 里抽出 (命中规则名, ATT&CK 技术, 输出形状, 规则数)。
+
+    抽成模块级纯函数，是为了让 gate 能 import **同一份实现** ——
+    2026-12-06 的 capa 缺陷之所以能藏住，就是因为 gate 里复制了一份
+    解析逻辑来测合成 JSON：改驱动、gate 看不见，两边各自自洽。
+
+    capa 10.0.0 起 `-j` 只有 {meta, rules} 两个顶层键，没有 `capabilities`；
+    `rules` 里装的就是**已命中的**规则 {name: {meta, source, matches}}。
+    capa <10 才有 capabilities: {scope: {rule: [{matches, attack}]}}。
+    两种形状都要收，且都要排除 matches 为空的规则。
+    """
+    all_rules = data.get("rules") or {}
+    caps = []
+    for rname, rv in all_rules.items():
+        if isinstance(rv, dict) and rv.get("matches"):
+            caps.append(rname)
+    new_shape = bool(caps)
+    for _scope, by_rule in (data.get("capabilities") or {}).items():
+        for rname, vals in (by_rule or {}).items():
+            for v in vals or []:
+                if isinstance(v, dict) and v.get("matches"):
+                    caps.append(rname)
+                    break
+    seen, uniq = set(), []
+    for c in caps:
+        if c not in seen:
+            seen.add(c)
+            uniq.append(c)
+    atk = set()
+    for rname in uniq:
+        rv = all_rules.get(rname) or {}
+        for a in ((rv.get("meta") or {}).get("attack") or []):
+            if isinstance(a, dict) and a.get("technique"):
+                atk.add(a["technique"])
+    for _s, br in (data.get("capabilities") or {}).items():
+        for _r, vals in (br or {}).items():
+            for v in (vals or []):
+                if isinstance(v, dict) and v.get("attack"):
+                    for a in v["attack"]:
+                        if isinstance(a, dict) and a.get("technique"):
+                            atk.add(a["technique"])
+    return uniq, sorted(atk), ("rules-with-matches" if new_shape else "capabilities"), len(all_rules)
+
+
 def cmd_capa(name, args, ev):
     exe = find_tool("capa")
     if not exe:
@@ -201,31 +246,16 @@ def cmd_capa(name, args, ev):
     if isinstance(data, dict):
         ev.record("capa 输出是合法 JSON 文档", "parsed", "parsable JSON", verdict="pass")
         meta = data.get("meta") or {}
-        rules_meta = data.get("rules") or {}
-        caps = []
-        for _scope, by_rule in (data.get("capabilities") or {}).items():
-            for rname, vals in (by_rule or {}).items():
-                for v in vals or []:
-                    if isinstance(v, dict) and v.get("matches"):
-                        caps.append(rname)
-                        break
-        # 去重且保序
-        seen, uniq = set(), []
-        for c in caps:
-            if c not in seen:
-                seen.add(c)
-                uniq.append(c)
+        # 解析抽在 capa_parse_hits() 里，gate 直接 import 同一份实现。
+        uniq, atk, shape, n_rules = capa_parse_hits(data)
         payload.update({
             "capa_version": meta.get("version"),
             "sample": (meta.get("sample") or {}).get("sha256"),
-            "rule_count": len(rules_meta),
+            "output_shape": shape,
+            "rule_count": n_rules,
             "capability_count": len(uniq),
             "capabilities": uniq[:args.limit or 200],
-            "attack": sorted({(v.get("attack") or [{}])[0].get("technique")
-                              for _s, br in (data.get("capabilities") or {}).items()
-                              for r, vals in (br or {}).items()
-                              for v in (vals or [])
-                              if isinstance(v, dict) and v.get("attack")} - {None}),
+            "attack": atk,
         })
         if payload["capa_version"]:
             _VER_CACHE["capa"] = str(payload["capa_version"])
