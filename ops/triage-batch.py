@@ -498,18 +498,39 @@ def cmd_de4dot(name, args, ev):
     exe = find_tool("de4dot")
     if not exe:
         return {"mode": "de4dot", "error": "找不到 de4dot-x64.exe"}
-    outdir = args.out or os.path.join(os.path.dirname(os.path.abspath(args.binary)),
-                                      "de4dot-out")
-    argv = [exe, "-d"] if args.detect else [exe, "-o", outdir]
-    argv.append(args.binary)
+    # 参数顺序是硬要求（2026-12-06 在 de4dot v3.1.41592.3405 上实测）：
+    #   de4dot <sample> -o <outfile>     ← 正确：加载样本，产出 outfile
+    #   de4dot -o <dir>  <sample>        ← 错误：只打印 usage，rc=2，从不加载文件
+    # 同一个真 .NET 程序（de4dot 自身）验证：正确形态 rc=0 产出 4608 字节，
+    # 错误形态 rc=2 且输出里是 "Options:" 帮助文本。旧代码一直用的是第二种，
+    # 所以变换路径从来没成功过一次，而失败形态是"有 rc 但没有产物"，
+    # 与"这个样本没被混淆"看起来一样。
+    outfile = args.out or (os.path.splitext(os.path.abspath(args.binary))[0]
+                           + ".de4dot" + os.path.splitext(args.binary)[1])
+    if args.detect:
+        argv = [exe, "-d", args.binary]
+    else:
+        argv = [exe, args.binary, "-o", outfile]
     run = run_backend(argv, timeout=args.timeout)
     raw = ((run.stdout or "") + (run.stderr or ""))
+    usage_shown = bool(re.search(r"^\s*(Usage|Options):", raw, re.M))
 
     payload = {"mode": "de4dot", "binary": args.binary, "exit_code": run.exit_code,
-               "detect_only": bool(args.detect), "outdir": None if args.detect else outdir,
+               "detect_only": bool(args.detect),
+               "outfile": None if args.detect else outfile,
+               "outdir": None if args.detect else os.path.dirname(outfile),
+               "usage_shown": usage_shown,
                "argv": argv[1:], "log_tail": raw[-700:]}
 
-    if args.detect:
+    if usage_shown:
+        # 参数被拒：de4dot 只打印 usage，**从未加载样本**。
+        # 这是驱动/CLI 契约问题，不是样本的性质，必须显式区分，
+        # 否则和"样本没被混淆"无法分辨。
+        ev.assert_unknown(
+            "de4dot 接受命令行参数",
+            "打印 usage，rc=%s —— 参数被拒，样本未加载" % run.exit_code)
+        payload["error"] = "de4dot 拒绝了参数（spawn 契约错误，非样本性质）"
+    elif args.detect:
         # de4dot -d 真实输出形态（实测）：
         #   `Detected Unknown Obfuscator (C:\...\x.exe)`  ← 认不出，**不是**命中
         #   `Detected <Name> (vX)`                        ← 真的认出来了
@@ -540,21 +561,30 @@ def cmd_de4dot(name, args, ev):
                 "de4dot 适用性（非 .NET 程序集）",
                 "rc=%s, %s" % (run.exit_code, raw.strip()[-160:]))
             payload["applicable"] = False
+            payload["reason"] = "非 .NET 程序集或不是有效程序集（rc=0x%08X）" % (
+                run.exit_code & 0xFFFFFFFF)
             payload["error"] = "de4dot 无法分析（非 .NET 或不是有效程序集）"
         else:
             ev.assert_unknown("de4dot 判定结论", raw[-200:] or "无输出")
     else:
-        # 变换模式：判产物目录
+        # 变换模式：判**单个产物文件**（de4dot 的 -o 是文件名，不是目录）。
         made = []
-        if os.path.isdir(outdir):
-            for root, _d, files in os.walk(outdir):
-                for fn in files:
-                    made.append(os.path.join(root, fn))
+        if os.path.isfile(outfile) and os.path.getsize(outfile) > 0:
+            made.append(outfile)
         payload["artifacts"] = made[:40]
         payload["artifact_count"] = len(made)
-        ev.assert_count(len(made), 1, "de4dot 产出了文件")
-        if made:
-            ev.assert_file(made[0], "产物非空")
+        if not made and run.exit_code != 0:
+            # 非 .NET：异常退出、无产物。这是"不适用"，不是"变换失败"。
+            ev.assert_not_applicable(
+                "de4dot 变换适用性（非 .NET 程序集）",
+                "rc=0x%08X，无产物" % (run.exit_code & 0xFFFFFFFF))
+            payload["applicable"] = False
+            payload["reason"] = "非 .NET 程序集，de4dot 无产物可出（rc=0x%08X）" % (
+                run.exit_code & 0xFFFFFFFF)
+        else:
+            ev.assert_count(len(made), 1, "de4dot 产出了文件")
+            if made:
+                ev.assert_file(made[0], "产物非空")
     return payload
 
 
