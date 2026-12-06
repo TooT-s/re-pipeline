@@ -578,7 +578,12 @@ def _strings(db, args):
     rows = []
     rx, lim = _filter(args), _limit(args)
     minlen = _as_int(args.get("min_len"), 4) or 4
-    total = 0
+    total = 0        # 全部字符串（不限 minlen / 正则）—— 既有语义，保持不变
+    matched = 0      # 通过 minlen + 正则的条数 —— caps 用这个
+    # 2026-12-06：原来 rows 与 total 一起在 break 处停下，于是 limit=5 时
+    # total=5（真实 704），caps 写成 returned=5/total=5/truncated=False，
+    # 把「截断」说成「全在这儿」。total 是唯一能证明"还有更多"的数，
+    # 不能在拿到 lim 时先停 —— 收集可以停，计数不能。
     for s in db.strings.get_all():
         total += 1
         txt = getattr(s, "contents", None)
@@ -588,14 +593,16 @@ def _strings(db, args):
             continue
         if rx is not None and not rx.search(txt):
             continue
+        matched += 1
+        if lim and len(rows) >= lim:
+            continue          # 不再收集，但仍要继续数 matched / total
         rows.append({"ea": hex(getattr(s, "address", 0)),
                      "text": txt[:400],
                      "length": getattr(s, "length", None),
                      "type": str(getattr(s, "type", None)),
                      "encoding": str(getattr(s, "encoding", None))})
-        if lim and len(rows) >= lim:
-            break
-    return {"count": len(rows), "total": total, "strings": rows, "ok": True}
+    return {"count": len(rows), "total": total, "matched": matched,
+            "strings": rows, "ok": True}
 
 
 def _types(db, args, target):
@@ -622,10 +629,13 @@ def _types(db, args, target):
         if rx is not None and not rx.search(nm):
             continue
         rows.append({"name": nm})
-        if lim and len(rows) >= lim:
-            break
+    # 先数全、再截断（同 funcs）：否则 caps.total 会把返回数当总量。
+    total = len(rows)
+    if lim:
+        rows = rows[:lim]
     out["types"] = rows
     out["count"] = len(rows)
+    out["total"] = total
     out["ok"] = True
     return out
 
@@ -688,19 +698,24 @@ def _comments(db, args, target):
         return out
     rows = []
     rx, lim = _filter(args), _limit(args)
-    total = 0
+    total = 0        # 全部注释 —— 既有语义
+    matched = 0      # 通过正则的条数 —— caps 用这个
+    # 同 _strings：收集到 lim 就停，但计数必须继续，否则 total 会停在
+    # lim 上，caps 把截断说成「全在这儿」（2026-12-06 实测 4119 条报成 5）。
     for ci in db.comments.get_all():
         total += 1
         txt = str(getattr(ci, "text", ci))
         if rx is not None and not rx.search(txt):
             continue
+        matched += 1
+        if lim and len(rows) >= lim:
+            continue
         rows.append({"ea": hex(getattr(ci, "address",
                                        getattr(ci, "ea", 0))),
                      "text": txt[:300]})
-        if lim and len(rows) >= lim:
-            break
     out["count"] = len(rows)
     out["total"] = total
+    out["matched"] = matched
     out["comments"] = rows
     out["ok"] = True
     return out
@@ -1576,6 +1591,7 @@ def evaluate(ev, mode, payload, out_dir=None):
         else:
             ev.assert_count(payload.get("count"), 1, "符号数 >= 1")
             ev.assert_count(payload.get("total"), 1, "符号总数 >= 1")
+            ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "demangle":
         res = payload.get("results") or []
@@ -1586,6 +1602,7 @@ def evaluate(ev, mode, payload, out_dir=None):
     elif mode == "strings":
         ev.assert_count(payload.get("count"), 1, "字符串数 >= 1")
         ev.assert_count(payload.get("total"), 1, "字符串总数 >= 1")
+        ev.cap(payload.get("total"), payload.get("count"))
         s0 = (payload.get("strings") or [{}])[0]
         ev.assert_nonempty(s0.get("text"), "首条字符串非空")
 
@@ -1594,6 +1611,7 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.assert_nonempty(payload.get("named"), "按名查到类型")
         else:
             ev.assert_count(payload.get("count"), 1, "类型数 >= 1")
+            ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "xrefs":
         # 交叉引用为 0 是合法结果（很多地址没人引用）—— 只记录不判 fail
@@ -1607,6 +1625,7 @@ def evaluate(ev, mode, payload, out_dir=None):
         else:
             ev.assert_count(payload.get("total"), 1, "注释总数 >= 1")
             ev.assert_count(payload.get("count"), 1, "命中条数 >= 1")
+            ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode in ("entries", "imports", "segments", "heads", "flowchart"):
         key = {"entries": "count", "imports": "import_count",
