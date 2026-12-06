@@ -51,8 +51,8 @@ def call(backend, args):
     return res
 
 print("\n== P1/P3: 真实样本上的判别力 ==")
-bn = call("cli-bn", {"binary": SYS})
-gh = call("cli-ghidra", {"binary": SYS})
+bn = call("cli-bn", {"binary": SYS, "audit": True})
+gh = call("cli-ghidra", {"binary": SYS, "audit": True})
 SYN = os.path.join(ROOT, "corpus/native/arm64-v8a/com.github.gschwind.fiddle_assistant__libnative-lib.so")
 
 for nm, r, want in (("bn", bn, True), ("ghidra", gh, False)):
@@ -71,7 +71,7 @@ for nm, r, want in (("bn", bn, True), ("ghidra", gh, False)):
               repr(a.get("basis")))
 
 # ELF 样本: 必须 applied=false, 且不能 suspect=True
-elf = call("cli-bn", {"binary": SYN})
+elf = call("cli-bn", {"binary": SYN, "audit": True})
 ea = (elf or {}).get("funcs_audit") or {}
 check("P3 ELF 上 applied=false", ea.get("applied") is False, json.dumps(ea, ensure_ascii=False))
 check("P3b ELF 上不误报 suspect", ea.get("suspect") is not True, "suspect=%s" % ea.get("suspect"))
@@ -88,6 +88,26 @@ if ab.get("applied") and ag.get("applied"):
     ratio = ab["orphan"] / float(max(1, ag["orphan"]))
     check("P7 bn 孤儿数 >= ghidra 的 10 倍", ratio >= 10,
           "bn=%d ghidra=%d ratio=%.1fx" % (ab["orphan"], ag["orphan"], ratio))
+
+print("\n== P8: audit 默认关闭（不为多数样本强加 4-5 秒） ==")
+import time as _t
+_t0 = _t.time()
+nb = call("cli-bn", {"binary": SYS, "limit": 2})
+_el = _t.time() - _t0
+check("P8 不传 audit 时无 funcs_audit 字段",
+      isinstance(nb, dict) and "funcs_audit" not in nb,
+      "keys_tail=%s" % (sorted(nb.keys())[-3:] if isinstance(nb, dict) else nb))
+# P8b 只能测 **audit 这个后处理本身** 的耗时。
+# 第一版写成"整个 cli-bn funcs 调用 < 4 s"是错的：BN 在 ACE-BASE.sys 上
+# 光扫 3 MB 加密段猜函数就要 97 s（那本身是它的问题，不是 audit 的）。
+import importlib.util as _il
+_spec = _il.spec_from_file_location("_cb", os.path.join(ROOT, "ops/cli_backends.py"))
+_cb = _il.module_from_spec(_spec); _spec.loader.exec_module(_cb)
+_pay = json.load(open(os.path.join(ROOT, "tmp/_bn_funcs_all.json"), encoding="utf-8"))["json"]
+_t0 = _t.time()
+_cb._audit_funcs_against_pdata(SYS, _pay)
+_el2 = _t.time() - _t0
+check("P8b audit 后处理自身 < 8s", _el2 < 8.0, "%.2fs (可接受: 显式开启才付)" % _el2)
 
 print("\n" + "="*72)
 print("PASS %d   FAIL %d" % (len(PASS), len(FAIL)))

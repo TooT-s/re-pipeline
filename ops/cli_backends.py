@@ -775,6 +775,12 @@ def _argv_for(name, verb, args):
     for key in args:
         if key in ("binary", "target", "script", "script_arg", "extra"):
             continue
+        # `audit` 是聚合器自己的后处理开关 (见 cli_call 的 funcs_audit),
+        # 不是驱动的 flag —— 透传下去会被 schema 校验当非法参数拒掉,
+        # 把整个调用打成 usage error。实测 2026-12-07: 加 audit:true 后
+        # bn funcs 直接 99.8 s 超时 + 三个 P1 判据全红。
+        if key == "audit":
+            continue
         if key not in allowed_keys:
             raise ValueError("%s does not take %r; accepted: %s"
                              % (name, key, ", ".join(sorted(allowed_keys)) or "(none)"))
@@ -975,8 +981,16 @@ def cli_call(name, verb, args=None, timeout=None):
     #     bn     9487  孤儿 6163 (65.0%)  <- 6010 个在 .tvm0 加密段里
     # BN 在 .tvm0 报的「函数」相邻入口间距 1-3 字节, 入口反汇编是
     # iretd / stosd / adc al,0x88 —— 那是在对加密数据猜, 不是反汇编。
-    # 消费者只看 total 会把 9487 当事实。所以在这里独立核一遍。
-    if verb == "funcs" and ok:
+    #
+    # 为什么默认关: 反汇编 .pdata 里每个函数体取 call 目标要 3.9-5.3 秒
+    # (putty.exe 2430 个函数 3.86 s / ACE-BASE.sys 2737 个 5.28 s), 而
+    # funcs 本身对小样本只要几百毫秒 —— 把它强加在每次调用上是 10 倍代价
+    # 换一个多数样本用不上的检查。所以只在显式要求时跑:
+    #     args={"binary": ..., "audit": true}
+    # by_section 已在三个驱动里常开 (那是零成本的), 它足以让人看出
+    # 「某个段被报了很多函数」; 这个审计回答的是更尖锐的
+    # 「那些函数到底存不存在」。
+    if verb == "funcs" and ok and args.get("audit"):
         try:
             out["funcs_audit"] = _audit_funcs_against_pdata(
                 args.get("binary") or args.get("path"), parsed)
