@@ -718,7 +718,7 @@ def main():
         payload = {"verb": args.verb, "fatal": "unhandled: %s: %s"
                    % (type(exc).__name__, exc),
                    "traceback": traceback.format_exc()[-1500:]}
-        ev.assert_unknown("驱动未崩溃", payload["fatal"])
+        ev.assert_no_crash(exc, payload)
         if args.envelope:
             return ev.emit(payload, raw=args.raw)
         print(json.dumps(payload, ensure_ascii=False, indent=2))

@@ -37,6 +37,38 @@ ROOT = os.environ.get("RE_ROOT") or os.path.dirname(HERE)
 PY = os.environ.get("RE_PY", sys.executable)
 
 
+def _force_utf8_stdout():
+    """把本进程的 stdout/stderr 钉死成 utf-8。
+
+    2026-12-06 实测：本机 Python 3.13.14 在**管道下**（不只是控制台）
+    `sys.stdout.encoding == 'gbk'`，因为 Windows 的 ANSI 代码页是 936。
+    我们所有输出都是 `json.dumps(..., ensure_ascii=False)`，于是中文字段
+    被编码成 GBK 字节：
+
+        $ python ops/cli_backends.py call cli-triage capa '{"rules":"...yara..."}'
+        → 输出第 460 字节是 0xB9，`raw.decode('utf-8')` 直接
+          UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb9
+
+    这条命令的**唯一用途**就是被脚本消费（MCP 层也走它），所以这是致命的：
+    任何按 UTF-8 读它的下游都会崩，而崩的位置离真正的病因很远。
+    更糟的是缺省 `errors='strict'`：GBK 编不出的字符会抛 UnicodeEncodeError，
+    直接杀掉进程，连 JSON 都不给。
+
+    utf-8 是全覆盖编码，所以这里不存在「编不出」的情形；errors 只做保险。
+    注意 `PYTHONIOENCODING` 是**子进程**的环境变量（见 cli_call 里的 env），
+    对它自己无效 —— 必须显式 reconfigure。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, OSError):
+            # 极老的解释器或被替换成非 TextIOWrapper 的流：不阻断执行。
+            pass
+
+
+_force_utf8_stdout()
+
+
 _DECODE_CHAIN = ("utf-8", "cp936", "latin-1")
 
 
@@ -734,19 +766,38 @@ def _argv_for(name, verb, args):
             raise ValueError("%s does not take %r; accepted: %s"
                              % (name, key, ", ".join(sorted(allowed_keys)) or "(none)"))
 
+    # ── 默认打开证据信封 ────────────────────────────────────────────────
+    #
+    # 2026-12-06 实测：`cli_backends.py call cli-triage die '{...}'` 返回
+    # `verdict: None`，而同一个驱动直调时明明给了 `verdict=pass`。
+    # 原因是 `--envelope` 只有调用方显式传 `envelope: true` 才发，所以
+    # 聚合器默认拿到的是**裸 payload** —— 里面有 filetype、有 counts，
+    # 就是没有 verdict。
+    #
+    # 这个缺口比它看起来严重：聚合器存在的全部意义就是「把 N 个子工具的输出
+    # 归一成同一个判据」。默认拿不到判据，等于调用方必须自己知道每个驱动
+    # 有没有信封、字段长什么样 —— 那就退化成拼命令行了。
+    #
+    # 所以改成：驱动支持 `--envelope` 且调用方**没有显式否决**时就默认发。
+    # 否决方式是把 `envelope` 传成 False（不是不传），这样「我要裸 payload」
+    # 仍然可表达，但必须是主动的选择。
+    eff = dict(args)
+    if "--envelope" in dict(allowed) and "envelope" not in eff:
+        eff["envelope"] = True
+
     for flag, kind in allowed:
         key = flag.lstrip("-").replace("-", "_")
         # `--script-arg` 由下面的 needs_script 段统一发(那里支持 list 形态),
         # 通用循环必须跳过它, 否则会发两次(实测 `script x.exe p.py --script-arg a --script-arg a`)。
         if flag == "--script-arg":
             continue
-        if key not in args or args[key] is None or args[key] == "":
+        if key not in eff or eff[key] is None or eff[key] == "":
             continue
         # `0` 是合法值(--limit 0 / --min-size 0),旧实现用
         # `in (None, "", False)` 会把它当未设置吞掉(审计 F-05)。
-        if kind == "flag" and not args[key]:
+        if kind == "flag" and not eff[key]:
             continue
-        val = args[key]
+        val = eff[key]
         if kind == "flag":
             argv.append(flag)
         else:

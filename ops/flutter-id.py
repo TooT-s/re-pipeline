@@ -25,6 +25,14 @@ Flutter 构建指纹 —— 抄 craft-anything / REA 的字段,自己实现,顺�
 输出:每个 ABI 一行 + 一份归一化 JSON(可直接进 evidence 台账)。
 """
 
+try:
+    from _utf8 import pin_utf8 as _pin_utf8
+except ImportError:  # 以模块方式导入时 ops/ 不在 sys.path
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    from _utf8 import pin_utf8 as _pin_utf8
+_pin_utf8()
+
 import hashlib
 import json
 import os

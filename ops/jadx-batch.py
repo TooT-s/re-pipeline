@@ -53,6 +53,7 @@ import os
 import re
 import shutil
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from recli import (  # noqa: E402
@@ -979,7 +980,7 @@ def _main_impl(ap, argv):
             import traceback
             payload = {"mode": args.mode, "fatal": "unhandled: %s" % exc,
                        "traceback": traceback.format_exc()[-1500:]}
-            ev.assert_unknown("驱动未崩溃", payload["fatal"])
+            ev.assert_no_crash(exc, payload)
 
     # 语义层走的是 jadx.api(JVM 内存索引), 不是 CLI —— 标清楚,
     # 否则下游会把 xref 图当成"文本搜索结果"来信任。

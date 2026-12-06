@@ -504,7 +504,7 @@ def main(argv=None):
         import traceback
         payload = {"mode": args.mode, "fatal": "unhandled: %s: %s" % (type(exc).__name__, exc),
                    "traceback": traceback.format_exc()[-1500:]}
-        ev.assert_unknown("驱动未崩溃", payload["fatal"])
+        ev.assert_no_crash(exc, payload)
 
     payload.setdefault("_host", "angr venv cli")
 

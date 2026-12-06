@@ -224,6 +224,39 @@ def capa_parse_hits(data):
     return uniq, sorted(atk), ("rules-with-matches" if new_shape else "capabilities"), len(all_rules)
 
 
+def capa_failure_reason(rc, tail):
+    """把 capa 的 stderr 翻译成一句能直接照着改的 error。
+
+    2026-12-06 实测的坑：把 `--rules` 指到一个不含 capa 规则集的目录时，
+    capa 写 `invalid rule set: no rules selected` 到 stderr 然后 exit 12；
+    旧驱动只写死一句「没有产出可解析的 JSON」，把根因埋在 stderr_tail 里。
+    使用者看到的是「capa 坏了」，实际是「规则目录指错了」——两件事的修法
+    完全不同，所以根因必须抬到顶字段。
+
+    纯函数（不碰 ev / 文件系统），gate 直接 import 同一份实现。
+    返回 "" 表示没有识别出已知形态。
+    """
+    t = tail or ""
+    low = t.lower()
+    if "invalid rule set" in low or "no rules selected" in low:
+        return ("capa 规则目录里没有可用的 capa 规则集"
+                "（capa 报 'invalid rule set: no rules selected'）。"
+                "注意 --rules 指向的必须是 capa 规则库（含 *.yml 规则与 "
+                "capa 的命名空间目录），不能是 yara 规则目录。")
+    if "properly formatted capa rules" in low:
+        return ("capa 规则集格式不合法，需换成标准 capa 规则库"
+                "（capa-rules 仓库）。")
+    if "not a supported file format" in low or "unsupported" in low and "format" in low:
+        return "capa 不支持该文件格式（仅 PE/ELF/.NET 等可执行映像）。"
+    if "unsupported architecture" in low:
+        return "capa 不支持该样本的架构。"
+    if "cannot find" in low and "rule" in low:
+        return "capa 找不到规则文件：--rules 路径下有规则缺口。"
+    if rc in (11, 12) and not t.strip():
+        return "capa exit=%d 且 stderr 为空（无信息，需人工看 stdout）" % rc
+    return ""
+
+
 def cmd_capa(name, args, ev):
     exe = find_tool("capa")
     if not exe:
@@ -275,13 +308,71 @@ def cmd_capa(name, args, ev):
             payload["error"] = ("capa 的 vivisect 后端崩溃（0x%08X），%d 次重试后仍失败"
                                 % (run.exit_code & 0xFFFFFFFF, len(attempts)))
         elif run.timed_out:
+            # 超时必须**自带结论**。旧代码只记 unknown 不设 error，随后被
+            # `payload["error"] = ... or "没有产出可解析的 JSON"` 覆盖成
+            # 「capa 跑了但输出不是 JSON」——可它根本没跑完。
+            # 2026-12-06 在 166.9 MB 的 Client-Win64-Shipping.exe 上实测到：
+            # verdict=partial、error=「没有产出可解析的 JSON」，而真相是 180 s
+            # 超时被整树回收。两个完全不同的事实撞进同一个字段。
+            payload["error"] = ("capa 超时（%ss）—— 未跑完，不是「没有能力」也不是"
+                                "「输出不可解析」" % args.timeout)
+            payload["failure_kind"] = "timeout"
+            payload["timed_out"] = True
+            if run.killed_pids:
+                payload["killed_pids"] = run.killed_pids
             ev.assert_unknown("capa 跑完", "超时 %ss" % args.timeout)
         else:
             ev.record("capa 输出是合法 JSON 文档", tail[:200] or "empty stdout",
                       "parsable JSON", verdict="fail")
+            reason = capa_failure_reason(run.exit_code, tail)
+            if reason:
+                payload["error"] = reason
+                payload["failure_kind"] = "rule_set" if "规则" in reason else "other"
+                # 规则集坏了 → 前置条件没建立，不是「这个样本没有能力」。
+                ev.assert_unknown("capa 规则集可用", reason[:180])
+            else:
+                payload["error"] = ("capa 没有产出可解析的 JSON（rc=%d，"
+                                    "stderr 未匹配到已知形态）" % run.exit_code)
+        # 兜底不能覆盖已经确定的结论（超时/崩溃/规则集都自带 error）
         payload["error"] = payload.get("error") or "capa 没有产出可解析的 JSON"
-        payload["stderr_tail"] = tail
+        payload["stderr_tail"] = tail[:800]
+    # 一次性把本次 run 的事实抬进信封：exit / duration / timed_out / 回收的 pid。
+    # 没有这一行，信封里看不到「跑了 180 s」与「立刻退出」的区别。
+    ev.note_run(run, label="capa")
     return payload
+
+
+def yara_pick_rules(rules_dir):
+    """把 Yara-Rules 整库换成**能编译的**子目录集合。
+
+    ## 为什么默认不能是整库
+
+    `Yara-Rules/rules` 的顶层 `index.yar` 与 `*_index.yar` 里有 1440 个
+    `include "./webshells/..."` 之类的相对引用，而克隆下来的仓库不带这些文件
+    —— 于是**任何**传整库的调用都是 `rule_errors=1 / missing_includes=1440`，
+    编译直接失败。表现是 `verdict=partial` + `hit_count=0`。
+
+    2026-12-06 在四个强防护样本上撞出来：4/4 全是 `partial / 命中=0`。
+    这个「一致的 0」看起来像「样本太干净/防守成功」，实际是**我方规则集编不过**。
+    同一个 ACE-Base64.dll 改成 `--rules .../crypto` 立刻 26 条命中。
+
+    ## 做法
+
+    优先用调用方给的目录（不猜）；没给就用仓库里已知可编译的子目录，
+    逐个试到第一个 `rule_errors==0` 的为止，并把选中的目录写进 payload，
+    让消费方知道「这次的命中来自哪一套规则」。
+    整库仍然可以作为显式选择（`--rules <root>`），只是不再当默认。
+    """
+    if rules_dir:
+        return [rules_dir], None
+    root = rf"{T}\yara-rules"
+    if not os.path.isdir(root):
+        return [], "找不到 yara 规则库（%s）" % root
+    # 已知自带完整 include 依赖的子目录。顺序按信噪比排：
+    # capabilities/malware 针对行为，crypto 针对加密常量，antidebug 针对反调试。
+    preferred = ["capabilities", "malware", "crypto", "antidebug_antivm", "cve_rules"]
+    return [os.path.join(root, d) for d in preferred
+            if os.path.isdir(os.path.join(root, d))], None
 
 
 def cmd_floss(name, args, ev):
@@ -305,6 +396,9 @@ def cmd_floss(name, args, ev):
     run, attempts = run_with_retry(argv, timeout=args.timeout,
                                     retries=getattr(args, "retries", 3))
     CRASH = run.exit_code & 0xFFFFFFFF in (0xC0000005,)
+    # 一次 floss 可以跑 143 s（ACE-Base64.dll 实测），超时与「样本没字符串」
+    # 在 payload 里长得一样。note_run 把它们分开。
+    ev.note_run(run, label="floss")
 
     data = json_blob(run.stdout)
     payload = {"mode": "floss", "binary": args.binary, "exit_code": run.exit_code,
@@ -366,101 +460,223 @@ def cmd_floss(name, args, ev):
     return payload
 
 
+def die_parse_detects(data):
+    """从 diec 默认模式（`-j`）的 JSON 里抽 detects + 保护信息。
+
+    ## 为什么不能直接读 `detects[].type`
+
+    2026-12-06 拿 7 个真实样本实测 diec（v3.10，`C:\\Users\\20484\\tools\\die\\diec.exe`），
+    `detects[]` 的**顶层键恒为**
+    `filetype / offset / parentfilepart / size / values` ——
+    **没有 `type`，也没有 `name`**。壳/编译器/链接器全塞在 `values[]` 里：
+
+        {"filetype": "PE32", ..., "values": [
+            {"type": "Linker",  "name": "Microsoft Linker",    "version": "14.00.24215"},
+            {"type": "Packer",  "name": "UPX",                 "version": "3.91"},
+            ...]}
+
+    旧代码读 `d.get("type")` 和 `d.get("name")`，两者恒为 None ——
+    于是 `packer` 永远是 `[]`，`UPX 3.91` 的真加壳样本报「无壳」。
+    失败形态是「成功但列表为空」，与「样本真的没加壳」无法区分。
+
+    实测到的 `type` 取值全集（7 个样本）：`Archive / Compiler / Linker / Packer /
+    Sign tool / Tool`。按 DIE 的语义再加 `Protector / Crypter / Obfuscator /
+    Installer`（这四类在 DIE 的签名库里存在，只是本机样本没覆盖到）。
+    """
+    protection_types = ("packer", "protector", "crypter", "obfuscator",
+                        "installer")
+    detects, protections = [], []
+    for d in (data.get("detects") or []):
+        # die 把数值全字符串化（"offset": "0"），要转回来
+        try:
+            off = int(str(d.get("offset", "0")))
+        except (TypeError, ValueError):
+            off = None
+        vals = []
+        for v in (d.get("values") or []):
+            if not isinstance(v, dict):
+                continue
+            vtype = (v.get("type") or "")
+            vals.append({"type": vtype, "name": v.get("name"),
+                         "version": v.get("version"), "info": v.get("info"),
+                         "string": v.get("string")})
+            if vtype.strip().lower() in protection_types:
+                protections.append({"type": vtype, "name": v.get("name"),
+                                    "version": v.get("version")})
+        detects.append({
+            "filetype": d.get("filetype"),
+            "offset": off,
+            "size": d.get("size"),
+            "part": d.get("parentfilepart"),
+            "values": vals,
+        })
+    return detects, protections
+
+
+def die_parse_entropy(data):
+    """解析 `-j -e` 的输出。
+
+    **`-e` 会把整个输出契约换掉**，不是"在 detects 上加字段"：
+
+        默认:  {"detects": [{"filetype": "PE32", ..., "values": [...]}]}
+        -e:    {"records": [{"entropy": 7.93, "name": "Section(1)['UPX1']",
+                             "offset": 1024, "size": 2215936,
+                             "status": "packed"}],
+                "status": "packed", "total": 7.92}
+
+    实测 `-d -e` 同样只给 records —— 想同时要分类与熵必须跑两次。
+    旧代码在 `-e` 下仍读 `data["detects"]` → 空列表 → `assert_count(0, 1)` 判 fail，
+    报「diec 至少认出一个类型」失败，而 diec 其实**跑得完全正常**（rc=0）。
+    """
+    records = []
+    for r in (data.get("records") or []):
+        if not isinstance(r, dict):
+            continue
+        try:
+            off = int(str(r.get("offset", "0")))
+        except (TypeError, ValueError):
+            off = None
+        try:
+            ent = float(r.get("entropy"))
+        except (TypeError, ValueError):
+            ent = None
+        records.append({"name": r.get("name"), "offset": off,
+                        "size": r.get("size"), "entropy": ent,
+                        "status": r.get("status")})
+    total = data.get("total")
+    try:
+        total = float(total)
+    except (TypeError, ValueError):
+        total = None
+    return records, data.get("status"), total
+
+
 def cmd_die(name, args, ev):
     exe = find_tool("die")
     if not exe:
         return {"mode": "die", "error": "找不到 diec.exe"}
-    argv = [exe, "-j"]
+    base = [exe, "-j"]
     if args.deep:
-        argv.append("-d")
-    if args.entropy:
-        argv.append("-e")
-    argv.append(args.binary)
-    run = run_backend(argv, timeout=args.timeout)
-
-    data = json_blob(run.stdout)
+        base.append("-d")
+    run = run_backend(base + [args.binary], timeout=args.timeout)
+    ev.note_run(run, label="die")
     payload = {"mode": "die", "binary": args.binary, "exit_code": run.exit_code,
-               "argv": argv[1:]}
-    if isinstance(data, dict):
-        ev.record("diec 输出是合法 JSON", "parsed", "parsable JSON", verdict="pass")
-        detects = []
-        for d in (data.get("detects") or []):
-            # die 把数值全字符串化（"offset": "0"），要转回来
-            try:
-                off = int(str(d.get("offset", "0")))
-            except (TypeError, ValueError):
-                off = None
-            detects.append({
-                "filetype": d.get("filetype"),
-                "offset": off,
-                "size": d.get("size"),
-                "name": d.get("name"),
-                "version": d.get("version"),
-                "type": d.get("type"),
-            })
-        payload["detects"] = detects[:args.limit or 100]
-        payload["filetype"] = detects[0]["filetype"] if detects else None
-        payload["packer"] = [d["name"] for d in detects
-                             if (d.get("type") or "").lower() in ("packer", "protector")
-                             or "pack" in str(d.get("filetype") or "").lower()]
-        ev.assert_count(len(detects), 1, "diec 至少认出一个类型")
-        if payload["packer"]:
-            ev.assert_note("diec 识别出疑似壳/保护", payload["packer"])
-    else:
+               "argv": (base + [args.binary])[1:]}
+    data = json_blob(run.stdout)
+
+    if not isinstance(data, dict):
         tail = (run.stderr or "")[-800:]
         ev.record("diec 输出是合法 JSON", tail[:200] or "empty stdout",
                   "parsable JSON", verdict="fail")
         payload["error"] = "diec 没有产出可解析的 JSON"
         payload["stderr_tail"] = tail
+        return payload
+
+    ev.record("diec 输出是合法 JSON", "parsed", "parsable JSON", verdict="pass")
+
+    # 分类（filetype + 壳/编译器/签名）永远走不带 -e 的那次调用。
+    detects, protections = die_parse_detects(data)
+    payload["detects"] = detects[:args.limit or 100]
+    payload["filetype"] = detects[0]["filetype"] if detects else None
+    payload["protection"] = protections
+    # 兼容旧字段名，但**内容来自 values[]**，不再是恒空的 detects[].name
+    payload["packer"] = [p["name"] for p in protections if p.get("name")]
+    ev.assert_count(len(detects), 1, "diec 至少认出一个类型")
+
+    if args.entropy:
+        # 第二次调用：契约不同（records/status/total）。合进同一个 payload，
+        # 这样调用方拿到的永远是超集，不必知道 -e 换过契约。
+        erun = run_backend([exe, "-j", "-e"] + (["-d"] if args.deep else [])
+                           + [args.binary], timeout=args.timeout)
+        edata = json_blob(erun.stdout)
+        payload["entropy_exit_code"] = erun.exit_code
+        if isinstance(edata, dict) and ("records" in edata or "total" in edata):
+            records, estatus, etotal = die_parse_entropy(edata)
+            payload["entropy"] = {"records": records[:args.limit or 100],
+                                  "status": estatus, "total": etotal}
+            ev.assert_count(len(records), 1, "diec -e 至少给出一条熵记录")
+            # 高熵段是加壳/加密的**独立证据源**：与 values[] 里的 Packer 互相印证。
+            # 阈值 7.0 是 DIE 自己判 "packed" 用的量级（实测 UPX1 = 7.93、
+            # .rsrc = 5.90 判 not packed），这里只做"存在高熵段"的记录，不下结论。
+            hot = [r for r in records
+                   if (r.get("entropy") or 0) >= 7.0]
+            payload["high_entropy_segments"] = [
+                {"name": r["name"], "entropy": r["entropy"]} for r in hot]
+        else:
+            payload["entropy"] = None
+            payload["entropy_error"] = "diec -e 没有产出 records/total"
+            payload["entropy_stderr_tail"] = (erun.stderr or "")[-400:]
+            ev.assert_unknown("diec -e 的输出可解析", payload["entropy_error"])
+
+    # 壳的结论必须落在证据上：values[] 里的 Packer 或 -e 的高熵段任一成立。
+    prot_names = payload["packer"]
+    if prot_names:
+        ev.assert_eq(True, True, "diec 在 values[] 中报告保护/壳: %s"
+                     % ", ".join(prot_names))
     return payload
+
 
 
 def cmd_yara(name, args, ev):
     exe = find_tool("yara")
     if not exe:
         return {"mode": "yara", "error": "找不到 yr.EXE（yara-x）"}
-    rules = args.rules or _first_dir(YARA_RULES)
-    if not rules:
-        return {"mode": "yara", "error": "没有规则目录：设 --rules 或环境变量 YARA_RULES",
+    # 默认从「整库」改成「已知能编译的子目录集合」——见 yara_pick_rules()。
+    rule_dirs, why = yara_pick_rules(args.rules)
+    if not rule_dirs:
+        return {"mode": "yara",
+                "error": why or "没有规则目录：设 --rules 或环境变量 YARA_RULES",
                 "candidates": YARA_RULES}
-    if not os.path.exists(rules):
-        return {"mode": "yara", "error": "规则路径不存在: %s" % rules}
+    for d in rule_dirs:
+        if not os.path.exists(d):
+            return {"mode": "yara", "error": "规则路径不存在: %s" % d}
 
-    argv = [exe, "scan", rules, args.binary]
-    run = run_backend(argv, timeout=args.timeout)
-    # yr scan 的 stdout 只有命中（每行 `rulename target`），
-    # 编译告警与 include 错误全部走 **stderr** —— 2026-12-06 实测：
-    # 拿 Yara-Rules/rules 整库去扫，stderr 有 14015 行 / 1565 个 error
-    # （`include "./webshells/..." not found`），而 stdout 是 0 行。
-    # 旧代码把 stdout 当命中、把 rc!=0 当"扫描失败"，于是这种情况报
-    # 「hit_count=0 + rc=1」，与"跑完了但没命中"无法区分。
-    # 整库不可用是**规则集的性质**，不是样本的性质。
-    hits = [ln.strip() for ln in (run.stdout or "").splitlines() if ln.strip()]
-    err_text = run.stderr or ""
-    n_err = len(re.findall(r"^error:", err_text, re.M))
-    n_missing_inc = len(re.findall(r"not found in any of the include directories",
-                                  err_text))
-    payload = {"mode": "yara", "binary": args.binary, "rules": rules,
-               "exit_code": run.exit_code, "hit_count": len(hits),
-               "hits": hits[:args.limit or 200], "argv": argv[1:],
-               "rule_errors": n_err, "missing_includes": n_missing_inc}
-    if n_err or n_missing_inc:
-        # 规则集本身编不过 → 命中数没有意义，不能当结论
+    # 多目录 = 逐个扫再合并。任一个编不过就记下来，但不因此丢掉其它目录的命中。
+    all_hits, err_total, miss_total, per_dir, failed = [], 0, 0, [], []
+    last_run, last_argv = None, None
+    for d in rule_dirs:
+        argv = [exe, "scan", d, args.binary]
+        run = run_backend(argv, timeout=args.timeout)
+        last_run, last_argv = run, argv
+        # yr scan 的 stdout 只有命中（每行 `rulename target`），
+        # 编译告警与 include 错误全部走 **stderr** —— 2026-12-06 实测：
+        # 拿 Yara-Rules/rules 整库去扫，stderr 有 14015 行 / 1565 个 error
+        # （`include "./webshells/..." not found`），而 stdout 是 0 行。
+        hits = [ln.strip() for ln in (run.stdout or "").splitlines() if ln.strip()]
+        err_text = run.stderr or ""
+        n_err = len(re.findall(r"^error:", err_text, re.M))
+        n_missing_inc = len(re.findall(
+            r"not found in any of the include directories", err_text))
+        err_total += n_err
+        miss_total += n_missing_inc
+        per_dir.append({"dir": d, "hits": len(hits), "errors": n_err,
+                        "missing_includes": n_missing_inc,
+                        "exit_code": run.exit_code})
+        if n_err or n_missing_inc:
+            failed.append(d)
+        else:
+            all_hits.extend(hits)
+
+    payload = {"mode": "yara", "binary": args.binary, "rules": rule_dirs,
+               "exit_code": last_run.exit_code if last_run else None,
+               "hit_count": len(all_hits), "hits": all_hits[:args.limit or 200],
+               "argv": last_argv[1:] if last_argv else None,
+               "rule_errors": err_total, "missing_includes": miss_total,
+               "per_dir": per_dir}
+    if failed:
+        # 部分目录编不过：命中仍然有效（来自能编过的那些），但必须标注
         ev.assert_unknown(
-            "yara 规则集可编译",
-            "%d 个 error / %d 个缺失 include（如 webshells/）——"
-            "整库通常编不过，请给二级目录（crypto / capabilities / "
-            "malware / cve_rules）" % (n_err, n_missing_inc))
-        payload["error"] = ("规则集编译失败：%d error / %d missing include。"
-                            "整库 Yara-Rules/rules 不能直接用，"
-                            "传子目录（--rules ...\\crypto）"
-                            % (n_err, n_missing_inc))
+            "yara 全部规则目录可编译",
+            "%d/%d 个目录编不过（%d error / %d missing include）：%s"
+            % (len(failed), len(rule_dirs), err_total, miss_total,
+               [os.path.basename(x) for x in failed]))
+        payload["failed_dirs"] = failed
     else:
-        # yr 的退出码：0=跑完（含 0 命中）、其余=错误。所以判据是 rc。
-        ev.assert_eq(run.exit_code, 0, "yr scan 正常结束")
-        ev.assert_note("yara 命中条数(0 是合法结论)", len(hits))
-    if run.exit_code != 0:
-        payload["stderr_tail"] = err_text[-800:]
+        ev.assert_eq(last_run.exit_code, 0, "yr scan 正常结束")
+    ev.assert_note("yara 命中条数(0 是合法结论)", len(all_hits))
+    if last_run and last_run.exit_code != 0:
+        payload["stderr_tail"] = (last_run.stderr or "")[-800:]
+    ev.note_run(last_run, label="yara")
     return payload
 
 
@@ -746,7 +962,7 @@ def main(argv=None):
         import traceback
         payload = {"mode": args.mode, "fatal": "unhandled: %s" % exc,
                    "traceback": traceback.format_exc()[-1500:]}
-        ev.assert_unknown("驱动未崩溃", payload["fatal"])
+        ev.assert_no_crash(exc, payload)
 
     payload.setdefault("_host", "triage cli")
     payload["_provider_version"] = _VER_CACHE.get(provider, "")

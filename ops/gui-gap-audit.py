@@ -43,6 +43,15 @@ BN 说等价、jadx 说等价。**四条全错**，错法还一样：把「引�
   继续宣称覆盖 —— 这是本脚本唯一能防止自身腐烂的机制。
 * 不猜：拿不到官方工具表就标 UNKNOWN，不填假值。
 """
+
+try:
+    from _utf8 import pin_utf8 as _pin_utf8
+except ImportError:  # 以模块方式导入时 ops/ 不在 sys.path
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    from _utf8 import pin_utf8 as _pin_utf8
+_pin_utf8()
+
 import argparse
 import json
 import os

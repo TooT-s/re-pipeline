@@ -46,8 +46,40 @@ import socket
 import sys
 import time
 
+
+def _pin_utf8_streams():
+    """把 stdout/stderr 钉成 utf-8。
+
+    2026-12-06 实测：本机 Python 3.13.14 在**管道下** `sys.stdout.encoding`
+    仍是 `gbk`（Windows ANSI 代码页 936），于是 `json.dumps(ensure_ascii=False)`
+    写出的中文被编成 GBK 字节 —— `--help` 的文字在管道里直接变乱码
+    （`re_discover.py → 管道里的 RE 输出`）。本模块的每条输出都可能被脚本消费，
+    必须钉死。
+
+    这是 relcli.pin_utf8_streams() 的同一份语义；本模块不 import relcli
+    （re_discover 要能被任何环境独立调用），所以就地复制 5 行。
+    """
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (ValueError, OSError):
+            pass
+
+
+_pin_utf8_streams()
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE_PATH = os.environ.get("RE_DISCOVER_CACHE") or os.path.join(HERE, ".re_discover_cache.json")
+
+# 端口段扫描的单端口 connect 超时。
+# 2026-12-06 实测这台机器：未监听的回环端口**不返回 RST，SYN 被静默丢弃**，
+# connect() 必然等满整个 timeout（127.0.0.1/127.0.0.2/[::1] 三个地址一致）。
+# 所以这个值直接决定扫描总时长，压到 120 ms 仍能识别真实的 LISTEN 端口
+# （同机 connect 到活跃端口实测 0.2–15 ms，两个数量级的余量）。
+PROBE_CONNECT_TIMEOUT = float(os.environ.get("RE_PROBE_CONNECT_TIMEOUT", "0.12"))
 
 # ── 后端发现规格 ────────────────────────────────────────────────────────────
 # proc:   进程名（小写，不带 .exe）
@@ -187,28 +219,39 @@ def _psutil():
         return None
 
 
-def listening_ports_of(proc_name: str, cmdline_rx: str | None) -> list[int]:
-    """找出名字匹配、命令行匹配的进程所占的 LISTEN 端口。"""
+def listening_ports_of(proc_name: str, cmdline_rx: str | None,
+                       snapshot: dict | None = None) -> list[int]:
+    """找出名字匹配、命令行匹配的进程所占的 LISTEN 端口。
+
+    `snapshot` 传 `listening_ports_snapshot()` 的结果时，全机连接只枚举一次、
+    8 个后端复用；不传则回退旧路径（每个进程枚举一次，Windows 上 ~400 ms/次）。
+    """
     ps = _psutil()
     if ps is None:
         return []
     rx = re.compile(cmdline_rx, re.IGNORECASE) if cmdline_rx else None
+    want = proc_name.lower().replace(".exe", "")
     out: list[int] = []
     for p in ps.process_iter(["pid", "name", "cmdline"]):
         try:
             nm = (p.info.get("name") or "").lower().replace(".exe", "")
-            if nm != proc_name.lower().replace(".exe", ""):
+            if nm != want:
                 continue
             cl = " ".join(p.info.get("cmdline") or [])
             if rx and not rx.search(cl):
                 continue
-            # 直接从 psutil.net_connections 反查该 pid
-            for c in ps.net_connections(kind="inet"):
-                if c.pid != p.info["pid"]:
-                    continue
-                if c.status != ps.CONN_LISTEN:
-                    continue
-                port = c.laddr.port
+            if snapshot is None:
+                # 旧路径：逐个进程枚举全机连接。保留以兼容单后端调用。
+                ports = []
+                for c in ps.net_connections(kind="inet"):
+                    if c.pid != p.info["pid"]:
+                        continue
+                    if c.status != ps.CONN_LISTEN or not c.laddr:
+                        continue
+                    ports.append(c.laddr.port)
+            else:
+                ports = sorted(snapshot.get(nm, ()))
+            for port in ports:
                 if port not in out:
                     out.append(port)
         except (ps.NoSuchProcess, ps.AccessDenied, Exception):   # noqa: BLE001
@@ -459,6 +502,40 @@ def _probe_mcp_stdlib(host, port, path, timeout, body) -> dict | None:
     return None
 
 
+def listening_ports_snapshot() -> dict[str, set[int]]:
+    """一次性取出「进程名(小写, 去 .exe) -> LISTEN 端口集合」。
+
+    2026-12-06 实测：旧 `listening_ports_of()` 对**每个**候选进程都调用一次
+    `psutil.net_connections(kind="inet")`，而每次枚举全机连接在 Windows 上要
+    ~400 ms（psutil 走 iphlpapi）。SPECS 里 8 个后端 × 若干进程 → 秒级开销。
+    这里改成只枚举一次，供所有后端复用。
+    """
+    ps = _psutil()
+    if ps is None:
+        return {}
+    try:
+        conns = ps.net_connections(kind="inet")
+    except (ps.AccessDenied, OSError):                            # noqa: BLE001
+        return {}
+    pid_to_name: dict[int, str] = {}
+    try:
+        for p in ps.process_iter(["pid", "name"]):
+            pid_to_name[p.info["pid"]] = (p.info.get("name") or "").lower()
+    except (ps.Error, OSError):                                   # noqa: BLE001
+        pass
+    out: dict[str, set[int]] = {}
+    for c in conns:
+        if c.pid is None or c.status != ps.CONN_LISTEN:
+            continue
+        if not c.laddr:
+            continue
+        nm = pid_to_name.get(c.pid)
+        if not nm:
+            continue
+        out.setdefault(nm.replace(".exe", ""), set()).add(c.laddr.port)
+    return out
+
+
 def tcp_open(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
     s = socket.socket()
     s.settimeout(timeout)
@@ -469,6 +546,48 @@ def tcp_open(port: int, host: str = "127.0.0.1", timeout: float = 0.4) -> bool:
         return False
     finally:
         s.close()
+
+
+def scan_ports(ports, host: str = "127.0.0.1", timeout: float = 0.4,
+               workers: int = 64) -> list[int]:
+    """并发探活一批端口，返回**保持输入顺序**的开放端口列表。
+
+    为什么必须并发 —— 2026-12-06 实测这台机器的一条硬事实：
+    **未监听的回环端口不返回 RST，SYN 被静默丢弃**，于是 connect() 必然等满
+    timeout：
+
+        127.0.0.1:8499 closed → TimeoutError 311 ms   (timeout=0.3)
+        127.0.0.2:8499 closed → TimeoutError 311 ms
+        [::1]:8499      closed → TimeoutError 313 ms
+        xerj 9200       open   → 15 ms
+
+    也就是说「扫一个端口」的成本 = timeout，与端口开不开无关。旧实现串行扫
+    jeb 的 202 个端口段 ≈ 82 s，jadx 再 82 s —— 这就是
+    `re_discover.py --help` 看起来挂死 11 分钟的真实原因（`--help` 未实现，
+    落到 `discover_all()` 兜底分支）。并发 64 路后同样一段约 1.3 s。
+
+    并发安全性：每个线程用自己的 socket，只做 connect/close，无共享可变状态。
+    结果按输入顺序排序，避免"谁先连上谁在前"导致输出抖动。
+    """
+    plist = [int(p) for p in ports]
+    if not plist:
+        return []
+    open_set: set[int] = set()
+    if len(plist) == 1:
+        if tcp_open(plist[0], host=host, timeout=timeout):
+            open_set.add(plist[0])
+        return [p for p in plist if p in open_set]
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(workers, len(plist))) as ex:
+        futs = {ex.submit(tcp_open, p, host, timeout): p for p in plist}
+        for f, p in futs.items():
+            try:
+                if f.result():
+                    open_set.add(p)
+            except Exception:                                     # noqa: BLE001
+                continue
+    return [p for p in plist if p in open_set]
 
 
 # ── 缓存 ────────────────────────────────────────────────────────────────────
@@ -596,8 +715,13 @@ def _name_matches(expected, got) -> bool:
     return any(w.lower() in got for w in want)
 
 
-def discover(name: str, attempts: int = 3, retry_wait: float = 1.0) -> Endpoint:
-    """发现某个后端的 MCP 端点。永不写死端口。"""
+def discover(name: str, attempts: int = 3, retry_wait: float = 1.0,
+             snapshot: dict | None = None) -> Endpoint:
+    """发现某个后端的 MCP 端点。永不写死端口。
+
+    `snapshot` = `listening_ports_snapshot()` 的结果，供批量发现时复用，
+    省掉「每个后端 × 每个进程枚举一次全机连接」的开销。
+    """
     spec = SPECS.get(name)
     if spec is None:
         return Endpoint(name, how="none")
@@ -612,6 +736,14 @@ def discover(name: str, attempts: int = 3, retry_wait: float = 1.0) -> Endpoint:
         if mode == "tcp":
             return {"serverInfo": {}, "protocol": None,
                     "transport": "tcp", "status": 0} if tcp_open(p) else None
+        # 2026-12-06：HTTP 探测前必须先做 TCP 预检。
+        # 缓存里存的是"上次发现成功"的端口，而进程早就退了 —— 旧代码直接对
+        # 死端口发 HTTP，每次付 connect 1.0 s + read 2.0 s（见 _probe_streamable
+        # 与 _probe_sse 的超时），一个后端 2 个 transport 就是 ~4 s。
+        # 这台机器上未监听的端口连 RST 都不给（静默丢弃），所以只能等满超时。
+        # 一次 tcp_open 只需 0~120 ms，且这里探的端口本就应该在 LISTEN。
+        if not tcp_open(p, timeout=PROBE_CONNECT_TIMEOUT):
+            return None
         if mode == "bridge_http":
             return _probe_bridge_http(p, path, spec.get("expect_body"))
         if mode == "rest_jadx":
@@ -648,7 +780,7 @@ def discover(name: str, attempts: int = 3, retry_wait: float = 1.0) -> Endpoint:
             if p not in cands:
                 cands.append(p)
         # 3b) 该进程真正 LISTEN 的端口
-        for p in listening_ports_of(spec["proc"], spec.get("cmdline")):
+        for p in listening_ports_of(spec["proc"], spec.get("cmdline"), snapshot):
             if p not in cands:
                 cands.append(p)
 
@@ -662,10 +794,13 @@ def discover(name: str, attempts: int = 3, retry_wait: float = 1.0) -> Endpoint:
 
         # 4) 端口段扫描（只在前两轮进程反查落空时做，避免每轮拖慢）
         if attempt <= 2:
-            for lo, hi in spec.get("ranges", ()):
-                for p in range(lo, hi + 1):
-                    if p in cands or not tcp_open(p):
-                        continue
+            ranges = spec.get("ranges", ())
+            if ranges:
+                # 2026-12-06：串行扫 202 个端口 ≈ 82 s（本机未监听的回环端口
+                # 静默丢弃 SYN，connect 必然等满 timeout）。并发后 ~1.3 s。
+                flat = [p for lo, hi in ranges for p in range(lo, hi + 1)
+                        if p not in cands]
+                for p in scan_ports(flat, timeout=PROBE_CONNECT_TIMEOUT):
                     hit = _accept(p)
                     if hit:
                         ep = Endpoint(name, p, f"http://127.0.0.1:{p}{path}", "range",
@@ -679,13 +814,36 @@ def discover(name: str, attempts: int = 3, retry_wait: float = 1.0) -> Endpoint:
     return last
 
 
-def discover_all(names=None, attempts: int = 2) -> dict:
+def discover_all(names=None, attempts: int = 2, snapshot=None) -> dict:
+    """发现全部后端。
+
+    2026-12-06 的两处修正：
+    1. `snapshot` 由调用方算一次（`listening_ports_snapshot()`），8 个后端复用，
+       否则每个后端 × 每个进程都枚举一次全机连接（~400 ms/次）。
+    2. **进度必须打到 stderr 并立刻 flush**。旧实现静默跑 11 分钟，调用方
+       （包括我）会判定为挂死并 kill —— 一个「慢」被误读成「僵」，比慢更糟。
+    """
+    import time as _t
+    if snapshot is None:
+        snapshot = listening_ports_snapshot()
     out = {}
-    for n in (names or SPECS.keys()):
+    keys = list(names or SPECS.keys())
+    t_all = _t.time()
+    for i, n in enumerate(keys, 1):
+        t0 = _t.time()
         try:
-            out[n] = discover(n, attempts=attempts).json()
+            d = discover(n, attempts=attempts, snapshot=snapshot).json()
+            out[n] = d
+            mark = d.get("url") or "none"
+            detail = "" if d.get("url") else (d.get("error") or "no endpoint")
         except Exception as exc:                                 # noqa: BLE001
             out[n] = {"name": n, "url": "", "error": f"{type(exc).__name__}: {exc}"}
+            mark, detail = "EXC", str(exc)[:60]
+        sys.stderr.write("[%d/%d] %-12s %6.2fs  %-30s %s\n"
+                         % (i, len(keys), n, _t.time() - t0, mark[:30], detail))
+        sys.stderr.flush()
+    sys.stderr.write("[done] %d 后端 %.2fs\n" % (len(keys), _t.time() - t_all))
+    sys.stderr.flush()
     return out
 
 
@@ -718,14 +876,59 @@ def _scan_report() -> str:
 
 
 if __name__ == "__main__":
-    cmd = sys.argv[1] if len(sys.argv) > 1 else "all"
-    if cmd == "scan":
+    # 2026-12-06：旧实现没有 --help/-h 分支，`python ops/re_discover.py --help`
+    # 会落到最后的 else 分支跑 discover_all() —— 那要 11 分钟且全程无输出，
+    # 看起来就是挂死。任何带选项的调用都必须先被识别，不能靠 else 兜底。
+    _HELP = """re_discover.py — 发现本机 RE 后端的 MCP 端点（永不写死端口）
+
+用法:
+  re_discover.py [all]            发现全部后端（默认；约 15 s，逐条进度打 stderr）
+  re_discover.py one <name>       只发现一个后端，如 one jeb
+  re_discover.py scan             列出本机 RE 相关进程的 LISTEN 端口
+  re_discover.py probe <port> [path] [--transport auto|streamable|sse]
+                                  对指定端口发一次 MCP initialize
+  re_discover.py list             列出已知后端名与其端口段
+  re_discover.py --json           只有这一个开关：把结果打到 stdout（默认已是 JSON）
+
+环境变量:
+  RE_PROBE_CONNECT_TIMEOUT   单端口 connect 超时，默认 0.12 s
+  RE_DISCOVER_CACHE          缓存文件路径
+  <NAME>_MCP_URL             强制指定某后端的 URL，如 JEB_MCP_URL=http://127.0.0.1:8425/mcp
+"""
+    argv = sys.argv[1:]
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(_HELP)
+        sys.exit(0 if argv else 0)
+    if argv[0].startswith("-") and argv[0] != "--json":
+        sys.stderr.write("未知选项 %r；用 --help 看用法\n" % argv[0])
+        sys.exit(3)
+
+    cmd = argv[0] if argv[0] != "--json" else "all"
+    if cmd == "list":
+        print(json.dumps({k: {"proc": v.get("proc"),
+                              "ranges": v.get("ranges"),
+                              "path": v.get("path"),
+                              "probe": v.get("probe"),
+                              "note": v.get("note")}
+                          for k, v in SPECS.items()},
+                         ensure_ascii=False, indent=1))
+    elif cmd == "scan":
         print(_scan_report())
     elif cmd == "probe":
-        port = int(sys.argv[2])
-        path = sys.argv[3] if len(sys.argv) > 3 else "/mcp"
-        print(json.dumps(probe_mcp(port, path), ensure_ascii=False, indent=1))
+        port = int(argv[1])
+        rest = [a for a in argv[2:] if not a.startswith("--")]
+        path = rest[0] if rest else "/mcp"
+        transport = "auto"
+        for i, a in enumerate(argv):
+            if a == "--transport" and i + 1 < len(argv):
+                transport = argv[i + 1]
+        print(json.dumps(probe_mcp(port, path, transport=transport),
+                         ensure_ascii=False, indent=1))
     elif cmd == "one":
-        print(json.dumps(discover(sys.argv[2]).json(), ensure_ascii=False, indent=1))
+        if len(argv) < 2:
+            sys.stderr.write("用法: re_discover.py one <name>；可选: %s\n"
+                             % ", ".join(SPECS))
+            sys.exit(3)
+        print(json.dumps(discover(argv[1]).json(), ensure_ascii=False, indent=1))
     else:
         print(json.dumps(discover_all(), ensure_ascii=False, indent=1))
