@@ -116,7 +116,8 @@ bn    : by_section={'<segment: 0x140398000-0x140680000, r-x>':6274, ...}
 
 ### 2. 聚合器加 `.pdata` 交叉核对（`ops/cli_backends.py`）
 
-`cli_call` 在 `verb == "funcs"` 且样本是带 `.pdata` 的 PE 时，独立算一遍：
+`cli_call` 在 `verb == "funcs"` 且调用方显式传 `audit: true` 时，
+独立算一遍（默认关 —— 见下）：
 
 ```json
 "funcs_audit": {
@@ -136,6 +137,15 @@ bn    : by_section={'<segment: 0x140398000-0x140680000, r-x>':6274, ...}
 - `suspect` 阈值 **15%**：ghidra 1.7% / ida 7.3% 属正常识别差异，BN 的 65% 才是结构性问题。
 - 非 PE / 无 `.pdata` → `applied=false` + `reason`，**绝不** `suspect=true`
   （"不适用"不能伪装成"有问题"）。
+- **默认关**，因为反汇编 `.pdata` 每个权威函数体取 call 目标要 3.9–5.3 秒
+  （`putty.exe` 2430 个函数 3.86 s / `ACE-BASE.sys` 2737 个 5.28 s），
+  而 `funcs` 本身对小样本只要几百毫秒 —— 10 倍代价换一个多数样本用不上的
+  检查。`by_section` 常开且零成本，足以看出「某个段被报了很多函数」；
+  审计回答的是更尖锐的「那些函数到底存不存在」。
+- `audit` 是聚合器自己的开关，**不能透传给驱动** —— 第一版没在
+  `_argv_for` 的 schema 白名单里放行，`audit: true` 被当非法参数拒掉，
+  实测 bn funcs 跑 97.12 s 后三个判据全红（`applied=None`），
+  看上去像审计本身坏了。
 - 纯 ASCII 的 `basis`：这个字段要穿过 `cli_backends._decode`（utf-8 → cp936 → latin-1），
   中文和 `∪` 会被打坏成 mojibake（实测第一版就是这样坏的）。
 
@@ -157,7 +167,7 @@ bn    : by_section={'<segment: 0x140398000-0x140680000, r-x>':6274, ...}
 
 ## 门禁
 
-`tmp/gate_funcs_pdata_audit.py` **14/14 PASS**：
+`tmp/gate_funcs_pdata_audit.py` **16/16 PASS**：
 
 | 编号 | 判据 |
 |---|---|
@@ -168,8 +178,19 @@ bn    : by_section={'<segment: 0x140398000-0x140680000, r-x>':6274, ...}
 | P6 | 阈值标定：1.7% / 7.3% / 14.9% → false，15.0% / 64.8% → true |
 | P7 | 真实数据下 bn 孤儿数 ≥ ghidra 的 10 倍（实测 153.6×） |
 
+| P8 / P8b | 默认关：不传 `audit` 时无 `funcs_audit` 字段；审计自身 6.17 s |
+
 **阴性对照**：摘掉 audit → 6 PASS / 3 FAIL（P1×2 + P3 全红）。
 证明 P1 不是因为"恰好都对"。
+
+**回归**：17 个既有 gate 全绿 —— `gate_caps_contract` 15/15、
+`gate_caps_rest` 11/11、`gate_caps_xref_family` 11/11、
+`gate_caps_nonpaged` 20/20、`gate_mlil_truth` 10/10、`gate_jadx_caps` 21/21、
+`gate_decode` 6/6、`gate_decode_parity` 6/6、`gate_note_run` 4/4、
+`gate_proc_tree` 7/7、`gate_timeout_evidence` 8/8、
+`gate_limit_effective` 35/35、`gate_xrefs_limit` 10/10、
+`gate_bn_readside_limit` 35/35、`gate_hunt_hit_criteria` 13/13、
+`gate_ghidra_readside_caps` 30/30（单跑约 50 分钟）。
 
 ## 还发现但未修的
 
