@@ -856,9 +856,32 @@ def cli_call(name, verb, args=None, timeout=None):
         # 免得本地化中文被 utf-8-replace 成 U+FFFD(审计: 8/10 份报告命中)。
         p = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL,
                            timeout=to, env=env, cwd=ROOT)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "stage": "timeout", "backend": name, "tool": verb,
-                "error": "exceeded %ss" % to, "argv": argv}
+    except subprocess.TimeoutExpired as exc:
+        # 超时不是"什么都没发生"。subprocess.run 在抛 TimeoutExpired 时
+        # **已经捕获了子进程到那一刻为止的 stdout/stderr**(实测: exc.output
+        # 与 exc.stderr 都非 None)。旧实现直接 return, 把这份部分证据全丢了 ——
+        # 66.8 MB 的 ACE-Base64.dll 跑 cli-bn info 超时 300s 时, 调用方拿到的是
+        # `{"stage":"timeout","stderr_tail":""}`, 无从判断它是"卡在分析"还是
+        # "卡在读文件", 更看不出子进程已经吐了多少东西。
+        # 现在把部分输出带出去, 并显式标注"这是部分证据, 不是完整结论"。
+        partial_out = _decode(exc.output or b"")
+        partial_err = _decode(exc.stderr or b"")
+        tail = [ln for ln in partial_err.splitlines() if ln.strip()]
+        out = {"ok": False, "stage": "timeout", "backend": name, "tool": verb,
+               "error": "exceeded %ss" % to, "argv": argv,
+               "partial": True,
+               "partial_stdout_bytes": len(exc.output or b""),
+               "partial_stderr_bytes": len(exc.stderr or b""),
+               "stderr_tail": "\n".join(tail[-8:])}
+        # 部分 stdout 里若已经有一个完整 JSON 信封, 那是有价值的证据 ——
+        # 但必须标明它来自超时前的输出, 不能冒充完整结果。
+        body = partial_out.strip()
+        if body:
+            try:
+                out["partial_json"] = json.loads(body)
+            except ValueError:
+                out["partial_stdout_tail"] = body[-800:]
+        return out
     except FileNotFoundError as exc:
         return {"ok": False, "stage": "spawn", "backend": name, "tool": verb,
                 "error": "not found: %s" % exc, "argv": argv}
