@@ -47,6 +47,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import uuid
 
@@ -164,10 +166,10 @@ class BackendRun(object):
     """一次后端调用的观测结果。stdout/stderr 已解码，exit_code 是进程真实退出码。"""
 
     __slots__ = ("argv", "exit_code", "stdout", "stderr", "duration_ms", "timed_out",
-                 "spawn_error", "started_at")
+                 "spawn_error", "started_at", "killed_pids")
 
     def __init__(self, argv, exit_code, stdout, stderr, duration_ms, timed_out=False,
-                 spawn_error=None, started_at=None):
+                 spawn_error=None, started_at=None, killed_pids=None):
         self.started_at = started_at if started_at is not None else (
             time.time() - (duration_ms or 0) / 1000.0)
         self.argv = argv
@@ -177,6 +179,7 @@ class BackendRun(object):
         self.duration_ms = duration_ms
         self.timed_out = timed_out
         self.spawn_error = spawn_error
+        self.killed_pids = list(killed_pids or [])
 
     def tail(self, n=12):
         """stderr 末 n 行 —— 失败时的第一现场。"""
@@ -189,9 +192,152 @@ class BackendRun(object):
             self.exit_code, self.duration_ms, " TIMEOUT" if self.timed_out else "")
 
 
-def run_backend(argv, timeout=1800, cwd=None, env=None, extra_stdin=None):
+def _kill_tree(proc, grace=2.0):
+    """杀掉 proc 及其全部后代，先礼后兵。返回被杀掉的 pid 列表。
+
+    ## 为什么必须收整棵树，而不是 `proc.kill()`
+
+    2026-12-06 实测（`tmp/probe_pipe_hold.py`）：
+
+        subprocess.run([...], timeout=2)  ->  60.1 s 才抛 TimeoutExpired
+
+    `subprocess.run(timeout=T)` 在超时时只 kill **直接子进程**，然后调用
+    `communicate()` 去读管道；而孙进程继承了 stdout/stderr 的写端还在跑，
+    读端永远等不到 EOF —— **调用方的 timeout 被完全架空**。
+
+    同一台机器上的真实后果：`cli-triage capa` 打一个 166.9 MB 的 UE4
+    Shipping.exe，capa 自己起了子进程（capa.exe 21112 -> capa.exe 31352），
+    两棵树 RSS 合计 8.66 GB，机器 16.8 GB 内存冲到 97.8%、只剩 0.4 GB；
+    驱动 `--timeout 900` 在 900 s 后**没有返回**，是外层 `timeout 900`
+    才把它切断（rc=124）。
+
+    所以顺序是：先 terminate 整棵树 -> 等 grace -> 仍在的 kill -> 最后兜底
+    kill 直接子进程。任何一步抛异常都不能让整个函数炸掉（超时本身已经够糟了）。
     """
-    跑后端进程。三条硬纪律：
+    killed = []
+    try:
+        import psutil
+    except ImportError:                                       # pragma: no cover
+        # 没有 psutil 时退回"只杀直接子进程 + 关管道"，比不杀好
+        try:
+            proc.kill()
+            killed.append(proc.pid)
+        except Exception:                                     # noqa: BLE001
+            pass
+        return killed
+
+    try:
+        parent = psutil.Process(proc.pid)
+        children = parent.children(recursive=True)
+    except Exception:                                         # noqa: BLE001
+        children = []
+        parent = None
+
+    # 1) 先礼：整棵树 terminate
+    for p in children + ([parent] if parent else []):
+        try:
+            p.terminate()
+        except Exception:                                     # noqa: BLE001
+            pass
+
+    # 2) 等 grace，收集还活着的
+    t0 = time.time()
+    alive = []
+    for p in children + ([parent] if parent else []):
+        try:
+            remain = max(0.0, grace - (time.time() - t0))
+            p.wait(timeout=remain)
+        except Exception:                                     # noqa: BLE001
+            alive.append(p)
+
+    # 3) 后兵：kill。注意把**所有**被 terminate 过的进程都记进 killed ——
+    # 只记"terminate 没杀掉、又 kill 一次"的那批，会让一次成功的整树回收
+    # 在证据里显示成 killed=[]（2026-12-06 实测 capa 超时就撞上这个：
+    # 整棵树都收干净了，payload 却报 killed_pids=[]）。
+    killed.extend([p.pid for p in children])
+    for p in alive:
+        try:
+            p.kill()
+            if p.pid not in killed:
+                killed.append(p.pid)
+        except Exception:                                     # noqa: BLE001
+            pass
+
+    # 4) 兜底：直接子进程无论如何要没了
+    if proc.poll() is None:
+        try:
+            proc.kill()
+            killed.append(proc.pid)
+        except Exception:                                     # noqa: BLE001
+            pass
+    return killed
+
+
+def _reap_orphans(parent_pid, since=0.0, settle=0.25):
+    """父进程已退出后，把它留下的后代收掉。返回被杀的 pid 列表。
+
+    ## 为什么不能再用 parent.children()
+
+    父进程一退出，`psutil.Process(parent_pid)` 就是 NoSuchProcess，
+    `children()` 无从谈起。但 **Windows 不会改写孤儿的 PPID 字段** ——
+    孤儿进程的 PPID 仍然指向那个已经死掉的 pid。所以直接扫全表按
+    `ppid == parent_pid` 找，反而比 `children()` 在父进程活着时更可靠
+    （实测 gate 的 A/C 两段就是靠这个抓到残留 python.exe 的）。
+
+    ## 防误杀
+
+    pid 会被复用，光看 ppid 不够。加两道闸：
+      · `create_time >= since - 2.0` —— 只收本次调用期间或之后诞生的；
+      · `settle` 秒内的二次确认 —— 收之前先让进程表稳定一下，
+        避免抓到正在退出的瞬时对象。
+    两道之后仍然可能在 pid 复用的极端情况下误伤，所以被杀 pid 一律
+    回传给调用方，进 payload 可见，而不是悄悄消失。
+    """
+    try:
+        import psutil
+    except ImportError:                                       # pragma: no cover
+        return []
+    time.sleep(settle)
+    floor = (since or 0.0) - 2.0
+    victims = []
+    try:
+        for p in psutil.process_iter(["pid", "ppid", "create_time", "name"]):
+            info = p.info
+            if info.get("ppid") != parent_pid or info.get("pid") == parent_pid:
+                continue
+            try:
+                if (info.get("create_time") or 0) < floor:
+                    continue
+            except Exception:                                 # noqa: BLE001
+                continue
+            victims.append(info["pid"])
+    except Exception:                                         # noqa: BLE001
+        return []
+
+    # 先礼后兵
+    for pid in victims:
+        try:
+            psutil.Process(pid).terminate()
+        except Exception:                                     # noqa: BLE001
+            pass
+    deadline = time.time() + 1.5
+    while time.time() < deadline:
+        if all(not psutil.pid_exists(p) for p in victims):
+            break
+        time.sleep(0.1)
+    for pid in victims:
+        try:
+            if psutil.pid_exists(pid):
+                psutil.Process(pid).kill()
+        except Exception:                                     # noqa: BLE001
+            pass
+    return victims
+
+
+def run_backend(argv, timeout=1800, cwd=None, env=None, extra_stdin=None,
+                reap=True):
+    """
+    跑后端进程。四条硬纪律：
 
     1. **stdin 永远是 DEVNULL** —— BN headless 会打 "Press enter to continue..."
        等输入；不关 stdin 就静默挂死到超时(2026-11-21 实测)。
@@ -200,26 +346,51 @@ def run_backend(argv, timeout=1800, cwd=None, env=None, extra_stdin=None):
        解会用 U+FFFD 覆盖真实字符（审计: 10 份报告 8 份命中）。
     3. **超时不抛异常，返回 timed_out=True** —— 让调用方把超时记成 unknown
        而不是让整个 CLI 崩掉。
+    4. **超时（以及崩溃后）必须收掉整棵进程树** —— `subprocess.run(timeout=)`
+       只 kill 直接子进程，孙进程握着管道写端会让 `communicate()` 无限等，
+       timeout 形同虚设（实测 2 s 变 60.1 s）。详见 `_kill_tree` 的 docstring。
+    5. **stdout/stderr 落临时文件，不走管道** —— 管道语义要求写端全部关闭才见
+       EOF，而孙子进程从父进程继承了句柄。2026-12-06 实测：一个**正常退出**的
+       后端因为孙进程还活着，`communicate(timeout=30)` 整整等满 30 s 才超时，
+       于是「跑得快」也被记成 timed_out。落盘之后，直接子进程一退出就能读走
+       全部输出，孙进程与判据彻底解耦。
+    6. **正常退出后也要清树，除非 `reap=False`** —— 漏掉的孙进程会一直吃内存，
+       到下一次调用才发现机器已经没内存了。但 `adb` 的 server 是**合法常驻**：
+       杀它会让后续每条 adb 命令重新拉起 server。所以 adb 调用显式传
+       `reap=False`，并自己负责在 payload 里记残留。
     """
     t0 = time.time()
-    kw = dict(capture_output=True, cwd=cwd)
-    if env is not None:
-        kw["env"] = env
     # DEVNULL 而不是 pipe：既不阻塞后端等输入，也不让后端读到我们的字节
-    kw["stdin"] = subprocess.DEVNULL
+    stdin = subprocess.DEVNULL
 
+    tmpdir = tempfile.mkdtemp(prefix="recli-")
+    out_path = os.path.join(tmpdir, "stdout.bin")
+    err_path = os.path.join(tmpdir, "stderr.bin")
+    proc = None
     try:
-        # 关键：这里**不传 text/encoding**，拿原始字节，再由 _decode() 试着解。
-        # 先按 utf-8 严格解，失败再试 cp936，最后才 latin-1 兜底 —— 三步都不会
-        # 产生 U+FFFD，所以下游 encode 到任何控制台都不会崩。
-        proc = subprocess.run(argv, timeout=timeout, **kw)
-        return BackendRun(argv, proc.returncode,
-                          _decode(proc.stdout), _decode(proc.stderr),
-                          (time.time() - t0) * 1000.0)
-    except subprocess.TimeoutExpired as exc:
-        return BackendRun(argv, -1,
-                          _decode(exc.stdout), _decode(exc.stderr),
-                          (time.time() - t0) * 1000.0, timed_out=True)
+        with open(out_path, "wb") as fo, open(err_path, "wb") as fe:
+            proc = subprocess.Popen(argv, stdin=stdin, stdout=fo, stderr=fe,
+                                    cwd=cwd, env=env)
+            timed_out = False
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                killed = _kill_tree(proc)
+            else:
+                killed = []
+            # 正常/崩溃退出后，子进程可能留下仍然活着的后代（adb server 之外的
+            # 都属于漏网）。reap=False 的调用方自己决定怎么处置。
+            if not timed_out and reap:
+                killed = killed + _reap_orphans(proc.pid, since=t0)
+        # 进程已退（或被收掉），文件里是它已经写下的全部输出。
+        # 不需要 EOF、不需要 communicate()、不需要等待任何孙进程。
+        out = _read_bytes(out_path)
+        err = _read_bytes(err_path)
+        return BackendRun(argv, -1 if timed_out else proc.returncode,
+                          _decode(out), _decode(err),
+                          (time.time() - t0) * 1000.0, timed_out=timed_out,
+                          killed_pids=killed)
     except FileNotFoundError as exc:
         return BackendRun(argv, -2, "", str(exc), (time.time() - t0) * 1000.0,
                           spawn_error="not found: %s" % (argv[0] if argv else "?")
@@ -227,25 +398,128 @@ def run_backend(argv, timeout=1800, cwd=None, env=None, extra_stdin=None):
     except OSError as exc:
         return BackendRun(argv, -3, "", str(exc), (time.time() - t0) * 1000.0,
                           spawn_error=str(exc))
+    finally:
+        # 无论走哪条路径，只要进程还活着就收掉（异常分支也走这里）
+        if proc is not None and proc.poll() is None:
+            _kill_tree(proc)
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 # 逆向器输出的编码优先级：utf-8 是标准，cp936 是本机中文本地化的现实，
 # latin-1 是永不失败的兜底（1 字节=1 字符，可逆）。
 _DECODE_CHAIN = ("utf-8", "cp936", "latin-1")
 
+# 混合流里 UTF-8 可以容忍的坏字节占比。用来把「少量污染的正经 UTF-8」和
+# 「真·GBK 流被误当 UTF-8」分开 —— 实测后者坏字节占比接近 100%，
+# 两者差一个数量级，所以阈值取 0.15 是安全的宽区间，不是精确标定值。
+_UTF8_CONTAMINATION_TOLERANCE = 0.15
+
+
+def _surrogate_escape_bounds():
+    """surrogateescape 用来标记「这个字节解不动」的字符区间。
+
+    刻意写成 `chr(0xDC80)` / `chr(0xDCFF)` 而不是字面量转义：源码里出现
+    孤立的代理字符转义会让某些工具链（含本仓的 py_compile → 输出路径）
+    在 UnicodeEncodeError 上炸掉，而且 traceback 指向 import 行，极难定位。
+    2026-12-06 在 `ops/recli.py` 与 `tmp/gate_decode.py` 上各踩一次。
+    """
+    return chr(0xDC80), chr(0xDCFF)
+
 
 def _decode(raw):
-    """按编码链解码字节。三步都不产生 U+FFFD，因此永不把真实文本变成问号。"""
+    """把后端输出字节解成文本。判据是「哪种编码真的对」，不是「谁报错最少」。
+
+    ## 为什么不能用「第一个 strict 解通的就用」
+
+    旧实现是 for 循环 + strict：utf-8 解到一半遇到一个非法字节就整体失败，
+    然后整条流改用 cp936 —— 于是**所有本来合法的 UTF-8 中文**一起变成乱码。
+    2026-12-06 现场：capa 超时告警是一句完整 UTF-8 中文，中间夹了一个非 UTF-8
+    字节，整句被 GBK 误读成一串看不懂的乱码。形态看起来像「我们的中文输出坏了」，
+    不像「数据里有坏字节」，把排查引向了完全错误的方向。
+
+    ## 为什么也不能用「U+FFFD 个数最少」
+
+    我第二版就是这么写的，被 gate 当场否掉：**cp936 和 latin-1 几乎不对任何
+    字节序列报错**（latin-1 是 1 字节=1 字符，永不失败；cp936 对大部分高位
+    字节对都合法）。所以只要流里有一个坏字节，这两个候选就恒以 0 错误胜出，
+    UTF-8 中文照样变成 `è¶…æ\x97¶`。判据本身选错了，修法再精致也没用。
+
+    ## 现在的判据（顺序本身就是判据的一部分）
+
+    1. **utf-8 严格解通 → 就是它。** 自校验性让这个判断几乎不会错。
+    2. **utf-8 只坏了一点点（≤15%）→ 判「正经 UTF-8 被少量污染」**，
+       用 `backslashreplace` 把坏字节落成 `\\xNN`（信息可见、不静默丢失）。
+       **这一步必须排在其它编码的 strict 之前**：cp936 对绝大多数高位字节对
+       都合法，所以「cp936 解通了」几乎不构成证据，而「UTF-8 只坏了一个字节」
+       是强证据。我第一版把这步放后面，被 gate 的 C 段当场抓住。
+    3. 其余编码按优先级试 strict（真·GBK 流在这里胜出）。
+    4. 都不通就按最少 U+FFFD 选。
+    """
     if raw is None:
         return ""
     if isinstance(raw, str):
         return raw
+    if not raw:
+        return ""
+
+    # 1) utf-8 严格解通
+    if "utf-8" in _DECODE_CHAIN:
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+        except LookupError:                                   # pragma: no cover
+            pass
+
+        # 2) utf-8 轻微污染
+        lo, hi = _surrogate_escape_bounds()
+        probe = raw.decode("utf-8", "surrogateescape")
+        bad = sum(1 for ch in probe if lo <= ch <= hi)
+        if bad and (bad / float(len(raw))) <= _UTF8_CONTAMINATION_TOLERANCE:
+            return raw.decode("utf-8", "backslashreplace")
+
+    # 3) 其余编码按优先级试 strict
     for enc in _DECODE_CHAIN:
+        if enc == "utf-8":
+            continue
         try:
             return raw.decode(enc)
-        except (UnicodeDecodeError, LookupError):
+        except LookupError:
             continue
-    return raw.decode("latin-1", "backslashreplace")
+        except UnicodeDecodeError:
+            continue
+
+    # 4) 都不通：按最少 U+FFFD 选
+    best = None
+    for enc in _DECODE_CHAIN:
+        try:
+            probe = raw.decode(enc, "replace")
+        except LookupError:
+            continue
+        bad = probe.count("\ufffd")
+        if best is None or bad < best[1]:
+            best = (enc, bad)
+            if bad == 0:
+                break
+    if best is None:                                          # pragma: no cover
+        return raw.decode("latin-1", "backslashreplace")
+    return raw.decode(best[0], "backslashreplace")
+
+
+def _read_bytes(path, limit=None):
+    """读走落盘的 stdout/stderr。文件可能被后端以独占方式留着句柄，
+    在 Windows 上表现为 PermissionError；此时重试几次，最后降级成空。"""
+    for attempt in range(4):
+        try:
+            with open(path, "rb") as fh:
+                return fh.read() if limit is None else fh.read(limit)
+        except FileNotFoundError:
+            return b""
+        except (PermissionError, OSError):
+            if attempt == 3:
+                return b""
+            time.sleep(0.15 * (attempt + 1))
+    return b""
 
 
 def _as_text(v):
@@ -277,6 +551,42 @@ class Evidence(object):
         self._limitations = list(limitations or [])
         self._total = None
         self._truncated = False
+        # 计时与阶段标记：没有它们，「后端跑了 300 s 才超时」和「后端立刻崩了」
+        # 在信封里长得一模一样（2026-12-06 实测 capa 超时被报成 duration 0）。
+        self._t0 = time.time()
+        self._stage = None
+        self._timed_out = False
+
+    # ── 计时 ───────────────────────────────────────────────────────────
+
+    def mark(self, stage):
+        """记录当前阶段名，出现在信封的 timing.stage 里。"""
+        self._stage = stage
+        return self
+
+    def note_run(self, run, label="backend"):
+        """把一次 run_backend 的关键事实记进信封。
+
+        `timed_out` 必须从 run 里抬出来：过去它只活在 payload 的某个字段里
+        （甚至根本没有），于是消费方无法把「超时」与「产物不可解析」分开。
+        """
+        if run is None:
+            return self
+        if getattr(run, "timed_out", False):
+            self._timed_out = True
+        self.limit(
+            "%s: exit=%s duration=%.1fs timed_out=%s"
+            % (label, getattr(run, "exit_code", "?"),
+               (getattr(run, "duration_ms", 0) or 0) / 1000.0,
+               bool(getattr(run, "timed_out", False)))
+        )
+        killed = list(getattr(run, "killed_pids", []) or [])
+        if killed:
+            self.limit("回收进程树: %d 个 pid %s"
+                                % (len(killed), killed[:12]))
+        if getattr(run, "spawn_error", None):
+            self.limit("启动失败: %s" % run.spawn_error)
+        return self
 
     # ── 断言原语 ───────────────────────────────────────────────────────
 
@@ -439,6 +749,66 @@ class Evidence(object):
         return self.record(claim, why, "not applicable",
                            mode="not-applicable", verdict="pass")
 
+    def assert_no_crash(self, exc, payload=None):
+        """驱动自己抛异常 —— 这是 **fail**，不是 unknown。
+
+        2026-12-06 实测：`ops/jadx-batch.py:703` 用了 `time.time()` 却没
+        `import time`，`single` 动词每次必崩 `NameError`。而 7 个驱动
+        （android/angr/jadx/kuna/samples/triage/uc）的顶层 `except` 全都写
+
+            ev.assert_unknown("驱动未崩溃", payload["fatal"])
+
+        于是一次必然复现的驱动崩溃被判成 `partial`（exit 2，语义是"没验完"），
+        与"后端没启动"「样本格式不认识」撞在同一个判定上。`ops/test-recli.py`
+        的 `jadx:single` 用例因此报错信息是"缺字段 chars"而不是"驱动崩了" ——
+        判据把病因藏起来了。
+
+        三分法：
+          · **驱动自身 Traceback** → fail。它是我们自己的代码，不是被测对象
+            的性质，出现了就是缺陷。
+          · 后端没起来 / 超时 / 格式不支持 → unknown（前提没建立）。
+          · 结构上不适用 → not_applicable。
+
+        所以这里用显式 fail，并把异常类型、消息、末帧位置压进 observed，
+        让"哪一行崩的"直接可读。
+        """
+        import traceback as _tb
+        detail = "%s: %s" % (type(exc).__name__, exc)
+        tb = payload.get("traceback") if isinstance(payload, dict) else None
+        if tb:
+            # 末两帧最有信息量：驱动里的调用点
+            frames = [ln.strip() for ln in tb.strip().splitlines() if ln.strip()]
+            if frames:
+                detail = "%s @ %s" % (detail, " | ".join(frames[-2:]))
+        return self.record("驱动未崩溃", detail,
+                           "no exception", mode="notequal", verdict="fail")
+
+    def assert_driver_fatal(self, payload):
+        """按 payload 判定一次 fatal 是「驱动崩了」还是「前提没建立」。
+
+        bn-batch / ida-lib 的 `evaluate()` 拿不到 `exc`（异常在更外层的
+        try/except 里就已经被压成 payload 了），但同样需要区分这两种情况：
+
+          · `fatal` 以 `unhandled:` 开头 **且** 带 `traceback` → 驱动自身崩了 → fail
+          · `fatal` 是「idalib 不可用」「找不到 XXX」这类 → 前提没建立 → unknown
+
+        判据不能只看 `fatal` 非空：`idax 不可用` 是环境问题（unknown），
+        而 `NameError: name 'time' is not defined` 是我们自己的代码缺陷（fail）。
+        把两者混成同一个判定，就等于给缺陷发了免责声明。
+        """
+        if not isinstance(payload, dict):
+            return self.assert_unknown("驱动产出结论", "payload 不是 dict")
+        fatal = str(payload.get("fatal") or "")
+        tb = payload.get("traceback")
+        if fatal.startswith("unhandled:") and tb:
+            frames = [ln.strip() for ln in str(tb).strip().splitlines() if ln.strip()]
+            detail = fatal
+            if frames:
+                detail = "%s @ %s" % (fatal, " | ".join(frames[-2:]))
+            return self.record("驱动未崩溃", detail, "no exception",
+                               mode="notequal", verdict="fail")
+        return self.assert_unknown("驱动产出了结论", fatal or "empty payload")
+
     # ── 交叉验证 ───────────────────────────────────────────────────────
 
     def assert_cross_engine(self, mine, theirs, tol_ratio, claim):
@@ -515,6 +885,11 @@ class Evidence(object):
             },
             "limitations": self._limitations,
             "assertions": self._assertions,
+            "timing": {
+                "stage": self._stage,
+                "elapsed_s": round(time.time() - self._t0, 2),
+                "timed_out": self._timed_out,
+            },
             "verdict": self.verdict,
             "payload": payload,
         }

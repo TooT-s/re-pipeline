@@ -284,7 +284,10 @@ def _adb(args_list, timeout=DEVICE_TIMEOUT):
     exe = find_tool("adb")
     if not exe:
         return None
-    return run_backend([exe] + args_list, timeout=timeout)
+    # reap=False：adb 的 server 是**合法常驻**进程。每次调用都把它收掉，下一条
+    # adb 命令就要重新拉起 server（额外 1-2 s，且会打断正在进行的 device 会话）。
+    # 2026-12-06 在 recli 里加整树回收时，这是唯一需要开例外的后端。
+    return run_backend([exe] + args_list, timeout=timeout, reap=False)
 
 
 def cmd_devices(name, args, ev):
@@ -453,7 +456,10 @@ def cmd_raw(name, args, ev):
     if not exe:
         return {"mode": "raw", "error": "找不到工具 %s" % tool,
                 "known": sorted(TOOLS)}
-    r = run_backend([exe] + rest, timeout=args.timeout)
+    # raw 可以透传任意工具；adb 的 server 是合法常驻，必须和 _adb() 一致地豁免
+    # 整树回收，否则 `raw -- adb shell ...` 会每调用一次就重建 server。
+    r = run_backend([exe] + rest, timeout=args.timeout,
+                    reap=(tool.lower() != "adb"))
     payload = {"mode": "raw", "tool": tool, "entry": exe, "argv": rest,
                "exit_code": r.exit_code, "stdout": (r.stdout or "")[:6000],
                "stderr_tail": (r.stderr or "")[-1200:],
@@ -517,7 +523,7 @@ def main(argv=None):
         import traceback
         payload = {"mode": args.mode, "fatal": "unhandled: %s" % exc,
                    "traceback": traceback.format_exc()[-1500:]}
-        ev.assert_unknown("驱动未崩溃", payload["fatal"])
+        ev.assert_no_crash(exc, payload)
 
     payload.setdefault("_host", "android cli")
     payload["_provider_version"] = ver

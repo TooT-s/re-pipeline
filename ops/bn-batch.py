@@ -2202,7 +2202,7 @@ def _open_view(bn, binary, args):
 
 def evaluate(ev, mode, payload, out_dir=None):
     if payload.get("fatal"):
-        ev.assert_unknown("驱动产出结论", payload["fatal"])
+        ev.assert_driver_fatal(payload)
 
     # ── 写侧六原语 + 读侧七 verb 的证据段 ────────────────────────────────
     # 设计要点：BN 的写操作全部是"调了不报错，但可能静默不生效"，

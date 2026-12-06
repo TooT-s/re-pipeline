@@ -12,6 +12,14 @@ Usage:
 """
 from __future__ import annotations
 
+try:
+    from _utf8 import pin_utf8 as _pin_utf8
+except ImportError:  # 以模块方式导入时 ops/ 不在 sys.path
+    import os as _os, sys as _sys
+    _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+    from _utf8 import pin_utf8 as _pin_utf8
+_pin_utf8()
+
 import json
 import sys
 import time

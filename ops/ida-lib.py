@@ -1513,7 +1513,8 @@ def _run_user_script(db, script_path, args):
 def evaluate(ev, mode, payload, out_dir=None):
     if payload.get("fatal"):
         ev.assert_exit_nonzero(9, "驱动产出结论")
-        ev.assert_unknown("操作已执行", payload["fatal"])
+        # 驱动自身 Traceback = fail；环境/前提问题（idalib 不可用）= unknown
+        ev.assert_driver_fatal(payload)
         return
     if payload.get("error"):
         # 目标解析失败属于"前提没建立", 不是产品缺陷
