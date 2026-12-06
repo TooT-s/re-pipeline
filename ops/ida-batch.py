@@ -532,11 +532,15 @@ else:
     payload["mba_qty"] = mba.qty
     payload["maturity"] = int(mba.maturity)
     blocks = []
+    guard_hits = 0
     for bi in range(mba.qty):
         blk = mba.get_mblock(bi)
         insns = []
         ins = blk.head
         guard = 0
+        # guard 是防 mba 链表成环的死循环阀, 不能删; 但它一旦触发就是
+        # **静默截断** —— insn_count 会因此少算, 下游 total_insns 跟着错,
+        # 而 caps 上一切正常。所以触发时必须记账, 不能只是 break 掉。
         while ins is not None and guard < 4000:
             guard += 1
             txt = ""
@@ -556,13 +560,18 @@ else:
                           "op": int(getattr(ins, "op", -1)),
                           "text": txt})
             ins = ins.next
+        if guard >= 4000 and ins is not None:
+            guard_hits += 1        # 这一块确实被死循环阀截断了
         blocks.append({"serial": int(blk.serial),
                        "start": int(blk.start),
                        "end": int(blk.end),
                        "insn_count": len(insns),
+                       "guard_truncated": guard >= 4000 and ins is not None,
                        "insns": insns})
     payload["blocks"] = blocks
     payload["insn_total"] = sum(b["insn_count"] for b in blocks)
+    if guard_hits:
+        payload["guard_truncated_blocks"] = guard_hits
 ''',
 
     # 抽象语法树(ctree / cinsn_t / cexpr_t):证明控制流形状与表达式结构的
@@ -882,6 +891,7 @@ else:
             consts = {}
             ins = b.head
             guard = 0
+            # 同 microcode: guard 是死循环阀, 触发即静默少扫指令。
             while ins is not None and guard < 4000:
                 guard += 1
                 iopc = int(ins.opcode)
@@ -1487,7 +1497,10 @@ def evaluate(ev, mode, payload, run, out_file=None):
             total_insns = sum(int(b.get("insn_count") or 0)
                               for b in (payload.get("blocks") or []))
             ev.assert_count(total_insns, 1, "微码指令总数 >= 1")
-            ev.cap(total_insns)
+            # microcode 不按 --limit 截断 blocks（_limit() 只作用于 funcs/
+            # strings/xrefs 那几条路径），所以 returned 恒等于 total，
+            # 显式传进去让 caps.truncated 是 False 而不是 None。
+            ev.cap(total_insns, total_insns)
             # 层名表非空:证明确实按 MMAT_* 枚举过
             ev.assert_count(len(payload.get("all_levels") or []), 1, "成熟度层名表非空")
 

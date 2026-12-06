@@ -261,7 +261,7 @@ def cmd_funcs(exe, args, ev):
 
     payload = {"mode": "funcs", "binary": args.binary, "count": len(rows),
                "total": total, "cfg_sec": round(t_cfg, 2), "functions": rows}
-    ev.cap(total)
+    ev.cap(total, len(rows))
     ev.assert_count(total, 1, "CFG 至少恢复 1 个函数")
     return payload
 
@@ -369,7 +369,7 @@ def cmd_batch(exe, args, ev):
                "cfg_sec": round(t_cfg, 2), "requested": len(rows),
                "decompiled": written, "errors": errors, "chars": chars,
                "total_before_limit": total, "files": written + 1}
-    ev.cap(total)
+    ev.cap(total, len(rows))
     ev.assert_count(written, 1, "至少落盘 1 个函数")
     if errors:
         ev.assert_note("有 %d 个函数没反编译出来(仅记录)" % errors, errors)

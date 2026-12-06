@@ -398,7 +398,7 @@ def cmd_strings(exe, args, ev):
                      "xrefs_count": r.get("xrefs_count"),
                      "text": r.get("text")} for r in rows],
     })
-    ev.cap(total)
+    ev.cap(total, len(rows))
     ev.assert_count(total, 1, "抽到 >=1 条字符串常量")
     return payload
 
