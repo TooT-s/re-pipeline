@@ -316,11 +316,11 @@ def _judge_gap_mode(mode, payload, ev):
                      True, "smali 以 .class 指令起始")
     elif mode == "app-classes":
         ev.assert_nonempty(payload.get("package"), "manifest 里有 package")
-        ev.cap(payload.get("matched"))
+        ev.cap(payload.get("matched"), payload.get("returned"))
         ev.assert_count(payload.get("matched"), 1, "包下类数 >= 1")
     elif mode == "app-code":
         ev.assert_nonempty(payload.get("package"), "manifest 里有 package")
-        ev.cap(payload.get("matched"))
+        ev.cap(payload.get("matched"), payload.get("returned"))
         classes = payload.get("classes") or []
         ev.assert_count(len(classes), 1, "返回了类的源码")
         if classes:
@@ -500,8 +500,13 @@ def _scan_strings(root, limit, rx, min_len):
 
     这不是 jadx 的能力,是**驱动层**的能力:jadx 只吐 .java,
     要在几百个 .java 里找硬编码 URL / key / token,以前得自己 grep。
+
+    返回 (hits, matched): hits 受 limit 限制, matched 是**过滤后命中的总数**。
+    收集可以停,计数不能 —— 旧实现 `return hits` 提前退出,于是
+    `--limit 5` 时调用方只知道「返回了 5 条」,不知道真实有 9213 条,
+    caps 报 total=5/truncated=False,等于断言「这个 APK 只有 5 条字符串」。
     """
-    hits = []
+    hits, matched = [], 0
     for path in glob.glob(os.path.join(root, "**", "*.java"), recursive=True):
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
@@ -511,11 +516,12 @@ def _scan_strings(root, limit, rx, min_len):
         for lineno, text in _java_string_literals(src, min_len):
             if rx and not rx.search(text):
                 continue
+            matched += 1
+            if limit and len(hits) >= limit:
+                continue        # 不再收集,但仍要继续数 matched
             hits.append({"file": os.path.relpath(path, root),
                          "line": lineno, "text": text})
-            if limit and len(hits) >= limit:
-                return hits
-    return hits
+    return hits, matched
 
 
 def _java_string_literals(src, min_len):
@@ -743,11 +749,11 @@ def cmd_strings(jadx, jadx_path, args, ev):
         print("strings 需要一个已反编译的目录(先跑 decompile)", file=sys.stderr)
         return {"fatal": "strings 需要目录输入"}
     rx = re.compile(args.filter) if args.filter else None
-    hits = _scan_strings(root, args.limit, rx, args.min_len)
+    hits, matched = _scan_strings(root, args.limit, rx, args.min_len)
     payload = {"mode": "strings", "root": root, "count": len(hits),
-               "min_len": args.min_len, "strings": hits}
-    ev.assert_count(len(hits), 1, "抽到 >=1 条字符串常量")
-    ev.cap(len(hits))
+               "matched": matched, "min_len": args.min_len, "strings": hits}
+    ev.assert_count(matched, 1, "抽到 >=1 条字符串常量")
+    ev.cap(matched, len(hits))
     return payload
 
 
@@ -762,25 +768,23 @@ def cmd_search(jadx, jadx_path, args, ev):
     except re.error as exc:
         print("非法正则: %s" % exc, file=sys.stderr)
         return {"fatal": "bad regex"}
-    hits = []
+    hits, matched = [], 0
     for path in glob.glob(os.path.join(root, "**", "*.java"), recursive=True):
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
                 for lineno, line in enumerate(fh, 1):
                     if rx.search(line):
-                        hits.append({"file": os.path.relpath(path, root),
-                                     "line": lineno,
-                                     "text": line.strip()[:240]})
-                        if args.limit and len(hits) >= args.limit:
-                            break
+                        matched += 1
+                        if not (args.limit and len(hits) >= args.limit):
+                            hits.append({"file": os.path.relpath(path, root),
+                                         "line": lineno,
+                                         "text": line.strip()[:240]})
         except OSError:
             continue
-        if args.limit and len(hits) >= args.limit:
-            break
     payload = {"mode": "search", "root": root, "pattern": args.target,
-               "count": len(hits), "hits": hits}
-    ev.assert_count(len(hits), 1, "命中 >=1 行")
-    ev.cap(len(hits))
+               "count": len(hits), "matched": matched, "hits": hits}
+    ev.assert_count(matched, 1, "命中 >=1 行")
+    ev.cap(matched, len(hits))
     return payload
 
 
