@@ -185,7 +185,10 @@ def cmd_functions(exe, args, ev):
                        "size": f.get("size"), "aliases": f.get("aliases") or []}
                       for f in fns],
     })
-    ev.cap(data.get("total"))
+    # data["total"] 是 kuna 自己报的上游全量(实测 --limit 1/3 时恒为 565,
+    # 而 count 跟着 limit 变)。total 这一半是对的, 缺的是 returned ——
+    # 单参让 caps.truncated 恒 None。
+    ev.cap(data.get("total"), len(fns))
     ev.assert_count(len(fns), 1, "至少返回 1 个函数")
     return payload
 

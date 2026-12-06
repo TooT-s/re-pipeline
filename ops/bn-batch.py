@@ -1053,15 +1053,22 @@ def build_payload(bn, bv, mode, target, args):
         # 不是对象, 没有 .start/.end 属性 —— 写 r.start 直接 AttributeError。
         lim = _limit(args) or 500
         out = []
+        # 计数不能停: 原来 count = len(out) 在 break 之后取, 于是
+        # `relocs --limit 2` 报 count=2 而真实有几百条 —— 消费者读到
+        # "这文件只有 2 个重定位"这句假话, 而且 caps 一路上是 pass。
+        total = 0
         try:
             for r in bv.relocation_ranges:
+                total += 1
+                if len(out) >= lim:
+                    continue
                 out.append({"start": r[0], "end": r[1],
                             "start_hex": "0x%x" % r[0], "end_hex": "0x%x" % r[1]})
-                if len(out) >= lim:
-                    break
         except Exception as exc:
             payload["error"] = "%s: %s" % (type(exc).__name__, exc)
         payload["count"] = len(out)
+        payload["total"] = total
+        payload["truncated"] = total > len(out)
         payload["relocations"] = out
         try:
             ea = _addr(bv, target) if target else None
@@ -1078,31 +1085,40 @@ def build_payload(bn, bv, mode, target, args):
     if mode == "segments":
         lim = _limit(args) or 500
         out = []
+        # 同 relocs: count 必须在截断前数, 否则 --limit 2 会报"只有 2 个段"。
+        total = 0
         for name, seg in _pairs(bv.segments):
+            total += 1
+            if len(out) >= lim:
+                continue
             out.append({"name": str(name), "start": seg.start, "end": seg.end,
                         "start_hex": "0x%x" % seg.start, "end_hex": "0x%x" % seg.end,
                         "readable": bool(getattr(seg, "readable", False)),
                         "writable": bool(getattr(seg, "writable", False)),
                         "executable": bool(getattr(seg, "executable", False)),
                         "size": seg.end - seg.start})
-            if len(out) >= lim:
-                break
         payload["count"] = len(out)
+        payload["total"] = total
+        payload["truncated"] = total > len(out)
         payload["segments"] = out
         return payload
 
     if mode == "sections":
         lim = _limit(args) or 500
         out = []
+        total = 0
         for name, sec in _pairs(bv.sections):
+            total += 1
+            if len(out) >= lim:
+                continue
             out.append({"name": str(name), "start": sec.start, "end": sec.end,
                         "start_hex": "0x%x" % sec.start,
                         "length": getattr(sec, "length", sec.end - sec.start),
                         "type": str(getattr(sec, "type", "")),
                         "arch": str(getattr(sec, "arch", ""))})
-            if len(out) >= lim:
-                break
         payload["count"] = len(out)
+        payload["total"] = total
+        payload["truncated"] = total > len(out)
         payload["sections"] = out
         return payload
 
@@ -2483,7 +2499,15 @@ def evaluate(ev, mode, payload, out_dir=None):
         cnt = payload.get("count")
         if cnt is not None:
             ev.assert_count(cnt, 0, "条目数可读（可为 0，合法空集）")
-            ev.cap(cnt)
+            # relocs/segments/sections 读 --limit 且 count 是截断后的数,
+            # total 才是真值(见 build_payload 里的 total 计数);
+            # mem-read/stack-layout 不要 total, 走 else 分支补 returned。
+            if payload.get("total") is not None:
+                ev.cap(payload.get("total"), cnt)
+                if payload.get("truncated"):
+                    ev.assert_note("已截断", "本次只返回 %d / %d 条" % (cnt, payload["total"]))
+            else:
+                ev.cap(cnt, cnt)
         if mode == "mem-read":
             # bv.read() 对无效地址返回 b"" 而不抛 —— 空 hex 必须判 fail，
             # 否则"读了个洞"会被当成成功。
@@ -2646,7 +2670,9 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.record("HLIL 错误率", "%.1f%% (%d/%d)" % (ratio * 100, errs, req),
                       "<=20%", verdict="pass" if ratio <= 0.20 else "fail")
         ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
-        ev.cap(payload.get("candidates"))
+        # candidates = 截断前的真实候选总数, requested = 本次实际处理数。
+        # 原来只传 candidates -> caps.returned 缺失 -> truncated 恒 None。
+        ev.cap(payload.get("candidates"), payload.get("requested"))
 
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)

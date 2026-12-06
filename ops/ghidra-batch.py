@@ -1954,7 +1954,9 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.record("反编译错误率", "%.1f%% (%d/%d)" % (ratio * 100, errs, req),
                       "<=20%", verdict="pass" if ratio <= 0.20 else "fail")
         ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
-        ev.cap(payload.get("candidates"))
+        # candidates = 截断前的真实候选总数, requested = 本次实际处理数。
+        # 原来只传 candidates -> caps.returned 缺失 -> truncated 恒 None。
+        ev.cap(payload.get("candidates"), payload.get("requested"))
 
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)

@@ -1380,7 +1380,9 @@ def evaluate(ev, mode, payload, run, out_file=None):
             ev.record("反编译错误率", "%.1f%% (%d/%d)" % (ratio * 100, errs, req),
                       "<=20%", verdict="pass" if ratio <= 0.20 else "fail")
         ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
-        ev.cap(payload.get("candidates"))
+        # candidates = 截断前的真实候选总数, requested = 本次实际处理数。
+        # 原来只传 candidates -> caps.returned 缺失 -> truncated 恒 None。
+        ev.cap(payload.get("candidates"), payload.get("requested"))
 
         # 落盘每个函数的 .c —— 产物自证的实物
         if out_file:
@@ -1461,9 +1463,15 @@ def evaluate(ev, mode, payload, run, out_file=None):
                 cal = basis.get("calibrated_against") or {}
                 if cal:
                     ev.assert_note("判据标定依据", cal.get("positive", "")[:90])
-            ev.cap({"level_scan": scan, "verdict": payload.get("verdict"),
-                    "tail_hist": payload.get("tail_hist"),
-                    "verdict_basis": basis})
+            # caps 是「上游几条 / 本次返回几条」, 只能装数。这里原来把
+            # 整个诊断字典塞进 total —— 实测 caps.total 变成一个
+            # {"level_scan": [...], "verdict": "clean", ...} 对象, 消费者
+            # 拿它做算术会直接崩, 而 verdict 仍然是 pass。
+            # 这条动词真正的计数主体是基本块: 不截断, total == returned。
+            blocks = payload.get("block_count") or payload.get("mba_qty") or 0
+            ev.cap(blocks, blocks)
+            ev.assert_note("成熟度分层明细", scan[:6])
+            ev.assert_note("尾指令直方图", payload.get("tail_hist"))
 
     elif mode == "rewrite":
         # 这条动词的判据是"改写确实改变了图结构", 而不是"跑完了"。
@@ -1512,8 +1520,12 @@ def evaluate(ev, mode, payload, run, out_file=None):
                           "after <= before + blocks*0.5",
                           verdict="pass" if ca <= cb + max(1, (after.get("blocks") or 0) * 0.5)
                           else "fail")
-            ev.cap({"before": before, "after": after,
-                    "maturity_chain": payload.get("maturity_chain")})
+            # 同 deobf: 原来把 {"before": {...}, "after": {...}} 整个塞进
+            # caps.total, 字段类型错了(应是数)。真正的计数主体是块数,
+            # 取改写前的块数当 total、改写后的当 returned。
+            blk_b = before.get("blocks") or 0
+            blk_a = after.get("blocks") or 0
+            ev.cap(blk_b, blk_a)
 
     elif mode == "microcode":
         if payload.get("error"):
@@ -1547,7 +1559,11 @@ def evaluate(ev, mode, payload, run, out_file=None):
         else:
             ev.assert_count(payload.get("insn_count"), 1, "语句节点数 >= 1")
             ev.assert_count(payload.get("expr_count"), 1, "表达式节点数 >= 1")
-            ev.cap((payload.get("insn_count") or 0) + (payload.get("expr_count") or 0))
+            # 遍历器不分页, insn_count/expr_count 都是 len(...) 出来的全量。
+            # 单参会让 caps.returned 缺失 -> truncated 恒 None(不知道),
+            # 而这里其实是确定的 False。
+            nodes = (payload.get("insn_count") or 0) + (payload.get("expr_count") or 0)
+            ev.cap(nodes, nodes)
             # 遍历器报错说明树没走完, 拿到的节点数是残缺的 -> 不能当通过
             if payload.get("visit_error"):
                 ev.record("ctree 遍历无异常", payload["visit_error"],

@@ -1710,8 +1710,12 @@ def evaluate(ev, mode, payload, out_dir=None):
                 ev.record("圈复杂度不暴涨", "%s -> %s" % (cb, ca),
                           "after <= %s" % limit,
                           verdict="pass" if ca <= limit else "fail")
-            ev.cap({"before": before, "after": after,
-                    "maturity_chain": payload.get("maturity_chain")})
+            # 同 ida-batch 的 rewrite: caps 只能装数, 原来把
+            # {"before": {...}, "after": {...}} 整块塞进 total —— 实测
+            # caps.total 变成一个对象, 消费者做算术直接崩而 verdict 仍 pass。
+            blk_b = before.get("blocks") or 0
+            blk_a = after.get("blocks") or 0
+            ev.cap(blk_b, blk_a)
 
     elif mode in WRITE_VERBS:
         # 写动词的判据统一是 read_back_ok —— 「写下去了并读回来了」

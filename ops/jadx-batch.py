@@ -263,7 +263,8 @@ def cmd_semantic(jadx, jadx_path, args, ev):
         else:
             total = (payload.get("method_count") or 0) + (payload.get("field_count") or 0)
             ev.assert_count(total, 1, "成员总数 >= 1")
-            ev.cap(total)
+            # members 不分页, method_count+field_count 是 q_members 一次算出的全量
+            ev.cap(total, total)
     elif args.mode == "method":
         if payload.get("error"):
             ev.assert_unknown("方法源码可读", payload["error"])
@@ -292,7 +293,8 @@ def _judge_gap_mode(mode, payload, ev):
 
     if mode == "manifest":
         ev.assert_count(payload.get("chars"), 40, "manifest 文本 >= 40 字符")
-        ev.cap(payload.get("chars"))
+        # manifest 全文返回(q_manifest 不收 limit, Java 侧也没有截断), chars 是真值
+        ev.cap(payload.get("chars"), payload.get("chars"))
         ev.assert_eq((payload.get("content") or "").lstrip().startswith("<"),
                      True, "manifest 以 XML 起始")
     elif mode == "components":
@@ -318,7 +320,8 @@ def _judge_gap_mode(mode, payload, ev):
     elif mode == "smali":
         ev.assert_count(payload.get("chars"), 50, "smali >= 50 字符")
         ev.assert_count(payload.get("lines"), 2, "smali >= 2 行")
-        ev.cap(payload.get("lines"))
+        # q_smali 不分页、全文返回, lines 是整份 smali 的行数
+        ev.cap(payload.get("lines"), payload.get("lines"))
         ev.assert_eq((payload.get("smali") or "").lstrip().startswith(".class"),
                      True, "smali 以 .class 指令起始")
     elif mode == "app-classes":
@@ -345,7 +348,8 @@ def _judge_gap_mode(mode, payload, ev):
         # 两者都为 0 是**合法结论**（叶子类/死代码），不是失败 ——
         # 但必须证明代码被真的加载了（code_chars > 0）。
         ev.assert_count(payload.get("code_chars"), 1, "类代码已加载")
-        ev.cap(payload.get("code_chars"))
+        # 类代码全文加载, code_chars 是真值而非列表长度
+        ev.cap(payload.get("code_chars"), payload.get("code_chars"))
         ev.assert_note("出边数(谁引用本类)", payload.get("in_count"))
         ev.assert_note("代码内引用点数", payload.get("usage_count"))
         if payload.get("usage_error"):
@@ -676,7 +680,8 @@ def cmd_decompile(jadx, jadx_path, args, ev):
     ev.assert_count(payload["java_bytes"], 1024, "源码总字节 >= 1 KB")
     ev.assert_count(payload["fresh_java"], 1,
                     "本次运行改写的 .java >= 1 (产物新鲜度)")
-    ev.cap(payload["source_files"])
+    # 整份反编译产物的文件数, 不分页
+    ev.cap(payload["source_files"], payload["source_files"])
 
     # 部分类失败是 jadx 常态,按错误率判,不按 exit code
     if payload["source_files"]:
