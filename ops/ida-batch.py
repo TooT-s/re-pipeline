@@ -308,13 +308,18 @@ else:
     "funcs": r'''
 rows = []
 rx, lim = _rx(), _limit()
+# 先数全、再截断：凑够 lim 就 break 会让驱动不知道总数, 而 evaluate 又会把
+# payload["count"](limit 之后的数)喂给 ev.cap() —— 信封于是声称
+# caps.total=<本次返回数>, 把 unknown 伪装成 known (2026-12-06)。
 for ea, name, size in iter_funcs():
     if rx and not rx.search(name or ""):
         continue
     rows.append({"ea": ea, "name": name, "size": size})
-    if lim and len(rows) >= lim:
-        break
-payload = {"count": len(rows), "functions": rows, "hexrays": _HEXRAYS}
+total = len(rows)
+if lim:
+    rows = rows[:lim]
+payload = {"count": len(rows), "total": total, "functions": rows,
+           "hexrays": _HEXRAYS}
 ''',
 
     "decompile": r'''
@@ -373,9 +378,11 @@ for s in st:
     # AttributeError 让整个 strings 动词崩（实测 rc=4 fatal: driver raised）。
     rows.append({"ea": int(s.ea), "strtype": int(getattr(s, "strtype", 0)),
                  "len": len(text), "text": text})
-    if lim and len(rows) >= lim:
-        break
-payload = {"count": len(rows), "min_len": minlen, "strings": rows}
+total = len(rows)
+if lim:
+    rows = rows[:lim]
+payload = {"count": len(rows), "total": total, "min_len": minlen,
+           "strings": rows}
 ''',
 
     # 旧版完全没有。注意 IDA 9.4 **没有** ida_imports 模块(实测 ModuleNotFoundError),
@@ -1281,7 +1288,7 @@ def evaluate(ev, mode, payload, run, out_file=None):
     if mode == "funcs":
         ev.assert_nonempty(payload.get("functions"), "函数表非空")
         ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
-        ev.cap(payload.get("count"))
+        ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "decompile":
         if payload.get("error"):
@@ -1305,7 +1312,7 @@ def evaluate(ev, mode, payload, run, out_file=None):
 
     elif mode == "strings":
         ev.assert_count(payload.get("count"), 1, "字符串数 >= 1")
-        ev.cap(payload.get("count"))
+        ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "imports":
         ev.assert_count(payload.get("module_count"), 1, "导入模块数 >= 1")

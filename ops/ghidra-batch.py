@@ -1168,6 +1168,7 @@ def read_datatypes(program, args):
         return out
     out["matched_total"] = len(pool)
     rows = []
+    truncated = False
     for dt in pool:
         nm = str(dt.getName())
         if name_eq and nm != name_eq:
@@ -1175,6 +1176,9 @@ def read_datatypes(program, args):
         if name_rx and not name_rx.search(nm):
             continue
         if len(rows) >= lim:
+            # 这里才是真截断。注意不能把 count < matched_total 当截断判据：
+            # name/kind 过滤同样会让 count 变小，两者形状相同、原因不同。
+            truncated = True
             break
         row = {"name": nm, "length": int(dt.getLength()),
                "path": str(dt.getPathName())}
@@ -1195,6 +1199,7 @@ def read_datatypes(program, args):
         row["components"] = comps
         rows.append(row)
     out["count"] = len(rows)
+    out["truncated"] = truncated
     out["datatypes"] = rows
     out["kind"] = want
     return out
@@ -1802,6 +1807,11 @@ def evaluate(ev, mode, payload, out_dir=None):
                            for c in (r.get("components") or []))]
             ev.record("结构体成员完整", "%d 坏 / %d" % (len(bad), len(rows)), "0 坏",
                       verdict="pass" if rows and not bad else "fail")
+            # 驱动知道自己在 lim 处断的 —— 这是 ev.truncated() 的用处：
+            # cap() 只能从 total/returned 推导，而这里 count < matched_total
+            # 还可能是 name/kind 过滤的结果，推导会误报。明知就直说。
+            if payload.get("truncated") is not None:
+                ev.truncated(payload["truncated"])
 
     elif mode == "insns":
         rows = payload.get("instructions") or []
@@ -1813,6 +1823,10 @@ def evaluate(ev, mode, payload, out_dir=None):
         withops = [r for r in rows if any(r.get("operand_objects") or [])]
         ev.record("带操作对象的指令", "%d / %d" % (len(withops), len(rows)), ">= 1",
                   verdict="pass" if withops else "fail")
+        # read_insns 一直在返回 truncated 字段，而这里从没读过它 ——
+        # 于是「这函数有 1200 条指令，我只给了 200 条」在信封里看不出来。
+        if payload.get("truncated") is not None:
+            ev.truncated(payload["truncated"])
 
     # ── 写动词：回读一致是唯一判据 ──────────────────────────────────
     elif mode == "comment":

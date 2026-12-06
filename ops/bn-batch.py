@@ -539,9 +539,12 @@ def build_payload(bn, bv, mode, target, args):
                 continue
             rows.append({"ea": s.start, "len": len(text), "text": text,
                          "type": getattr(s, "type", None) and str(s.type)})
-            if lim and len(rows) >= lim:
-                break
+        # 先数全、再截断（同 funcs）：否则 caps.total 会把返回数当总量。
+        total = len(rows)
+        if lim:
+            rows = rows[:lim]
         payload["count"] = len(rows)
+        payload["total"] = total
         payload["min_len"] = minlen
         payload["strings"] = rows
         return payload
@@ -552,9 +555,11 @@ def build_payload(bn, bv, mode, target, args):
         for addr, var in bv.data_vars.items():
             rows.append({"ea": addr, "name": var.name, "type": str(var.type),
                          "size": var.type.width if hasattr(var.type, "width") else None})
-            if lim and len(rows) >= lim:
-                break
+        total = len(rows)
+        if lim:
+            rows = rows[:lim]
         payload["count"] = len(rows)
+        payload["total"] = total
         payload["data_vars"] = rows
         return payload
 
@@ -564,9 +569,11 @@ def build_payload(bn, bv, mode, target, args):
         for name, t in bv.types.items():
             rows.append({"name": str(name), "type": str(t),
                          "width": t.width if hasattr(t, "width") else None})
-            if lim and len(rows) >= lim:
-                break
+        total = len(rows)
+        if lim:
+            rows = rows[:lim]
         payload["count"] = len(rows)
+        payload["total"] = total
         payload["types"] = rows
         return payload
 
@@ -2477,7 +2484,7 @@ def evaluate(ev, mode, payload, out_dir=None):
 
     elif mode in ("strings", "data", "types"):
         ev.assert_count(payload.get("count"), 1, "%s 条数 >= 1" % mode)
-        ev.cap(payload.get("count"))
+        ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "ssa":
         # 空断言集会被判 partial —— 证据层不可能证明“没验到”。每个新 verb
