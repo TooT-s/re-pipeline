@@ -861,25 +861,43 @@ def _count_by(rows, key):
 
 
 def read_classes(program, args):
-    """C++ 类命名空间。"""
+    """C++ 类命名空间。
+
+    --limit 此前被静默忽略(本函数不读 args)。行为扫描实测 putty.exe:
+    `classes --limit 1` 与 `--limit 100000` 都返回 3 条 —— 两种 limit 给出
+    同一个答案, 是「参数被接受、被传递、被忽略」的直接证据。
+    现在收集可以停, 计数不能停。
+    """
+    lim = _limit(args) or 200
     st = program.getSymbolTable()
     rows = []
+    total = 0
     for ns in st.getClassNamespaces():
+        total += 1
+        if len(rows) >= lim:
+            continue
         try:
             rows.append({"name": str(ns.getName()),
                          "id": ns.getSymbol().getID()
                          if ns.getSymbol() else None})
         except Exception:
             rows.append({"name": str(ns)})
-    return {"count": len(rows), "classes": rows}
+    return {"count": len(rows), "total": total,
+            "truncated": total > len(rows), "classes": rows}
 
 
 def read_exports(program, args):
     """外部入口点（PE 的 AddressOfEntryPoint 集合）。"""
+    lim = _limit(args) or 200
     rows = []
+    total = 0
     for a in program.getSymbolTable().getExternalEntryPointIterator():
+        total += 1
+        if len(rows) >= lim:
+            continue
         rows.append({"ea": a.getOffset()})
-    return {"count": len(rows), "exports": rows}
+    return {"count": len(rows), "total": total,
+            "truncated": total > len(rows), "exports": rows}
 
 
 def read_info(program, args):
@@ -1734,6 +1752,9 @@ def evaluate(ev, mode, payload, out_dir=None):
         ev.assert_note("字符串总数", payload.get("total"))
         ev.assert_count(payload.get("count"), 0, "返回条数 >= 0")
         ss = payload.get("strings") or []
+        # 此前只有 note 没有 cap: 实测 putty.exe `strings --limit 1`
+        # 返回 1 条, caps 全 None —— total 明明在 payload 里, 没登记。
+        ev.cap(payload.get("total"), payload.get("count"))
         if ss:
             ok_v = [s for s in ss if s.get("value")]
             ev.record("字符串带值", "%d/%d" % (len(ok_v), len(ss)),
@@ -1742,6 +1763,8 @@ def evaluate(ev, mode, payload, out_dir=None):
     elif mode == "data":
         ev.assert_note("数据项总数", payload.get("total"))
         dd = payload.get("data") or []
+        # 同 strings: 会截断却不登记 caps, 调用方看不出被截。
+        ev.cap(payload.get("total"), payload.get("count"))
         if dd:
             ok_t = [d for d in dd if d.get("type")]
             ev.record("数据项带类型", "%d/%d" % (len(ok_t), len(dd)),
@@ -1760,9 +1783,16 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.record("命名空间类型合法", "%d/%d" % (len(ok_t), len(ns)),
                       "全部属于 Namespace/Class/Library",
                       verdict="pass" if len(ok_t) == len(ns) else "fail")
+        # 该分支此前只有 assert_note(total) —— note 不进 caps,
+        # 于是 `namespaces --limit 1` 的 caps 四个字段全 None:
+        # 返回 1 条而真实 117 条, 调用方却没有任何字段能看出被截过。
+        ev.cap(payload.get("total"), len(ns))
 
     elif mode in ("classes", "exports"):
+        # 这两个动词现在都会截断, 所以必须走 caps 而不是 assert_note ——
+        # note 不进 caps, 消费者无从判断「3 条是全部还是被 limit 砍的」。
         ev.assert_note("%s 条数" % mode, payload.get("total", payload.get("count")))
+        ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "info":
         # 元信息必须至少拿到名字、语言、格式三个硬事实
@@ -1839,6 +1869,16 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.assert_count(payload.get("total"), 1, "类型总数 >= 1")
             rows = payload.get("datatypes") or []
             ev.assert_count(len(rows), 1, "命中结构体 >= 1")
+            # ⚠ 维度陷阱(实测 putty.exe 抓出来的):
+            #   payload.total         = getDataTypeCount(True) = 554  ← 全部数据类型
+            #   payload.matched_total = 按 kind 过滤后的复合类型数 = 112
+            # 拿 554 当分母会让 `truncated` 恒 True(112 < 554), 而驱动自己
+            # 算的 truncated 是 False(112 个 struct 全给了, 没截)。
+            # caps 的两个数必须描述**同一个集合**: 集合 = 本次 kind 过滤后的 pool。
+            # 过滤让 count 变小是筛选, 不是截断 —— 两者形状相同、原因不同。
+            matched = payload.get("matched_total")
+            ev.cap(matched if isinstance(matched, int) else payload.get("total"),
+                   len(rows))
             # 每个结构体的成员必须是"名字 + 偏移 + 类型"三件套齐全。
             bad = [r for r in rows if (r.get("component_count") or 0) > 0
                    and any(not (c.get("name") or "").strip()
