@@ -311,15 +311,30 @@ rx, lim = _rx(), _limit()
 # 先数全、再截断：凑够 lim 就 break 会让驱动不知道总数, 而 evaluate 又会把
 # payload["count"](limit 之后的数)喂给 ev.cap() —— 信封于是声称
 # caps.total=<本次返回数>, 把 unknown 伪装成 known (2026-12-06)。
+import ida_segment
+def _sect_of(ea):
+    try:
+        s = ida_segment.getseg(ea)
+        return ida_segment.get_segm_name(s) if s else None
+    except Exception:
+        return None
 for ea, name, size in iter_funcs():
     if rx and not rx.search(name or ""):
         continue
-    rows.append({"ea": ea, "name": name, "size": size})
+    rows.append({"ea": ea, "name": name, "size": size, "section": _sect_of(ea)})
 total = len(rows)
+# 段分解：单靠 total 会掩盖「某个可执行段基本没扫」。
+# ACE-BASE.sys 的 .tvm0（3 MB 虚拟化保护段）实测 ghidra 279 / ida 417 / 交集 236，
+# 而两边都报 truncated=false —— 一个总数字让消费者以为函数表是完整的 (2026-12-07)。
+by_section = {}
+for r in rows:
+    k = str(r.get("section"))
+    by_section[k] = by_section.get(k, 0) + 1
+by_section = dict(sorted(by_section.items(), key=lambda x: -x[1]))
 if lim:
     rows = rows[:lim]
-payload = {"count": len(rows), "total": total, "functions": rows,
-           "hexrays": _HEXRAYS}
+payload = {"count": len(rows), "total": total, "by_section": by_section,
+           "functions": rows, "hexrays": _HEXRAYS}
 ''',
 
     "decompile": r'''
@@ -1322,6 +1337,15 @@ def evaluate(ev, mode, payload, run, out_file=None):
         ev.assert_nonempty(payload.get("functions"), "函数表非空")
         ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
         ev.cap(payload.get("total"), payload.get("count"))
+        # 段分解：单靠 total 会掩盖「某个可执行段基本没扫」。
+        # ACE-BASE.sys 的 .tvm0（3 MB 虚拟化保护段）实测 ghidra 279 / ida 417 /
+        # 交集 236，两边都报 truncated=false (2026-12-07)。
+        bs = payload.get("by_section") or {}
+        if bs:
+            # verdict 必须显式给：record() 缺省时按 "equal" 拿 dict 跟中文说明比，
+            # 恒假，会把整条 envelope 打成 fail。
+            ev.record("函数按段分布", bs, "by_section", verdict="pass")
+            ev.limit("by_section: %s" % json.dumps(bs, ensure_ascii=False))
 
     elif mode == "decompile":
         if payload.get("error"):

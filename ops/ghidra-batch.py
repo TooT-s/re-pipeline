@@ -232,16 +232,26 @@ def build_payload(mode, target, program, args):
         # `caps.total=3, truncated=false` —— 对这个 376 函数的 .so 来说
         # 是一句确定但错误的话。遍历函数表本身很便宜（不反编译），
         # 数完再切比猜一个 total 便宜得多。
+        mem = program.getMemory()
         for f in fm.getFunctions(True):
             name = f.getName()
             if rx and not rx.search(name or ""):
                 continue
+            entry = f.getEntryPoint()
             try:
                 size = f.getBody().getNumAddresses()
             except Exception:
                 size = None
-            rows.append({"ea": f.getEntryPoint().getOffset(), "name": name, "size": size})
+            block = mem.getBlock(entry)
+            rows.append({"ea": entry.getOffset(), "name": name, "size": size,
+                         # 段归属：2026-12-07 在 ACE-BASE.sys 上发现，PE 可以有
+                         # 非标准命名的可执行段（.tvm0 = 腾讯虚拟化保护段，3 MB）。
+                         # 那种段上 <total> 不具可比性：ghidra 认出 279 个、
+                         # ida 认出 417 个、交集仅 236，而两边都报 truncated=false。
+                         # 下游只读 total 会以为拿到了完整函数表。
+                         "section": (block.getName() if block is not None else None)})
         payload["total"] = len(rows)
+        payload["by_section"] = _count_by(rows, "section")
         if lim:
             rows = rows[:lim]
         payload["count"] = len(rows)
@@ -509,6 +519,23 @@ def _rx(args):
         return re.compile(pat)
     except Exception:
         return None
+
+
+def _count_by(rows, key):
+    """按某个字段计数 —— 用于把「函数总数」拆成「每个段多少」。
+
+    2026-12-07 加。动机是 ACE-BASE.sys 的 .tvm0（腾讯虚拟化保护段，3 MB）：
+    在那样的段上，不同引擎得到的函数数差异极大（ghidra 279 / ida 417 / 交集 236），
+    而两者都报 truncated=false。一个总数字会掩盖这个事实 ——
+    拆到段上，消费者立刻能看出「.tvm0 只认出 279 个」而不是「全程序 3348 个」。
+    """
+    if not rows:
+        return {}
+    out = {}
+    for r in rows:
+        k = r.get(key)
+        out[str(k)] = out.get(str(k), 0) + 1
+    return dict(sorted(out.items(), key=lambda x: -x[1]))
 
 
 def open_and_run(binary, mode, target, args, proj_dir):
@@ -1694,6 +1721,16 @@ def evaluate(ev, mode, payload, out_dir=None):
         # total=上游总量、count=本次返回 —— 两个数分开喂，caps.truncated
         # 才能被推导出来。之前只传 count，等于声称「上游就只有这么多」。
         ev.cap(payload.get("total"), payload.get("count"))
+        # 段分解：单靠 total 会掩盖「某个可执行段基本没扫」。
+        # ACE-BASE.sys 的 .tvm0（3 MB 虚拟化保护段）实测只认出 279 个函数，
+        # 换成 ida 是 417、交集 236 —— 两边都报 truncated=false。
+        bs = payload.get("by_section") or {}
+        if bs:
+            # verdict 必须显式给：record() 在缺省 verdict 时按 "equal" 拿
+            # observed(dict) 跟第三个参数(中文说明)比，恒假 —— 实测把整条
+            # envelope 打成 fail(2026-12-07)。这条是纯记录，不是断言。
+            ev.record("函数按段分布", bs, "by_section", verdict="pass")
+            ev.limit("by_section: %s" % json.dumps(bs, ensure_ascii=False))
 
     elif mode == "decompile":
         if payload.get("error"):
