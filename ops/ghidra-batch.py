@@ -226,6 +226,12 @@ def build_payload(mode, target, program, args):
         rows = []
         rx = _rx(args)
         lim = _limit(args)
+        # 先数全、再截断：2026-12-06 之前这里是「凑够 lim 就 break」，
+        # 于是驱动**根本不知道总数**，而 evaluate 又把 payload["count"]
+        # （= limit 之后的数）当成上游总量喂给 ev.cap()，信封就写
+        # `caps.total=3, truncated=false` —— 对这个 376 函数的 .so 来说
+        # 是一句确定但错误的话。遍历函数表本身很便宜（不反编译），
+        # 数完再切比猜一个 total 便宜得多。
         for f in fm.getFunctions(True):
             name = f.getName()
             if rx and not rx.search(name or ""):
@@ -235,8 +241,9 @@ def build_payload(mode, target, program, args):
             except Exception:
                 size = None
             rows.append({"ea": f.getEntryPoint().getOffset(), "name": name, "size": size})
-            if lim and len(rows) >= lim:
-                break
+        payload["total"] = len(rows)
+        if lim:
+            rows = rows[:lim]
         payload["count"] = len(rows)
         payload["functions"] = rows
         return payload
@@ -1630,7 +1637,9 @@ def evaluate(ev, mode, payload, out_dir=None):
     if mode == "funcs":
         ev.assert_nonempty(payload.get("functions"), "函数表非空")
         ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
-        ev.cap(payload.get("count"))
+        # total=上游总量、count=本次返回 —— 两个数分开喂，caps.truncated
+        # 才能被推导出来。之前只传 count，等于声称「上游就只有这么多」。
+        ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "decompile":
         if payload.get("error"):

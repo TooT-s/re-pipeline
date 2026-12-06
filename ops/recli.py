@@ -562,8 +562,9 @@ class Evidence(object):
         self.confidence = confidence
         self._assertions = []
         self._limitations = list(limitations or [])
-        self._total = None
-        self._truncated = False
+        self._total = None          # 上游一共有几条记录；None = 未知
+        self._returned = None       # 本次实际返回几条记录；None = 驱动未报
+        self._truncated = None      # 是否截断；None = 未知（**不是** False）
         # 计时与阶段标记：没有它们，「后端跑了 300 s 才超时」和「后端立刻崩了」
         # 在信封里长得一模一样（2026-12-06 实测 capa 超时被报成 duration 0）。
         self._t0 = time.time()
@@ -873,12 +874,43 @@ class Evidence(object):
 
     # ── caps / limitations ────────────────────────────────────────────
 
-    def cap(self, total):
-        """登记"我返回了几条 / 上游一共几条"。total=None 表示未知(不是 0)。"""
+    def cap(self, total, returned=None):
+        """登记「上游一共几条」与「本次返回几条」。
+
+        两个数必须分开记 —— 2026-12-06 之前这里只收 total，而各驱动普遍把
+        **本次返回条数**（payload["count"]，即 limit 之后的数）传进来，于是
+        caps.total 系统性地把 unknown 伪装成 known：
+
+            ghidra funcs --limit 3  ->  caps.total=3, truncated=false, verdict=pass
+            而这个 .so 实际有 376 个函数
+
+        消费者读到「这个二进制有 3 个函数」—— 一句确定但错误的话。这比
+        unknown 更坏：unknown 会让人去查，假信息不会。
+
+        truncated 由两个数推导，不再依赖调用方记得去调 truncated()：
+        全仓 ev.truncated() 曾有 0 个调用点，于是 caps.truncated 恒为 false，
+        截断在这套信封里**不可表达**。
+        """
         self._total = total
+        if returned is not None:
+            self._returned = returned
+        self._derive_truncated()
+
+    def _derive_truncated(self):
+        """能确定就确定，不能确定就留 None —— 绝不默认 False。"""
+        if self._truncated is not None:
+            return
+        if self._total is None or self._returned is None:
+            return
+        try:
+            self._truncated = int(self._returned) < int(self._total)
+        except (TypeError, ValueError):
+            return
 
     def truncated(self, flag=True):
+        """显式登记截断；不给参数即 True。"""
         self._truncated = bool(flag)
+
 
     def limit(self, text):
         self._limitations.append(text)
@@ -922,9 +954,14 @@ class Evidence(object):
             "confidence": self.confidence,
             "authority": self.authority,
             "caps": {
-                "returned": len(self._assertions),
-                "total": self._total,          # null = 未知
-                "truncated": self._truncated,
+                # returned 是**记录**条数，不是断言条数。两者曾共用这个名字：
+                # 本文件填 len(assertions)，而 revidence.ps1 的 total 也是
+                # 断言数，于是 "returned(断言) vs total(记录)" 被并排放着，
+                # 任何"是否截断"的推导都不成立。断言数单独报在下面。
+                "returned": self._returned,     # null = 驱动未报
+                "total": self._total,           # null = 未知
+                "truncated": self._truncated,   # null = 未知（不是 False）
+                "assertions": len(self._assertions),
             },
             "limitations": self._limitations,
             "assertions": self._assertions,

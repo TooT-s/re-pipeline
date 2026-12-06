@@ -391,6 +391,8 @@ def _funcs(db, args, target):
         return {"count": 1, "functions": [row], "single": True, "ok": True}
 
     rx, lim = _filter(args), _limit(args)
+    # 先数全、再截断（同 ghidra-batch.py 的理由）：凑够 lim 就 break 会让
+    # 驱动不知道总数，而信封仍会声称一个 total —— 那是假信息，不是 unknown。
     for fa in db.functions.get_all():
         nm = str(getattr(fa, "name", ""))
         if rx is not None and not rx.search(nm):
@@ -402,10 +404,11 @@ def _funcs(db, args, target):
         except Exception:
             rec["size"] = None
         rows.append(rec)
-        if lim and len(rows) >= lim:
-            break
+    total = len(rows)
+    if lim:
+        rows = rows[:lim]
     return {"count": len(rows), "functions": rows, "single": False,
-            "total": None, "ok": True}
+            "total": total, "ok": True}
 
 
 def _disasm(db, args, target):
@@ -1533,6 +1536,7 @@ def evaluate(ev, mode, payload, out_dir=None):
     elif mode == "funcs":
         ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
         ev.assert_nonempty(payload.get("functions"), "函数表非空")
+        ev.cap(payload.get("total"), payload.get("count"))
         if payload.get("single"):
             f0 = (payload.get("functions") or [{}])[0]
             ev.assert_nonempty(f0.get("name"), "函数名非空")

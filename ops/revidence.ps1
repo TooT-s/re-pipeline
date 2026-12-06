@@ -185,9 +185,15 @@ function New-Envelope {
     confidence    = if ($caseObj.confidence) { $caseObj.confidence } else { $Confidence }
     authority     = if ($caseObj.authority) { $caseObj.authority } else { $Authority }
     caps          = [pscustomobject]@{
-      returned  = @($assertionResults).Count
-      total     = $caseObj.total_assertions      # null = 未知,不是 0
-      truncated = [bool]$caseObj.truncated
+      # returned/total 量的都是**记录**条数，与 ops/recli.py 的 caps 同义。
+      # 2026-12-06 之前这里 returned 与 total 都是**断言**条数，而 Python 侧
+      # returned 是断言数、total 是记录数 —— 两份参考实现让同一个字段名指向
+      # 两个量，于是 "returned(断言) vs total(记录)" 被并排放着，
+      # 任何「是否截断」的推导都不成立。断言数单独报 assertions。
+      returned  = $caseObj.returned              # null = 未报
+      total     = $caseObj.total                 # null = 未知,不是 0
+      truncated = if ($null -ne $caseObj.truncated) { [bool]$caseObj.truncated } else { $null }
+      assertions = @($assertionResults).Count
     }
     limitations   = @($caseObj.limitations)
     assertions    = $assertionResults

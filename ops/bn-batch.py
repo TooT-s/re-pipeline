@@ -508,14 +508,18 @@ def build_payload(bn, bv, mode, target, args):
     if mode == "funcs":
         rows = []
         rx, lim = _rx(args), _limit(args)
+        # 先数全、再截断（同 ghidra-batch.py 的理由）：凑够 lim 就 break 会让
+        # 驱动不知道总数，而信封仍会声称一个 total —— 那是假信息，不是 unknown。
         for f in bv.functions:
             if rx and not rx.search(f.name or ""):
                 continue
             rows.append({"ea": f.start, "name": f.name,
                          "size": (f.total_bytes if hasattr(f, "total_bytes") else None),
                          "basic_blocks": len(list(f.basic_blocks))})
-            if lim and len(rows) >= lim:
-                break
+        total = len(rows)
+        if lim:
+            rows = rows[:lim]
+        payload["total"] = total
         payload["count"] = len(rows)
         payload["functions"] = rows
         return payload
@@ -2456,7 +2460,9 @@ def evaluate(ev, mode, payload, out_dir=None):
     elif mode == "funcs":
         ev.assert_nonempty(payload.get("functions"), "函数表非空")
         ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
-        ev.cap(payload.get("count"))
+        # total=上游总量、count=本次返回 —— 两个数分开喂，caps.truncated
+        # 才能被推导出来。之前只传 count，等于声称「上游就只有这么多」。
+        ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "decompile":
         if payload.get("error"):
