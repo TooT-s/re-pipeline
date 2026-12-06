@@ -766,19 +766,38 @@ def _argv_for(name, verb, args):
             raise ValueError("%s does not take %r; accepted: %s"
                              % (name, key, ", ".join(sorted(allowed_keys)) or "(none)"))
 
+    # ── 默认打开证据信封 ────────────────────────────────────────────────
+    #
+    # 2026-12-06 实测：`cli_backends.py call cli-triage die '{...}'` 返回
+    # `verdict: None`，而同一个驱动直调时明明给了 `verdict=pass`。
+    # 原因是 `--envelope` 只有调用方显式传 `envelope: true` 才发，所以
+    # 聚合器默认拿到的是**裸 payload** —— 里面有 filetype、有 counts，
+    # 就是没有 verdict。
+    #
+    # 这个缺口比它看起来严重：聚合器存在的全部意义就是「把 N 个子工具的输出
+    # 归一成同一个判据」。默认拿不到判据，等于调用方必须自己知道每个驱动
+    # 有没有信封、字段长什么样 —— 那就退化成拼命令行了。
+    #
+    # 所以改成：驱动支持 `--envelope` 且调用方**没有显式否决**时就默认发。
+    # 否决方式是把 `envelope` 传成 False（不是不传），这样「我要裸 payload」
+    # 仍然可表达，但必须是主动的选择。
+    eff = dict(args)
+    if "--envelope" in dict(allowed) and "envelope" not in eff:
+        eff["envelope"] = True
+
     for flag, kind in allowed:
         key = flag.lstrip("-").replace("-", "_")
         # `--script-arg` 由下面的 needs_script 段统一发(那里支持 list 形态),
         # 通用循环必须跳过它, 否则会发两次(实测 `script x.exe p.py --script-arg a --script-arg a`)。
         if flag == "--script-arg":
             continue
-        if key not in args or args[key] is None or args[key] == "":
+        if key not in eff or eff[key] is None or eff[key] == "":
             continue
         # `0` 是合法值(--limit 0 / --min-size 0),旧实现用
         # `in (None, "", False)` 会把它当未设置吞掉(审计 F-05)。
-        if kind == "flag" and not args[key]:
+        if kind == "flag" and not eff[key]:
             continue
-        val = args[key]
+        val = eff[key]
         if kind == "flag":
             argv.append(flag)
         else:
