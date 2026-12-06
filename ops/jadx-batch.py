@@ -268,8 +268,9 @@ def cmd_semantic(jadx, jadx_path, args, ev):
         else:
             ev.assert_count(payload.get("chars"), 20, "方法源码 >= 20 字符")
     elif args.mode == "packages":
-        ev.assert_count(payload.get("package_count"), 1, "包数 >= 1")
-        ev.cap(payload.get("package_count"))
+        ev.assert_count(payload.get("package_total") or payload.get("package_count"),
+                        1, "包数 >= 1")
+        ev.cap(payload.get("package_total"), payload.get("returned"))
     else:
         _judge_gap_mode(args.mode, payload, ev)
     return payload
@@ -293,7 +294,7 @@ def _judge_gap_mode(mode, payload, ev):
         ev.assert_eq((payload.get("content") or "").lstrip().startswith("<"),
                      True, "manifest 以 XML 起始")
     elif mode == "components":
-        ev.cap(payload.get("component_total"))
+        ev.cap(payload.get("component_total"), payload.get("returned"))
         ev.assert_note("导出组件数", payload.get("exported_total"))
         # 组件总数为 0 是合法结论（某些 APK 只声明 activity-alias）；
         # 但既然解析成功，就必须能说出类型。

@@ -115,6 +115,40 @@ check("A4 app-classes returned 等于实际返回条数",
       ac.get("returned") == len(ap.get("classes") or []),
       "returned=%r len=%r" % (ac.get("returned"), len(ap.get("classes") or [])))
 
+# ---- components / packages: limit 必须真的生效 ----
+APK2 = os.path.join(ROOT, "corpus", "android", "cat.pantsu.nyaapantsu_3.apk")
+fullc = call("components", {"binary": APK2})
+fullc_n = payload_of(fullc).get("component_total")
+check("前置: components 有多个组件", bool(fullc_n and fullc_n > 2),
+      "component_total=%r" % fullc_n)
+
+limc = call("components", {"binary": APK2, "limit": 2})
+cc, cp = caps_of(limc), payload_of(limc)
+check("C1 components 截断时 returned 有值", cc.get("returned") is not None,
+      "returned=%r" % (cc.get("returned"),))
+check("C2 components truncated 为 True", cc.get("truncated") is True,
+      "truncated=%r" % (cc.get("truncated"),))
+check("C3 components total 是真值且不等于返回数",
+      cc.get("total") == fullc_n and cc.get("total") != len(cp.get("components") or []),
+      "total=%r 真值=%r len=%r" % (cc.get("total"), fullc_n,
+                                   len(cp.get("components") or [])))
+
+APK3 = os.path.join(ROOT, "corpus", "android", "app.tice.TICE.production_38.apk")
+fullp = call("packages", {"binary": APK3})
+fullp_n = payload_of(fullp).get("package_total")
+check("前置: packages 有多个包", bool(fullp_n and fullp_n > 10),
+      "package_total=%r" % fullp_n)
+
+limp = call("packages", {"binary": APK3, "limit": 3})
+pc, pp = caps_of(limp), payload_of(limp)
+check("P1 packages 真的按 limit 截断（不是静默忽略）",
+      len(pp.get("packages") or []) == 3,
+      "len=%r" % len(pp.get("packages") or []))
+check("P2 packages 截断时 total 是真值", pc.get("total") == fullp_n,
+      "total=%r 真值=%r" % (pc.get("total"), fullp_n))
+check("P3 packages truncated 为 True", pc.get("truncated") is True,
+      "truncated=%r" % (pc.get("truncated"),))
+
 print("\n".join(DETAIL))
 print("\n%d/%d passed, %d failed" % (PASS, PASS + FAIL, FAIL))
 sys.exit(0 if FAIL == 0 else 1)
