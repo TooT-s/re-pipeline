@@ -366,11 +366,117 @@ not_applicable —— 那才是「证明不存在」。
 
 ---
 
-## 8. 待办（2026-12-06 更新）
+## 8. `hunt` 命中判据（2026-12-07 已修，两个独立缺陷）
 
-- `hunt` 命中判据加「换 seed 跑两遍」的可复现性检验（零成本阳性对照）。
-  目前 138 库误报率 100%，唯一 hit 来自 `mersenne_twister_engine`。
+第 4 节说误报率 100%，第 8 节待办①建议「换 seed 跑两遍」。**那条建议是错的**，
+实测否掉了；真正的缺陷有两个，且方向相反。
+
+### 8.1 「换 seed 跑两遍」不成立（建议被实测否掉）
+
+同一函数跑两次，`strs` 完全相同：
+
+```
+run1 hits=2 strs=['F^"4']      run2 hits=2 strs=['F^"4']
+```
+
+unicorn 是确定性的，随机字节也是确定性的。换 seed 只会换掉一批确定性字节，
+不会让它们变得「不一致」。可复现性检验对**确定性模拟器**没有区分力。
+
+### 8.2 缺陷一：命中判据 = `strs 非空`（误报）
+
+`ops/uc-batch.py` 原文一行 `hits = [x for x in results if x.get("strs")]`。
+`printable_runs` 的 `minlen=4`，按可打印字节占比 0.375 算单次概率 1.98e-2 ——
+每 1 MB 检视字节期望约 7400 个假阳性。`std::mt19937` 的 `'F^"4'` 就是这么来的。
+
+修法：复用已被压测校准的 `_sturb_score`（金标准 7/7），不新造阈值。
+`'F^"4'` 得 0 分，`libc.so` / `SELECT password FROM users` / `android/content/pm`
+都得 3 分，真串与噪声在这个判据上不重叠。
+
+新增 `--hunt-min-score`（默认 3）与 `--hunt-min-str-len`（默认 4）。
+**长度门槛必须独立**：第一版复用了 `--min-len`（sturb 的语义，默认 12），
+于是 `--hunt-min-score 0` 也看不到 4 字节串 —— 静默遮蔽证据。
+两个动词各有各的长度语义。
+
+### 8.3 缺陷二：逐字节写入的明文永远收不到（漏报，更严重）
+
+这个比误报更根本，是造阳性对照时才暴露的。
+
+`on_write`（`ops/uc_batch_lib.py`）每次 store 只做
+`mem_read(address, size)` + `printable_runs(raw, minlen=4)`。而 `strb` 是
+**逐字节**写，`size=1` 永远小于 4 —— 一个字节一个字节拼出来的明文根本收不到。
+逐字节 `strb` 正是 sturb 混淆的形态（`ops/uc_batch_lib.py:951-957` 的注释自己写了）。
+
+实测人造阳性对照（33 次 `strb` 拼出 `https://api.example.com/v1/secret`）：
+```
+修复前  insn=103  wc=33  strings=[]          ← 函数执行了, 明文在内存里, 一个字没收到
+修复后  insn=103  wc=33  strings=['https://api.example.com/v1/secret']
+        strings_from_runs=1
+```
+
+修法：`on_write` 记录所有 `size<=4` 的写入区间，跑完合并成连续区间后整体重读
+（单区间封顶 4 KB，避免散乱写入把整个地址空间读一遍）。
+
+**两个缺陷方向相反**：判据太松（什么噪声都收）掩盖了收集太窄（真串收不到）。
+修判据的时候不会发现收集的洞，因为收不到串时 `strs` 是空的、`hits` 自然也是空的 ——
+只有人造一个「已知一定有明文」的样本才能逼出来。
+
+### 8.4 阳性对照：手工构造 arm64 ELF
+
+本机没有 NDK / 交叉编译器（`clang` 不在 PATH，`android-sdk` 里也没有），
+所以 `tmp/make_hunt_positive.py` 直接用 `struct` 拼一个最小 ELF64 aarch64 共享对象：
+
+- `.text` @ `0x1000`，103 条指令
+- 函数 `payload_decrypt`：`sub sp, sp, #256` 腾出可写空间，然后每字节
+  `movz w10, #密文` / `eor w10, w10, w13` / `strb w10, [sp, #i]`，最后 `ret`
+- 密文 = `https://api.example.com/v1/secret` 逐字节 XOR `0x5A`
+- 输出缓冲用 SP 相对寻址，不依赖任何绝对地址（`emulate` 已把 SP 设到可写页）
+
+用 `movz`/`strb` 展开立即数而不是从 `.rodata` 读，是**故意的**：那正是
+sturb 混淆的形态，也正是缺陷二藏身的地方。
+
+ELF 结构上踩过三个坑（都会让 pyelftools 直接抛异常，不是静默错误）：
+1. `.symtab` 的 `sh_link` 必须指向一个 `SHT_STRTAB` 节，指 0 会报
+   `SHT_SYMTAB section points at section 0 of type SHT_NULL, expected SHT_STRTAB`
+2. 必须有第 5 个节描述 `.strtab` 本体（否则 `sh_link=4` 越界）
+3. `e_shstrndx` 必须是 `.shstrtab` 在节表里的**索引**（第 2 项），不是 3
+
+### 8.5 全库复测结果
+
+```
+样本 138 个 / 35.0s / scanned 合计 34017
+命中文件数 1, 命中函数数 1
+   app.tice.TICE.production__libsodium.so  crypto_core_salsa20
+   score=3  strs=['expand 32-byte kQs']
+被拒的函数 31, 涉及 64 个唯一串, 分数分布 {"0": 64}
+```
+
+- 唯一命中是 `expand 32-byte k`（Salsa20 的 sigma 常量），**不是误报** ——
+  真实的协议常量，出现在 libsodium 里完全合理。旧判据漏掉它（收不到逐字节串），
+  新判据抓到并正确判为 3 分。
+- 被拒的 64 个唯一串**全部 0 分** —— 拒的都是噪声。
+- `'7?NF'` 这类 4 字节噪声曾和真串一起躺在 `hits[].strs` 里稀释证据，
+  已改为只保留通过判据的串（完整原始列表仍在 `results[].strs`，
+  判据拒绝不等于掩盖）。
+
+### 8.6 gate 与阴性对照
+
+`tmp/gate_hunt_hit_criteria.py` **13/13**，阴性对照（把旧一行判据贴回）**12/13**。
+四条判据里最关键的是 **N2「拒绝 ≠ 掩盖」**：`hits == 0` 的同时
+`results[].strs` 必须仍有原始串。只测 N1 的话，「把 hunt 改成永远不命中」也能全绿。
+
+**P2 是判据自洽检验**：`--hunt-min-score 0` 时必须能重新接受噪声串 ——
+证明拒绝确实来自这个阈值，而不是来自某个「反正永远是 0」的死路径。
+第一版这条就 FAIL 了（`hit_count=0` always），由此发现 `--min-len` 复用的坑。
+
+---
+
+## 9. 待办（2026-12-07 更新）
+
 - `sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默 `funcs=0/n=0`，需按
   空符号表 / 过滤为空两种情况分别 `assert_not_applicable` / `assert_unknown`。
 - 60 个 APK 的 dex/Java 侧还没有压测（jadx / JEB）。
 - 5 个 PE 只跑了 `die`，`capa`/`floss`/`yara`/`goresym` 尚未跑。
+  （`capa` 在 ACE-Base64.dll 上 vivisect 后端必崩 0xC0000409，3 次重试后
+  `verdict=partial`，驱动诚实报 unknown，这是正确行为。）
+- `hunt` 的 `results[].strs` 与 `hits[].strs` 现在语义不同（前者全量、后者过判据），
+  下游若只看 `results` 会重新看到噪声 —— 文档已注明，无代码强制。

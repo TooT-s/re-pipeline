@@ -716,6 +716,7 @@ def emulate(e, addr, args, max_insn, trace_cap=0, extra_maps=None,
            "trace": [], "strings": [], "returned": False}
     live = set()
     wcount = [0]
+    written = []          # [(addr, size)] —— 所有写入，用来在跑完后合成区间重读
     spin = {"last": None, "same": 0, "max_same": 0}
     uc = build_uc(e, max_insn, trace_cap)
     for mm in (extra_maps or []):
@@ -835,6 +836,18 @@ def emulate(e, addr, args, max_insn, trace_cap=0, extra_maps=None,
                     live.add(run)
         except Exception:
             pass
+        # 逐字节写（strb / strb imm）每次 size=1，上面的 printable_runs
+        # 用 minlen=4 永远不命中 —— 于是"一个字节一个字节拼出来的明文"
+        # **根本收不到**。这正是 sturb 混淆的形态（见下面 951-957 的注释）。
+        #
+        # 实测 tmp/hunt_positive.so（人造阳性对照：33 次 strb 拼出
+        # "https://api.example.com/v1/secret"）：wc=33，每次 n=1，
+        # strings=[] —— 函数明明执行了，明文就在内存里，却一个字没收到。
+        #
+        # 修法：记录写入过的字节区间，跑完统一重读。合成后的连续区间
+        # 才是"这个函数写出去的东西"，而不是每一次 store 的瞬时快照。
+        if size <= 4:
+            written.append((address, size))
         if len(res["writes"]) < max_writes:
             try:
                 raw = bytes(bytearray(uc_.mem_read(address, size)))
@@ -933,6 +946,33 @@ def emulate(e, addr, args, max_insn, trace_cap=0, extra_maps=None,
             if s not in seen:
                 seen.add(s)
                 res["strings"].append(s)
+
+    # ── 逐字节写入的合成重读 ────────────────────────────────────────
+    # 上面两条路都只看单次 store 的字节，对 `strb wN, [xM, #k]` 拼串无效
+    # （size=1 < minlen=4）。这里把写入地址合并成连续区间，跑完后整体重读。
+    # 实测人造阳性对照 33 次 strb：修复前 strings=[]，修复后能整条还原。
+    if written:
+        ranges = []
+        for a, n in sorted(written):
+            if ranges and a <= ranges[-1][1]:
+                ranges[-1][1] = max(ranges[-1][1], a + n)
+            else:
+                ranges.append([a, a + n])
+        synth = []
+        for lo, hi in ranges:
+            # 单区间封顶 4 KB：一段散乱写入不该把整个地址空间读一遍
+            hi = min(hi, lo + 4096)
+            try:
+                raw = bytes(bytearray(uc.mem_read(lo, hi - lo)))
+            except Exception:
+                continue
+            for s in printable_runs(raw):
+                if s not in seen:
+                    seen.add(s)
+                    synth.append(s)
+        if synth:
+            res["strings"].extend(synth)
+            res["strings_from_runs"] = len(synth)
     res.pop("_seedblob", None)
     # 解绑 hook：unicorn 在 C 侧保存回调引用，不显式 hook_del 的话
     # 每个 emulate() 都会在进程里留下一个 Uc 的句柄链。

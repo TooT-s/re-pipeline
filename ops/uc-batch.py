@@ -14,7 +14,7 @@ from recli import (  # noqa: E402
 from uc_batch_lib import (  # noqa: E402
     Elf, emulate, printable_runs, fmt_addr, align_down, align_up,
     SCRATCH, STACK_BASE, STACK_SIZE, PAGE, Cs, ELFFile,
-    CS_ARCH_ARM64, CS_MODE_ARM, sturb_scan)
+    CS_ARCH_ARM64, CS_MODE_ARM, sturb_scan, _sturb_score)
 
 
 def _ensure_parent(path):
@@ -400,7 +400,58 @@ def cmd_hunt(e, args, ev):
             "strs": strs[:10],
         })
 
-    hits = [x for x in results if x.get("strs")]
+    # ── 命中判据 ────────────────────────────────────────────────────
+    #
+    # 原来是 `hits = [x for x in results if x.get("strs")]` —— 只要解出过
+    # 一串可打印字节就算「藏着明文」。真实样本证明这个判据的误报率是 100%:
+    #
+    #   de.php_tech.piggybudget__libgnustl_shared.so
+    #   _ZNSt23mersenne_twister_engineImLm32ELm624ELm397... (std::mt19937)
+    #   -> strs=['F^"4']
+    #
+    # 一个伪随机数发生器被报成「藏着明文」, 检出的是随机字节恰好落在可打印
+    # 区间。按可打印字节占比 0.375 算, minlen=4 时单次概率 1.98e-2 ——
+    # 每 1 MB 检视字节期望 ~7400 个假阳性。所以 `strs` 非空**根本不能**当命中判据。
+    #
+    # 现在的判据分两步, 都来自已经被压测校准过的 _sturb_score
+    # (那套判据在 libsaasCorePlayer.so 的金标准上 7/7, 全库误报 1 个唯一串):
+    #
+    #   1. 长度门槛: 太短的串没有语言信息, 无法判定, 不当命中。
+    #   2. 语言结构: _sturb_score >= min_score (词表 / URL 方案 / 语言结构三选一)。
+    #
+    # 实测 'F^"4' -> 0 分, 而 'https://api.example.com' -> 5, 'libc.so' -> 3,
+    # 'SELECT password FROM users' -> 3。误报串和真串在这个判据上不重叠。
+    #
+    # 注意「换 seed 跑两遍」那条建议**不成立**: 实测同一函数两次运行的
+    # strs 完全相同 —— unicorn 是确定性的, 随机字节也是确定性的,
+    # 换 seed 只会换掉一批确定性字节, 不会让它们变得「不一致」。
+    # 报告第 4 节建议 #2 已被这条实测否掉。
+    def _hit_score(x):
+        return max([_sturb_score(s) for s in (x.get("strs") or [])] or [0])
+
+    scored_hits = []
+    for x in results:
+        strs = x.get("strs") or []
+        if not strs:
+            continue
+        # 长度门槛用 hunt 自己的 --hunt-min-str-len, **不能**复用 --min-len:
+        # --min-len 的语义是「sturb 还原串最小长度」, 默认 12, 而 hunt 解出的
+        # 串普遍更短(libc.so / oss://x 这类)。复用会让 --hunt-min-score 0 也
+        # 看不到短串 —— 实测就是这个坑: min-score=0 时 hit_count 仍是 0,
+        # 静默遮蔽了证据。两个动词各有各的长度语义。
+        kept = [s for s in strs if len(s) >= args.hunt_min_str_len]
+        if not kept:
+            continue
+        best = max(_sturb_score(s) for s in kept)
+        # 只留住通过判据的串 —— 否则命中的 strs 里会混进同函数的噪声串
+        # (实测 libsodium 的 crypto_core_salsa20: 真串 'expand 32-byte kQs'
+        #  旁边躺着 4 字节噪声 '7?NF', 一起留在 hits 里会稀释证据)。
+        # 完整原始列表仍在 results[].strs 里, 判据拒绝不等于掩盖。
+        good_strs = [s for s in kept if _sturb_score(s) >= args.hunt_min_score]
+        if best >= args.hunt_min_score:
+            x = dict(x, strs=good_strs, score=best)
+            scored_hits.append(x)
+    hits = scored_hits
     out = {"verb": "hunt", "elf": e.path, "machine": e.machine,
            "eh": bool(args.eh), "eh_total": len(e._eh or []),
            "candidates": len(cands), "scanned": len(scored),
@@ -647,6 +698,14 @@ def main():
                     help="hunt: 静态排序依据（xor 密度 / 循环强度 / 立即数密度）")
     ap.add_argument("--hunt-min-insn", type=int, default=30,
                     help="hunt: 少于该指令数的函数视为碎片跳过")
+    ap.add_argument("--hunt-min-score", dest="hunt_min_score", type=int, default=3,
+                    help="hunt: 命中串的语言结构阈值（_sturb_score，词表/URL/语言结构"
+                         "三选一；'F^\"4' 得 0，'libc.so' 得 3）。默认 3 与 "
+                         "--sturb-min-score 同档。")
+    ap.add_argument("--hunt-min-str-len", dest="hunt_min_str_len", type=int,
+                    default=4,
+                    help="hunt: 参与判据的串最小长度（默认 4，与 printable_runs 的"
+                         "默认一致；**不要**复用 --min-len，那是 sturb 的语义）")
     ap.add_argument("--hunt-max-scan", type=int, default=4000,
                     help="hunt: 每个函数最多反汇编多少条用于打分")
     ap.add_argument("--hunt-max-bytes", type=int, default=65536,
