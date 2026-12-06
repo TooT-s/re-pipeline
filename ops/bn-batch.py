@@ -2023,21 +2023,24 @@ def build_payload(bn, bv, mode, target, args):
                     "size": (c.total_bytes if hasattr(c, "total_bytes") else None)}
 
         if mode == "callers":
-            rows = [_fn_row(c) for c in func.callers]
-            if lim:
-                rows = rows[:lim]
+            all_rows = [_fn_row(c) for c in func.callers]
+            rows = all_rows[:lim] if lim else all_rows
             payload["target_ea"] = func.start
             payload["target_name"] = func.name
+            # 全量数与被截断的数必须分开记 —— 否则 caps 会把 min(limit, real)
+            # 当成「上游一共就这么多」。实测 __cxa_get_globals_fast 真实 7 个
+            # 调用者, --limit 2 时 caps.total 曾报 2（一句确定的假话）。
+            payload["caller_total"] = len(all_rows)
             payload["count"] = len(rows)
             payload["callers"] = rows
             return payload
 
         if mode == "callees":
-            rows = [_fn_row(c) for c in func.callees]
-            if lim:
-                rows = rows[:lim]
+            all_rows = [_fn_row(c) for c in func.callees]
+            rows = all_rows[:lim] if lim else all_rows
             payload["target_ea"] = func.start
             payload["target_name"] = func.name
+            payload["callee_total"] = len(all_rows)
             payload["count"] = len(rows)
             payload["callees"] = rows
             return payload
@@ -2062,8 +2065,10 @@ def build_payload(bn, bv, mode, target, args):
 
         limit_msg = None
         to_rows = []
+        to_total = 0
         try:
             raw_to = list(bv.get_code_refs(func.start))
+            to_total = len(raw_to)
             if lim:
                 raw_to = raw_to[:lim]
             to_rows = [_ref_row(r) for r in raw_to]
@@ -2072,8 +2077,10 @@ def build_payload(bn, bv, mode, target, args):
             limit_msg["code_refs_to"] = repr(exc)[:200]
 
         from_rows = []
+        from_total = 0
         try:
             raw_from = list(bv.get_code_refs_from(func.start))
+            from_total = len(raw_from)
             if lim:
                 raw_from = raw_from[:lim]
             for ea in raw_from:
@@ -2091,8 +2098,10 @@ def build_payload(bn, bv, mode, target, args):
             payload.setdefault("errors", {})["code_refs_from"] = repr(exc)[:200]
 
         data_to = []
+        data_total = 0
         try:
             raw_d = list(bv.get_data_refs(func.start))
+            data_total = len(raw_d)
             if lim:
                 raw_d = raw_d[:lim]
             data_to = [int(d) if isinstance(d, int) else d for d in raw_d]
@@ -2102,11 +2111,16 @@ def build_payload(bn, bv, mode, target, args):
         payload.update({
             "target_ea": func.start,
             "target_name": func.name,
+            # *_count 是**本次返回**条数(受 limit 影响); *_total 是上游真实条数。
+            # 旧版只有前者, caps 只能拿它当"上游一共这么多" —— 一句确定的假话。
             "code_refs_to_count": len(to_rows),
+            "code_refs_to_total": to_total,
             "code_refs_to": to_rows,
             "code_refs_from_count": len(from_rows),
+            "code_refs_from_total": from_total,
             "code_refs_from": from_rows,
             "data_refs_to_count": len(data_to),
+            "data_refs_to_total": data_total,
             "data_refs_to": data_to,
             "caller_count": len(list(func.callers)),
             "callee_count": len(list(func.callees)),
@@ -2529,30 +2543,62 @@ def evaluate(ev, mode, payload, out_dir=None):
         if mode == "callers":
             ev.assert_nonempty(payload.get("callers"), "调用者表非空")
             ev.assert_count(payload.get("count"), 1, "调用者数 >= 1")
-            ev.cap(payload.get("count"))
+            # 双参: caller_total 是全量, count 是本次返回。只喂 count 会让
+            # caps.total 报出 min(limit, real) —— 一句确定的假话。
+            ev.cap(payload.get("caller_total"), payload.get("count"))
         elif mode == "callees":
             # 叶子函数(如 memset)合法地有 0 个被调用者 —— 不能据此判 fail。
             # 判据改成「表存在且类型正确」,再记录数值供人判断。
             ev.assert_eq(isinstance(payload.get("callees"), list), True,
                          "被调用者表存在")
             ev.assert_note("被调用者数", payload.get("count"))
+            if payload.get("callee_total") is not None:
+                ev.cap(payload.get("callee_total"), payload.get("count"))
         else:
-            tot = (payload.get("code_refs_to_count") or 0) + \
-                  (payload.get("code_refs_from_count") or 0) + \
-                  (payload.get("data_refs_to_count") or 0)
+            tot = (payload.get("code_refs_to_total") or
+                   payload.get("code_refs_to_count") or 0) + \
+                  (payload.get("code_refs_from_total") or
+                   payload.get("code_refs_from_count") or 0) + \
+                  (payload.get("data_refs_to_total") or
+                   payload.get("data_refs_to_count") or 0)
             ev.assert_note("引用总数(进+出+数据)", tot)
             # 交叉校验: 调用者属性非零时, 进入向的 code_refs 不该是 0。
+            # 用 **_total** 而不是 **_count** —— 后者受 limit 影响, 会被截断成 1
+            # 从而掩盖真正的"图完全没建起来"(那才是这个判据要抓的东西)。
             cc = payload.get("caller_count") or 0
-            got = payload.get("code_refs_to_count") or 0
+            got = (payload.get("code_refs_to_total")
+                   if payload.get("code_refs_to_total") is not None
+                   else payload.get("code_refs_to_count") or 0)
             ev.record("调用者 vs 进入向引用", "%d callers / %d refs" % (cc, got),
                       "refs>0 when callers>0",
                       verdict=("fail" if cc > 0 and got == 0 else "pass"))
             # 出向同理: 有被调用者却没有一条出向引用 = 出向图缺失。
             ce = payload.get("callee_count") or 0
-            gout = payload.get("code_refs_from_count") or 0
+            gout = (payload.get("code_refs_from_total")
+                    if payload.get("code_refs_from_total") is not None
+                    else payload.get("code_refs_from_count") or 0)
             ev.record("被调用者 vs 出向引用", "%d callees / %d refs" % (ce, gout),
                       "refs>0 when callees>0",
                       verdict=("fail" if ce > 0 and gout == 0 else "pass"))
+            # xrefs 分支此前**完全没有 ev.cap** —— caps 四个字段全是 None。
+            # 那让调用方无法判断"这些引用是完整的还是被 --limit 截过"。
+            # 现在把三个子查询的 (上游总数, 本次返回数) 各自登记, 再给一个汇总:
+            # total 取三者之和, returned 也取三者之和, truncated 由总和推导
+            # （三个子查询同时被同一个 lim 截断, 所以总和层面的判断是准确的）。
+            for label, tk, ck in (
+                    ("进入向引用", "code_refs_to_total", "code_refs_to_count"),
+                    ("出向引用", "code_refs_from_total", "code_refs_from_count"),
+                    ("数据引用", "data_refs_to_total", "data_refs_to_count")):
+                t, c = payload.get(tk), payload.get(ck)
+                if t is not None and c is not None and t != c:
+                    ev.assert_note("%s被截断" % label, "%d/%d" % (c, t))
+            sum_total = (payload.get("code_refs_to_total") or 0) + \
+                        (payload.get("code_refs_from_total") or 0) + \
+                        (payload.get("data_refs_to_total") or 0)
+            sum_got = (payload.get("code_refs_to_count") or 0) + \
+                      (payload.get("code_refs_from_count") or 0) + \
+                      (payload.get("data_refs_to_count") or 0)
+            ev.cap(sum_total, sum_got)
             for k, v in (payload.get("errors") or {}).items():
                 ev.assert_unknown("引用子查询 %s" % k, v)
 
