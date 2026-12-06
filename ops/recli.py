@@ -250,11 +250,23 @@ def _kill_tree(proc, grace=2.0):
         except Exception:                                     # noqa: BLE001
             alive.append(p)
 
-    # 3) 后兵：kill。注意把**所有**被 terminate 过的进程都记进 killed ——
-    # 只记"terminate 没杀掉、又 kill 一次"的那批，会让一次成功的整树回收
-    # 在证据里显示成 killed=[]（2026-12-06 实测 capa 超时就撞上这个：
-    # 整棵树都收干净了，payload 却报 killed_pids=[]）。
+    # 3) 后兵：kill。
+    #
+    # 记录规则：**凡是被我们 terminate 过的进程都记进 killed**，不管它自己
+    # 后来是乖乖退出还是需要再 kill 一次。
+    #
+    # 这里踩过两次，都是"证据说了假话"的同一类：
+    #   · 第一版只记 `terminate()` 之后仍然活着、又 `kill()` 一次的那批 ——
+    #     一次**成功**的整树回收在 payload 里显示 `killed=[]`，读起来像
+    #     "什么都没收"（2026-12-06 capa 超时现场）。
+    #   · 第二版只补了孙进程（`children`），**直接子进程**仍然只在
+    #     `proc.poll() is None` 时才被记 —— 而没有孙进程的单进程超时
+    #     恰恰是最常见的形态，于是 `killed=[]` 依旧（实测：
+    #     有孙进程 -> killed=[34360]；无孙进程 -> killed=[]）。
+    # 判据不能是"我有没有再补一刀"，只能是"我动过谁"。
     killed.extend([p.pid for p in children])
+    if parent is not None and parent.pid not in killed:
+        killed.append(parent.pid)
     for p in alive:
         try:
             p.kill()
@@ -267,7 +279,8 @@ def _kill_tree(proc, grace=2.0):
     if proc.poll() is None:
         try:
             proc.kill()
-            killed.append(proc.pid)
+            if proc.pid not in killed:
+                killed.append(proc.pid)
         except Exception:                                     # noqa: BLE001
             pass
     return killed
@@ -564,23 +577,53 @@ class Evidence(object):
         self._stage = stage
         return self
 
-    def note_run(self, run, label="backend"):
+    def note_run(self, run, label="backend", runs=None):
         """把一次 run_backend 的关键事实记进信封。
 
         `timed_out` 必须从 run 里抬出来：过去它只活在 payload 的某个字段里
         （甚至根本没有），于是消费方无法把「超时」与「产物不可解析」分开。
+
+        `runs` 是**本次操作做过的全部尝试**（含因崩溃码重试的）。不传就只记
+        `run` 这一次。为什么需要它：2026-12-06 一份 floss 信封上
+        `timing.elapsed_s=794.33`、而 limitations 里写的是 `duration=600.4s`，
+        差 194 秒。**没有任何一条记录能为这 194 秒作证** —— 事后只能怀疑
+        是计时器漏了。真相是 `run_with_retry` 第一次跑 194 s 后 0xC0000005、
+        第二次跑满 600 s 超时，而 `note_run` 只记最后一次。数字对不上是
+        证据不完整，不是测量错误；不补全就会导出一条假的「计时器有 bug」。
         """
         if run is None:
             return self
         if getattr(run, "timed_out", False):
             self._timed_out = True
-        self.limit(
-            "%s: exit=%s duration=%.1fs timed_out=%s"
-            % (label, getattr(run, "exit_code", "?"),
-               (getattr(run, "duration_ms", 0) or 0) / 1000.0,
-               bool(getattr(run, "timed_out", False)))
-        )
-        killed = list(getattr(run, "killed_pids", []) or [])
+
+        seq = [r for r in (runs or []) if r is not None]
+        if seq and run not in seq:
+            seq.append(run)
+
+        if len(seq) > 1:
+            # 多次尝试：逐条摊开，并显式给出总耗时，让 elapsed_s 可对账。
+            total = sum((getattr(r, "duration_ms", 0) or 0) for r in seq) / 1000.0
+            for i, r in enumerate(seq, 1):
+                self.limit(
+                    "%s 第%d次: exit=%s duration=%.1fs timed_out=%s"
+                    % (label, i, getattr(r, "exit_code", "?"),
+                       (getattr(r, "duration_ms", 0) or 0) / 1000.0,
+                       bool(getattr(r, "timed_out", False))))
+            self.limit("%s 共 %d 次尝试，合计 %.1fs（重试的原因是崩溃码）"
+                       % (label, len(seq), total))
+        else:
+            self.limit(
+                "%s: exit=%s duration=%.1fs timed_out=%s"
+                % (label, getattr(run, "exit_code", "?"),
+                   (getattr(run, "duration_ms", 0) or 0) / 1000.0,
+                   bool(getattr(run, "timed_out", False))))
+
+        # 回收记录要覆盖所有尝试，而不只是最后一次
+        killed = []
+        for r in (seq or [run]):
+            for pid in (getattr(r, "killed_pids", []) or []):
+                if pid not in killed:
+                    killed.append(pid)
         if killed:
             self.limit("回收进程树: %d 个 pid %s"
                                 % (len(killed), killed[:12]))

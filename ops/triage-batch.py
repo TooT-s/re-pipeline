@@ -71,20 +71,28 @@ _CRASH_CODES = (0xC0000005, 0xC0000409, 0xC00000FD)   # 访问越界 / 栈溢出
 
 def run_with_retry(argv, timeout=1800, retries=3):
     """
-    跑后端, 遇到进程级崩溃码就重试。返回 (最后一次 BackendRun, 每次的 rc 列表)。
+    跑后端, 遇到进程级崩溃码就重试。返回 (最后一次 BackendRun, 每次的 rc 列表, 全部 BackendRun)。
 
     为什么不能只判 exit: 崩溃时 stdout 是空的, 上层只能看到"没有 JSON",
     会把「floss 在这台机器上偶发崩」误读成「这个样本没有字符串」。重试一次
     就把 33% 的单发失败率降到 3.7%(0.33^3), 而代价只是一次进程启动。
+
+    为什么还要返回**全部** run: 重试是把一段墙钟时间切成几段, 而信封里只有
+    一个 `elapsed_s`。只记最后一次, 就会出现「elapsed_s=794 但 duration=600」
+    这种对不上的数, 事后无从解释那 194 秒 (2026-12-06 floss_ids 现场)。
+    调用方把 runs 传给 `Evidence.note_run(runs=...)` 才能逐条摊开对账。
     """
     runs = []
+    done = []
     run = run_backend(argv, timeout=timeout)
     runs.append(run.exit_code)
+    done.append(run)
     while ((run.exit_code & 0xFFFFFFFF) in _CRASH_CODES
            and len(runs) < max(1, int(retries))):
         run = run_backend(argv, timeout=timeout)
         runs.append(run.exit_code)
-    return run, runs
+        done.append(run)
+    return run, runs, done
 
 T = r"C:\Users\20484\tools"
 
@@ -268,8 +276,8 @@ def cmd_capa(name, args, ev):
     if args.tag:
         argv += ["-t", args.tag]
     argv.append(args.binary)
-    run, attempts = run_with_retry(argv, timeout=args.timeout,
-                                    retries=getattr(args, "retries", 3))
+    run, attempts, all_runs = run_with_retry(argv, timeout=args.timeout,
+                                             retries=getattr(args, "retries", 3))
 
     data = json_blob(run.stdout)
     payload = {"mode": "capa", "binary": args.binary, "exit_code": run.exit_code,
@@ -338,7 +346,7 @@ def cmd_capa(name, args, ev):
         payload["stderr_tail"] = tail[:800]
     # 一次性把本次 run 的事实抬进信封：exit / duration / timed_out / 回收的 pid。
     # 没有这一行，信封里看不到「跑了 180 s」与「立刻退出」的区别。
-    ev.note_run(run, label="capa")
+    ev.note_run(run, label="capa", runs=all_runs)
     return payload
 
 
@@ -393,12 +401,12 @@ def cmd_floss(name, args, ev):
     # floss 的 vivisect 后端**非确定性崩溃**：同一 notepad.exe 连跑三次实测
     # 0xC0000005 / 0 / 0 —— 是访存越界竞态，不是"这个样本不行"。
     # 所以必须重试，把崩溃当绝对结论会直接误判。
-    run, attempts = run_with_retry(argv, timeout=args.timeout,
-                                    retries=getattr(args, "retries", 3))
+    run, attempts, all_runs = run_with_retry(argv, timeout=args.timeout,
+                                             retries=getattr(args, "retries", 3))
     CRASH = run.exit_code & 0xFFFFFFFF in (0xC0000005,)
     # 一次 floss 可以跑 143 s（ACE-Base64.dll 实测），超时与「样本没字符串」
     # 在 payload 里长得一样。note_run 把它们分开。
-    ev.note_run(run, label="floss")
+    ev.note_run(run, label="floss", runs=all_runs)
 
     data = json_blob(run.stdout)
     payload = {"mode": "floss", "binary": args.binary, "exit_code": run.exit_code,

@@ -38,6 +38,19 @@ MUTATIONS = [
         ("                killed = _kill_tree(proc)",
          "                killed = [proc.pid]; proc.kill()  # MUTATED"),
     ]),
+    # M4/M5 专门打 E 段（证据完整性）。A-D 段只看「进程有没有被收掉」，
+    # 而 killed_pids 报空的时候进程其实收得干干净净 —— 旧 gate 全绿。
+    # 没有这两条变异，E 段就是没被验证过的自说自话。
+    ("M4 不记孙进程 -> E2 必须 fail", [
+        ("    killed.extend([p.pid for p in children])\n    if parent is not None",
+         "    pass  # MUTATED: 不记孙进程\n    if parent is not None"),
+    ]),
+    ("M5 不记直接子进程 -> E1/E2 必须 fail", [
+        ("    killed.extend([p.pid for p in children])\n"
+         "    if parent is not None and parent.pid not in killed:\n"
+         "        killed.append(parent.pid)",
+         "    killed.extend([p.pid for p in children])  # MUTATED: 不记父进程"),
+    ]),
     ("M3 对照：只改注释", [
         ("    t0 = time.time()\n    # DEVNULL 而不是 pipe",
          "    t0 = time.time()\n    # DEVNULL 而不是 pipe (mutated-comment)"),
@@ -106,7 +119,7 @@ def main():
                 results.append((label, "SKIP", text))
                 print("    gate 没跑完: %s" % text)
                 continue
-            # M3 对照必须 rc=0；M1/M2 必须 rc!=0
+            # M3 对照必须 rc=0；其余变异必须 rc!=0
             want_fail = not label.startswith("M3")
             ok = (rc != 0) if want_fail else (rc == 0)
             verdict = "pass" if ok else "fail"
@@ -117,8 +130,17 @@ def main():
             tail = [ln for ln in text.splitlines()
                     if ln.startswith("[FAIL]") or ln.startswith("[PASS]")
                     or ln.startswith("pass=")]
-            for ln in tail[:6]:
+            for ln in tail[:8]:
                 print("      " + ln)
+            # 变异「必须打在某个具体判据上」：M4/M5 是 E 段专用，
+            # 若它们只让 A-D 变红，说明 E 段其实没起作用（或者锚点漂了）。
+            if label.startswith("M4") or label.startswith("M5"):
+                hit_e = [ln for ln in text.splitlines()
+                         if ln.startswith("[FAIL] E")]
+                if not hit_e:
+                    results[-1] = (label, "fail",
+                                   "E 段没变红 —— 变异打在别处了")
+                    print("      [不符合预期] E 段没变红")
         finally:
             shutil.rmtree(work, ignore_errors=True)
 

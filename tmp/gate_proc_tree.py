@@ -54,11 +54,14 @@ def check(name, ok, detail):
 SCRIPT = r'''
 import subprocess, sys, time
 mode, token, grand = sys.argv[1], sys.argv[2], sys.argv[3]
-# 孙进程：带唯一 token，长睡，作为"残留"的观测目标
-subprocess.Popen([sys.executable, "-c",
-                  "import time,sys; time.sleep(120)", token, grand])
-if mode == "hang":
-    print("parent: spawned grandchild, now hanging", flush=True)
+# 孙进程：带唯一 token，长睡，作为"残留"的观测目标。
+# E1 段（hang-solo）**故意不派生**，用来测"只有直接子进程"这条最常见、
+# 也曾经恒报 killed_pids=[] 的路径。
+if mode != "hang-solo" and mode != "ok-solo":
+    subprocess.Popen([sys.executable, "-c",
+                      "import time,sys; time.sleep(120)", token, grand])
+if mode in ("hang", "hang-solo"):
+    print("parent: hanging (grandchild=%s)" % (mode != "hang-solo"), flush=True)
     time.sleep(300)
 elif mode == "crash":
     print("parent: spawning then crashing", flush=True)
@@ -155,6 +158,46 @@ def main():
           "派生时见到 %d 个进程；只杀父进程后仍剩 %d 个（pid=%s）"
           % (len(alive), len(survivors), [p for p, _ in survivors]))
     kill_token(tok_d)
+
+    # ── E: 证据完整性 —— killed_pids 必须报出「我动过谁」 ─────────────
+    #
+    # 2026-12-06 现场：这个 gate 的前四段全绿时，`killed_pids` 仍然是 `[]`。
+    # 因为前四段只测「进程有没有被收掉」（结果），没测「收了有没有说」
+    # （证据）。而「成功但没记账」正是本仓反复出现的故障模式：
+    # 事后看 payload 会以为什么都没回收，进而怀疑杀进程根本没生效。
+    #
+    # 两种形态都要测，它们的代码路径不同：
+    #   E1 只有直接子进程（最常见）—— 曾恒报 []
+    #   E2 子进程又开了孙进程 —— 曾只报孙进程、漏父进程
+    tok_e1 = "gate-tree-e1-%d" % os.getpid()
+    run_e1 = run_backend([PY, script, "hang-solo", tok_e1, tok_e1], timeout=3)
+    check("E1 单进程超时：killed_pids 报出直接子进程",
+          bool(getattr(run_e1, "killed_pids", None)),
+          "timed_out=%s killed_pids=%s"
+          % (getattr(run_e1, "timed_out", None), getattr(run_e1, "killed_pids", None)))
+    kill_token(tok_e1)
+
+    tok_e2 = "gate-tree-e2-%d" % os.getpid()
+    run_e2 = run_backend([PY, script, "hang", tok_e2, tok_e2], timeout=3)
+    n_killed = len(getattr(run_e2, "killed_pids", None) or [])
+    # 一个父 + 一个孙 = 至少 2 个 pid 必须出现在证据里
+    check("E2 父子进程超时：killed_pids 报出整棵树",
+          n_killed >= 2,
+          "killed_pids=%s（期望 >=2）" % (getattr(run_e2, "killed_pids", None),))
+    kill_token(tok_e2)
+
+    # ── E3: 正常退出、且没有派生任何东西时，killed_pids 不该伪造 ──
+    #
+    # 注意必须用 ok-solo：普通的 ok 模式**会**派生孙进程，此时 reap 收掉它
+    # 是正确行为、killed_pids 非空也是正确的。我第一版拿 ok 模式测这条，
+    # gate 报 FAIL 而代码是对的 —— 判据本身选错了观测对象。
+    tok_e3 = "gate-tree-e3-%d" % os.getpid()
+    run_e3 = run_backend([PY, script, "ok-solo", tok_e3, tok_e3], timeout=30)
+    check("E3 正常退出无派生：killed_pids 为空（不伪造回收）",
+          not (getattr(run_e3, "killed_pids", None) or []),
+          "rc=%s killed_pids=%s" % (run_e3.exit_code,
+                                    getattr(run_e3, "killed_pids", None)))
+    kill_token(tok_e3)
 
     fails = [r for r in RESULTS if r["verdict"] != "pass"]
     print("-" * 78)
