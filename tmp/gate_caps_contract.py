@@ -133,6 +133,53 @@ def main() -> int:
           "py=%s(断言?%s)  ps=%s(断言?%s)"
           % (py_total, py_is_assertions, ps_total, ps_is_assertions))
 
+    # ── C4: 全部「有限量」动词都必须能表达截断 ───────────────────────
+    #
+    # 前面几段只测 funcs。可这一轮实际在 funcs/strings/data/types/insns/
+    # datatypes/names/comments **七类**动词上都找到了同一缺陷 —— 逐个人肉
+    # 测是抓不全的。这里改成扫一遍：凡是有 --limit 的动词，limit 小于真实
+    # 总量时 caps 必须能表达（truncated 为 True，或 total 明显大于 returned）。
+    print()
+    print("── C4: 有限量的动词逐个验截断可表达 ──")
+    CASES = [
+        ("cli-bn",     "strings",   5, {"binary": SAMPLE}),
+        ("cli-bn",     "data",      5, {"binary": SAMPLE}),
+        ("cli-bn",     "types",     5, {"binary": SAMPLE}),
+        ("cli-idalib", "names",     5, {"binary": SAMPLE}),
+        ("cli-idalib", "strings",   5, {"binary": SAMPLE}),
+        ("cli-idalib", "comments",  5, {"binary": SAMPLE}),
+        ("cli-idalib", "types",     5, {"binary": SAMPLE}),
+        ("cli-ghidra", "datatypes", 5, {"binary": SAMPLE, "kind": "struct"}),
+        ("cli-ghidra", "insns",     3, {"binary": SAMPLE, "target": "transform"}),
+    ]
+    for be, verb, lim, base in CASES:
+        args = dict(base)
+        args["limit"] = lim
+        try:
+            p2 = subprocess.run(
+                [sys.executable, os.path.join(ROOT, "ops/cli_backends.py"),
+                 "call", be, verb, json.dumps(args)],
+                capture_output=True, timeout=1800, cwd=ROOT)
+            j2 = (json.loads(p2.stdout.decode("utf-8")).get("json") or {})
+        except Exception as exc:
+            check("C4 %s/%s 可用" % (be, verb), False, "EXC %s" % exc)
+            continue
+        c = j2.get("caps") or {}
+        pay = j2.get("payload") or {}
+        exp = pay.get("matched") or pay.get("total") or pay.get("function_count")
+        trunc = c.get("truncated")
+        # 可表达 = truncated 明确为 True，或者 total 明确大于 returned
+        expressible = (trunc is True) or (
+            isinstance(c.get("total"), int) and isinstance(c.get("returned"), int)
+            and c["total"] > c["returned"])
+        if trunc is None and c.get("total") is None and c.get("returned") is None:
+            # 三个都 None = 驱动确实没报量，属诚实未知，不算 fail
+            check("C4 %s/%-9s 未知即未知（不伪装）" % (be, verb), True,
+                  "caps 全 None")
+        else:
+            check("C4 %s/%-9s 截断可表达" % (be, verb), expressible,
+                  "caps=%s" % (c,))
+
     # ── 汇总 ───────────────────────────────────────────────────────
     npass = sum(1 for _, ok, _ in _results if ok)
     nfail = len(_results) - npass

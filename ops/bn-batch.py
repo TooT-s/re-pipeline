@@ -538,7 +538,14 @@ def build_payload(bn, bv, mode, target, args):
             if rx and not rx.search(text):
                 continue
             rows.append({"ea": s.start, "len": len(text), "text": text,
-                         "type": getattr(s, "type", None) and str(s.type)})
+                         # 不能写 `x and str(x)`：Python 的 and 返回的是**操作数本身**，
+                         # x 为假值（b'' / '' / 0）时原样返回 x，bytes 就进了 payload，
+                         # json.dumps 直接 TypeError: Object of type bytes is not
+                         # JSON serializable —— 整个 verb 的输出不可解析。
+                         # 2026-12-06 实测：limit=5 时恰好没走到那条空 type 的记录，
+                         # 改成「先数全再截断」之后才暴露出来。
+                         "type": (str(s.type)
+                                  if getattr(s, "type", None) is not None else None)})
         # 先数全、再截断（同 funcs）：否则 caps.total 会把返回数当总量。
         total = len(rows)
         if lim:
