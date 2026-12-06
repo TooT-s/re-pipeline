@@ -428,16 +428,39 @@ def cmd_yara(name, args, ev):
 
     argv = [exe, "scan", rules, args.binary]
     run = run_backend(argv, timeout=args.timeout)
-    # yr scan 默认输出 "rulename target" 每行一条，没有命中就是空输出。
+    # yr scan 的 stdout 只有命中（每行 `rulename target`），
+    # 编译告警与 include 错误全部走 **stderr** —— 2026-12-06 实测：
+    # 拿 Yara-Rules/rules 整库去扫，stderr 有 14015 行 / 1565 个 error
+    # （`include "./webshells/..." not found`），而 stdout 是 0 行。
+    # 旧代码把 stdout 当命中、把 rc!=0 当"扫描失败"，于是这种情况报
+    # 「hit_count=0 + rc=1」，与"跑完了但没命中"无法区分。
+    # 整库不可用是**规则集的性质**，不是样本的性质。
     hits = [ln.strip() for ln in (run.stdout or "").splitlines() if ln.strip()]
+    err_text = run.stderr or ""
+    n_err = len(re.findall(r"^error:", err_text, re.M))
+    n_missing_inc = len(re.findall(r"not found in any of the include directories",
+                                  err_text))
     payload = {"mode": "yara", "binary": args.binary, "rules": rules,
                "exit_code": run.exit_code, "hit_count": len(hits),
-               "hits": hits[:args.limit or 200], "argv": argv[1:]}
-    # yr 的退出码：0=跑完（含 0 命中）、其余=错误。所以判据是 rc 而不是命中数。
-    ev.assert_eq(run.exit_code, 0, "yr scan 正常结束")
-    ev.assert_note("yara 命中条数(0 是合法结论)", len(hits))
+               "hits": hits[:args.limit or 200], "argv": argv[1:],
+               "rule_errors": n_err, "missing_includes": n_missing_inc}
+    if n_err or n_missing_inc:
+        # 规则集本身编不过 → 命中数没有意义，不能当结论
+        ev.assert_unknown(
+            "yara 规则集可编译",
+            "%d 个 error / %d 个缺失 include（如 webshells/）——"
+            "整库通常编不过，请给二级目录（crypto / capabilities / "
+            "malware / cve_rules）" % (n_err, n_missing_inc))
+        payload["error"] = ("规则集编译失败：%d error / %d missing include。"
+                            "整库 Yara-Rules/rules 不能直接用，"
+                            "传子目录（--rules ...\\crypto）"
+                            % (n_err, n_missing_inc))
+    else:
+        # yr 的退出码：0=跑完（含 0 命中）、其余=错误。所以判据是 rc。
+        ev.assert_eq(run.exit_code, 0, "yr scan 正常结束")
+        ev.assert_note("yara 命中条数(0 是合法结论)", len(hits))
     if run.exit_code != 0:
-        payload["stderr_tail"] = (run.stderr or "")[-800:]
+        payload["stderr_tail"] = err_text[-800:]
     return payload
 
 
@@ -680,7 +703,7 @@ def main(argv=None):
     ap.add_argument("--strings", action="store_true", help="GoReSym: 提取 Go 字符串")
     ap.add_argument("--types", action="store_true", help="GoReSym: 枚举类型")
     ap.add_argument("--detect", action="store_true", help="de4dot: 只探测不输出")
-    ap.add_argument("--out", default="", help="de4dot: 输出目录")
+    ap.add_argument("--out", default="", help="de4dot: 输出文件名（de4dot 的 -o 是文件，不是目录）")
     ap.add_argument("--limit", type=int, default=0)
     # floss/vivisect 是竞态崩（同一文件时崩时好），必须允许重试。
     # 默认 3 次：实测单次崩溃率约 1/3，3 次全崩的概率 ≈ 3.7%。
