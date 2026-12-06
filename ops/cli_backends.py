@@ -69,25 +69,37 @@ def _force_utf8_stdout():
 _force_utf8_stdout()
 
 
-_DECODE_CHAIN = ("utf-8", "cp936", "latin-1")
+# ── _decode: 不再自己实现，直接用 recli 那一份 ────────────────────────────
+#
+# 这个文件原来有一份 _decode 拷贝，docstring 写着「与 recli._decode 保持同一
+# 语义」—— 2026-12-06 实测它并没有：recli 修成「UTF-8 多数派 + 字节分母」
+# 之后，这里的拷贝仍是「第一个 strict 解通的就用」，于是**同一个后端输出**，
+# 直连和走聚合器会得到不同文本。更隐蔽的是两份拷贝在分母上还分叉过
+# （bad/len(raw) 按字节 vs bad/len(probe) 按字符），同一输入一边走污染分支、
+# 一边不走。
+#
+# 结论不是「再修一遍那份拷贝」，而是重复实现本身不可维护：注释会承诺一致，
+# 代码不会。所以这里只保留 import；recli 是这两个模块共同的下游依赖，
+# 不会形成循环（recli 不 import cli_backends）。
+# 兜底用本地极简版本，只在 import 失败时启用（例如 recli 被单独拷走）。
+try:
+    from recli import _decode as _decode                       # noqa: F401
+except Exception:                                              # pragma: no cover
+    _DECODE_CHAIN = ("utf-8", "cp936", "latin-1")
 
+    def _decode(raw):
+        """极简回退：仅在 recli 不可导入时使用。判据不如正版，但不静默丢字节。"""
+        if raw is None:
+            return ""
+        if isinstance(raw, str):
+            return raw
+        for enc in _DECODE_CHAIN:
+            try:
+                return raw.decode(enc)
+            except (UnicodeDecodeError, LookupError):
+                continue
+        return raw.decode("latin-1", "backslashreplace")
 
-def _decode(raw):
-    """按编码链解码: utf-8 是标准, cp936 是本机中文本地化的现实, latin-1 兜底。
-
-    三步都不产生 U+FFFD, 所以不会把真实文本变成问号, 写回任何控制台也不会崩。
-    与 recli._decode 保持同一语义 —— 两个模块都可能成为消费链的入口。
-    """
-    if raw is None:
-        return ""
-    if isinstance(raw, str):
-        return raw
-    for enc in _DECODE_CHAIN:
-        try:
-            return raw.decode(enc)
-        except (UnicodeDecodeError, LookupError):
-            continue
-    return raw.decode("latin-1", "backslashreplace")
 
 GHIDRA_PY = os.environ.get(
     "GHIDRA_PY", r"C:\Users\20484\tools\re-venv\Scripts\python.exe")
