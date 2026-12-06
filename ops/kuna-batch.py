@@ -341,7 +341,10 @@ def cmd_batch(exe, args, ev):
         "total_before_limit": data.get("count"),
         "files": written + 1,
     })
-    ev.cap(data.get("count"))
+    # data["count"] 是 kuna 自己报的**上游总数**(payload 里已存成
+    # total_before_limit 佐证), 所以 total 这一半本来是对的; 缺的是 returned ——
+    # 单参让 caps.truncated 恒 None(None = 不知道, 不是没截断)。
+    ev.cap(data.get("count"), written)
     ev.assert_count(written, 1, "至少落盘 1 个函数")
     if errors:
         ev.assert_note("有 %d 个函数反编译出错(仅记录,不是判据)" % errors, errors)
@@ -433,7 +436,9 @@ def cmd_xrefs(exe, args, ev):
                    "to_function": (x.get("to_function") or {}).get("name")}
                   for x in xr],
     })
-    ev.cap(data.get("count"))
+    # data["count"] 是 kuna 自己报的上游总数。返回的是 len(xr) ——
+    # 两者通常相等, 但只有都登记了 truncated 才会是 False 而不是 None。
+    ev.cap(data.get("count"), len(xr))
     ev.assert_note("交叉引用条数(仅记录,0 条也可能是真的)", len(xr))
     return payload
 

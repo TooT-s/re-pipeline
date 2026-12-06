@@ -464,9 +464,18 @@ def build_payload(mode, target, program, args):
         return payload
 
     # mode == "xrefs"
+    #
+    # --limit 此前被静默忽略: 该分支不读 args, 永远返回全部入边。实测
+    # `xrefs --limit 3` 在 ACE-IDS64.dll 上返回全部。现在支持 limit,
+    # 收集可以停、计数不能停。
+    lim = _limit(args) or 200
     rows = []
+    total = 0
     refmgr = program.getReferenceManager()
     for ref in refmgr.getReferencesTo(func.getEntryPoint()):
+        total += 1
+        if len(rows) >= lim:
+            continue
         frm = ref.getFromAddress()
         ref_type = ref.getReferenceType()
         try:
@@ -478,7 +487,9 @@ def build_payload(mode, target, program, args):
                      "from_func": caller.getName() if caller else None,
                      "type": str(ref_type),
                      "is_code": is_code})
+    payload["total"] = total
     payload["count"] = len(rows)
+    payload["truncated"] = total > len(rows)
     payload["xrefs"] = rows
     return payload
 
@@ -1682,7 +1693,9 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.assert_unknown("目标函数可解析", payload["error"])
         else:
             ev.assert_note("入边条数", payload.get("count"))
-            ev.cap(payload.get("count"))
+            # 双参: total 是上游全量, count 是本次返回。单参会把
+            # min(limit, real) 报成"一共这么多", truncated 也恒 None。
+            ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "imports":
         # Ghidra 对剥离过的二进制可能真的没有外部符号 —— 0 是合法结论,

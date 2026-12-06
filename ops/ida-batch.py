@@ -343,18 +343,26 @@ else:
 ea = resolve(TARGET)
 payload = {"ea": None, "name": None}
 rows = []
+lim = _limit() or 200
+total = 0
 if ea == idc.BADADDR:
     payload["error"] = "target not found"
 else:
     payload["ea"] = ea
     payload["name"] = ida_name.get_name(ea)
     for x in idautils.XrefsTo(ea, 0):
+        # 收集可以停, 计数不能停 —— 否则 total 会跟着 limit 缩水。
+        total += 1
+        if len(rows) >= lim:
+            continue
         f = ida_funcs.get_func(x.frm)
         rows.append({"from": x.frm,
                      "from_func": ida_name.get_name(f.start_ea) if f else None,
                      "type": int(x.type),
                      "is_code": bool(x.iscode)})
 payload["count"] = len(rows)
+payload["total"] = total
+payload["truncated"] = total > len(rows)
 payload["xrefs"] = rows
 ''',
 
@@ -1333,7 +1341,8 @@ def evaluate(ev, mode, payload, run, out_file=None):
         else:
             # 0 条入边是合法结论(叶子函数),所以只记录不判定
             ev.assert_note("入边条数", payload.get("count"))
-            ev.cap(payload.get("count"))
+            # 双参: total 是上游全量, count 是本次返回。
+            ev.cap(payload.get("total"), payload.get("count"))
 
     elif mode == "strings":
         ev.assert_count(payload.get("count"), 1, "字符串数 >= 1")
