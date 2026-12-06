@@ -132,7 +132,18 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 - **压测结论见 [reports/sample-stress-findings.md](reports/sample-stress-findings.md)**：
   138 个真实 .so 翻出 1 个真缺陷（空符号表被当成 error，已修 → `fix/hunt-empty-candidates`），
   并证明 **`hunt` 的命中判据在本库上误报率 100%**（唯一 hit 来自 `mersenne_twister_engine`，
-  伪随机数被报成"藏着明文"）。`hunt` 的命中判据**尚未修**，用它的输出前先读那份报告。
+  伪随机数被报成"藏着明文"）。
+- **`hunt` 的命中判据已修（2026-12-07，commit `533cd01`），而且是两头都坏**：
+  判据太松（`strs` 非空就算命中，minlen=4 每 MB 约 7400 个假阳性）**并且**
+  收集太窄（`on_write` 只看单次 store，`strb` 逐字节写 size=1 < minlen=4，
+  逐字节拼出的明文永远收不到 —— 那正是 sturb 混淆的形态）。现在用
+  `_sturb_score`（词表/URL/语言结构三选一，`--hunt-min-score` 默认 3）判命中，
+  并把写入区间合并后整体重读。全库复测：命中 1 个，是 libsodium 的
+  `expand 32-byte k`（Salsa20 sigma 常量，真串）；被拒 64 个唯一串全部 0 分。
+  **报告里「换 seed 跑两遍」的建议是错的**——unicorn 确定性，两次运行完全一样。
+  阳性对照是人造样本 `tmp/hunt_positive.so`（`tmp/make_hunt_positive.py` 用
+  struct 手拼 arm64 ELF，无 NDK 也能造），33 次 `strb` 拼出已知明文。
+  用它的输出前先读 [reports/sample-stress-findings.md](reports/sample-stress-findings.md) §8。
 - `sturb` 已全库压测并**修好判据**（→ `fix/sturb-score`，已合并）：原来只数一份 44 词硬编码
   词表，阳性对照证明 `SELECT password FROM ...` 100% 正确还原却被丢弃（score=1 < min_score=3）。
   现改为「词表 | URL 方案名 | 语言结构」三选一 + 解码结果不得含 `\x00`。
@@ -154,7 +165,7 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
   `build_uc` **635 ms → 3.4 ms**。已放弃的审计脚本收在 `ops/_abandoned/`（只入库 README）。
 - 已知未做：`sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默返回 `funcs=0/n=0`
   （本库 138 个里 0 例，是理论情形而非已观测缺陷）；60 个 APK 的 dex/Java 侧未压测；
-  5 个 PE 只跑了 `die`；`hunt` 的命中判据误报率 100% 未修、可复现性检验未实现。
+  5 个 PE 只跑了 `die`。（`hunt` 的命中判据已于 2026-12-07 修好，见上。）
 
 ## 1. Code & documentation search: route it, never dump it
 
