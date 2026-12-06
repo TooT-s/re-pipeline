@@ -37,6 +37,38 @@ ROOT = os.environ.get("RE_ROOT") or os.path.dirname(HERE)
 PY = os.environ.get("RE_PY", sys.executable)
 
 
+def _force_utf8_stdout():
+    """把本进程的 stdout/stderr 钉死成 utf-8。
+
+    2026-12-06 实测：本机 Python 3.13.14 在**管道下**（不只是控制台）
+    `sys.stdout.encoding == 'gbk'`，因为 Windows 的 ANSI 代码页是 936。
+    我们所有输出都是 `json.dumps(..., ensure_ascii=False)`，于是中文字段
+    被编码成 GBK 字节：
+
+        $ python ops/cli_backends.py call cli-triage capa '{"rules":"...yara..."}'
+        → 输出第 460 字节是 0xB9，`raw.decode('utf-8')` 直接
+          UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb9
+
+    这条命令的**唯一用途**就是被脚本消费（MCP 层也走它），所以这是致命的：
+    任何按 UTF-8 读它的下游都会崩，而崩的位置离真正的病因很远。
+    更糟的是缺省 `errors='strict'`：GBK 编不出的字符会抛 UnicodeEncodeError，
+    直接杀掉进程，连 JSON 都不给。
+
+    utf-8 是全覆盖编码，所以这里不存在「编不出」的情形；errors 只做保险。
+    注意 `PYTHONIOENCODING` 是**子进程**的环境变量（见 cli_call 里的 env），
+    对它自己无效 —— 必须显式 reconfigure。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+        except (AttributeError, OSError):
+            # 极老的解释器或被替换成非 TextIOWrapper 的流：不阻断执行。
+            pass
+
+
+_force_utf8_stdout()
+
+
 _DECODE_CHAIN = ("utf-8", "cp936", "latin-1")
 
 

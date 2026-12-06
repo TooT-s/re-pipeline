@@ -224,6 +224,39 @@ def capa_parse_hits(data):
     return uniq, sorted(atk), ("rules-with-matches" if new_shape else "capabilities"), len(all_rules)
 
 
+def capa_failure_reason(rc, tail):
+    """把 capa 的 stderr 翻译成一句能直接照着改的 error。
+
+    2026-12-06 实测的坑：把 `--rules` 指到一个不含 capa 规则集的目录时，
+    capa 写 `invalid rule set: no rules selected` 到 stderr 然后 exit 12；
+    旧驱动只写死一句「没有产出可解析的 JSON」，把根因埋在 stderr_tail 里。
+    使用者看到的是「capa 坏了」，实际是「规则目录指错了」——两件事的修法
+    完全不同，所以根因必须抬到顶字段。
+
+    纯函数（不碰 ev / 文件系统），gate 直接 import 同一份实现。
+    返回 "" 表示没有识别出已知形态。
+    """
+    t = tail or ""
+    low = t.lower()
+    if "invalid rule set" in low or "no rules selected" in low:
+        return ("capa 规则目录里没有可用的 capa 规则集"
+                "（capa 报 'invalid rule set: no rules selected'）。"
+                "注意 --rules 指向的必须是 capa 规则库（含 *.yml 规则与 "
+                "capa 的命名空间目录），不能是 yara 规则目录。")
+    if "properly formatted capa rules" in low:
+        return ("capa 规则集格式不合法，需换成标准 capa 规则库"
+                "（capa-rules 仓库）。")
+    if "not a supported file format" in low or "unsupported" in low and "format" in low:
+        return "capa 不支持该文件格式（仅 PE/ELF/.NET 等可执行映像）。"
+    if "unsupported architecture" in low:
+        return "capa 不支持该样本的架构。"
+    if "cannot find" in low and "rule" in low:
+        return "capa 找不到规则文件：--rules 路径下有规则缺口。"
+    if rc in (11, 12) and not t.strip():
+        return "capa exit=%d 且 stderr 为空（无信息，需人工看 stdout）" % rc
+    return ""
+
+
 def cmd_capa(name, args, ev):
     exe = find_tool("capa")
     if not exe:
@@ -279,8 +312,17 @@ def cmd_capa(name, args, ev):
         else:
             ev.record("capa 输出是合法 JSON 文档", tail[:200] or "empty stdout",
                       "parsable JSON", verdict="fail")
+            reason = capa_failure_reason(run.exit_code, tail)
+            if reason:
+                payload["error"] = reason
+                payload["failure_kind"] = "rule_set" if "规则" in reason else "other"
+                # 规则集坏了 → 前置条件没建立，不是「这个样本没有能力」。
+                ev.assert_unknown("capa 规则集可用", reason[:180])
+            else:
+                payload["error"] = ("capa 没有产出可解析的 JSON（rc=%d，"
+                                    "stderr 未匹配到已知形态）" % run.exit_code)
         payload["error"] = payload.get("error") or "capa 没有产出可解析的 JSON"
-        payload["stderr_tail"] = tail
+        payload["stderr_tail"] = tail[:800]
     return payload
 
 
