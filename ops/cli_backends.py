@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import struct
 import ast as _ast
 import subprocess
 import sys
@@ -774,6 +775,12 @@ def _argv_for(name, verb, args):
     for key in args:
         if key in ("binary", "target", "script", "script_arg", "extra"):
             continue
+        # `audit` 是聚合器自己的后处理开关 (见 cli_call 的 funcs_audit),
+        # 不是驱动的 flag —— 透传下去会被 schema 校验当非法参数拒掉,
+        # 把整个调用打成 usage error。实测 2026-12-07: 加 audit:true 后
+        # bn funcs 直接 99.8 s 超时 + 三个 P1 判据全红。
+        if key == "audit":
+            continue
         if key not in allowed_keys:
             raise ValueError("%s does not take %r; accepted: %s"
                              % (name, key, ", ".join(sorted(allowed_keys)) or "(none)"))
@@ -963,7 +970,146 @@ def cli_call(name, verb, args=None, timeout=None):
     # stack_mcp.py:412 在 ok=False 时丢弃 json, 所以必须把原因外提, 否则无法诊断。
     if not ok and detail:
         out["error"] = detail
+
+    # ── 函数表交叉核对 (2026-12-07) ────────────────────────────────────
+    # 动机: ACE-BASE.sys (腾讯 ACE 反作弊内核驱动) 上三个后端对同一文件给出
+    # 3348 / 3545 / 9487 三个「确定」的函数总数, 全部 verdict=pass、
+    # truncated=false。用 PE 的 .pdata (链接器写入的权威函数边界) +
+    # 真实 call/jmp 目标做 ground truth, 实测:
+    #     ghidra 3348  孤儿 56   (1.7%)
+    #     ida    3545  孤儿 260  (7.3%)
+    #     bn     9487  孤儿 6163 (65.0%)  <- 6010 个在 .tvm0 加密段里
+    # BN 在 .tvm0 报的「函数」相邻入口间距 1-3 字节, 入口反汇编是
+    # iretd / stosd / adc al,0x88 —— 那是在对加密数据猜, 不是反汇编。
+    #
+    # 为什么默认关: 反汇编 .pdata 里每个函数体取 call 目标要 3.9-5.3 秒
+    # (putty.exe 2430 个函数 3.86 s / ACE-BASE.sys 2737 个 5.28 s), 而
+    # funcs 本身对小样本只要几百毫秒 —— 把它强加在每次调用上是 10 倍代价
+    # 换一个多数样本用不上的检查。所以只在显式要求时跑:
+    #     args={"binary": ..., "audit": true}
+    # by_section 已在三个驱动里常开 (那是零成本的), 它足以让人看出
+    # 「某个段被报了很多函数」; 这个审计回答的是更尖锐的
+    # 「那些函数到底存不存在」。
+    if verb == "funcs" and ok and args.get("audit"):
+        try:
+            out["funcs_audit"] = _audit_funcs_against_pdata(
+                args.get("binary") or args.get("path"), parsed)
+        except Exception as exc:      # 核对失败不能把主结果搞坏
+            out["funcs_audit"] = {"applied": False, "reason": "audit error: %s" % exc}
     return out
+
+
+def _audit_funcs_against_pdata(path, parsed):
+    """用 PE 的 .pdata + 真实 call 目标核对 funcs 结果。
+
+    只在 PE 且确实有 .pdata 时生效 —— ELF/Mach-O/无 pdata 的 PE 返回
+    applied=False 并说明原因, 不当成失败。全部用已装的 pefile/capstone,
+    不引入新依赖, 也不调用任何后端。
+    """
+    if not path or not os.path.isfile(path):
+        return {"applied": False, "reason": "no readable binary path"}
+    try:
+        import pefile
+    except ImportError:
+        return {"applied": False, "reason": "pefile unavailable"}
+    try:
+        pe = pefile.PE(path, fast_load=True)
+    except Exception as exc:
+        return {"applied": False, "reason": "not a PE: %s" % exc}
+
+    payload = ((parsed or {}).get("payload") or {})
+    rows = payload.get("functions") or []
+    if not rows:
+        return {"applied": False, "reason": "no function rows in payload"}
+
+    IB = pe.OPTIONAL_HEADER.ImageBase
+    img = pe.OPTIONAL_HEADER.SizeOfImage
+    pd = None
+    for s in pe.sections:
+        if s.Name.rstrip(b"\x00") == b".pdata":
+            pd = s
+            break
+    if pd is None or pd.SizeOfRawData < 12:
+        return {"applied": False,
+                "reason": "no .pdata (only x64 SEH-registered code is checkable)"}
+
+    raw = open(path, "rb").read()
+    blob = raw[pd.PointerToRawData: pd.PointerToRawData + pd.SizeOfRawData]
+    starts = set()
+    for i in range(0, len(blob) - 11, 12):
+        b, e, _u = struct.unpack_from("<III", blob, i)
+        if (b == 0 and e == 0) or e <= b:
+            continue
+        starts.add(IB + b)
+    if not starts:
+        return {"applied": False, "reason": ".pdata has no valid entries"}
+
+    # 真实 call/jmp 目标: 只在权威函数边界内反汇编, 避免逐字节扫 e8/e9
+    # (4 MB 可执行段上会造出上万条假目标 —— 第一版 gate 就是这么错的)。
+    call_t = set()
+    try:
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+        md = Cs(CS_ARCH_X86, CS_MODE_64)
+        sect_ranges = []
+        for s in pe.sections:
+            if s.Characteristics & 0x20000000:
+                sect_ranges.append((IB + s.VirtualAddress,
+                                    IB + s.VirtualAddress + s.SizeOfRawData,
+                                    s.PointerToRawData))
+        for a in starts:
+            end = None
+            for lo, hi, rp in sect_ranges:
+                if lo <= a < hi:
+                    end = hi
+                    break
+            ln = min((end - a) if end else 0, 0x1000)   # 每函数最多看 4 KB
+            if ln <= 0:
+                continue
+            off = None
+            for lo, hi, rp in sect_ranges:
+                if lo <= a < hi:
+                    off = rp + (a - lo)
+                    break
+            if off is None:
+                continue
+            for ins in md.disasm(raw[off:off + ln], a):
+                if ins.mnemonic in ("call", "jmp") and ins.op_str.startswith("0x"):
+                    try:
+                        t = int(ins.op_str, 16)
+                    except ValueError:
+                        continue
+                    if IB <= t < IB + img:
+                        call_t.add(t)
+    except Exception:
+        call_t = set()
+
+    eas = [r.get("ea") for r in rows if isinstance(r.get("ea"), int)]
+    orphan = [x for x in eas if x not in starts and x not in call_t]
+    # 段归属: 孤儿集中在哪个段 —— .tvm0 这种没有 unwind 信息的加密/虚拟化段
+    def _sect(x):
+        for s in pe.sections:
+            if IB + s.VirtualAddress <= x < IB + s.VirtualAddress + s.SizeOfRawData:
+                return s.Name.rstrip(b"\x00").decode() or "?"
+        return "?"
+    from collections import Counter
+    oc = Counter(_sect(x) for x in orphan)
+    pct = 100.0 * len(orphan) / max(1, len(eas))
+    return {
+        "applied": True,
+        "pdata_functions": len(starts),
+        "call_targets": len(call_t),
+        "rows": len(eas),
+        "registered": sum(1 for x in eas if x in starts),
+        "orphan": len(orphan),
+        "orphan_pct": round(pct, 1),
+        # 阈值取 15%: ghidra 1.7% / ida 7.3% 属正常识别差异,
+        # bn 的 65% 才是结构性问题。15% 给正常工具留足余量。
+        "suspect": pct >= 15.0,
+        "orphan_by_section": dict(oc.most_common(5)),
+        # basis 用纯 ASCII: 这个字段会穿过 cli_backends 自己的 _decode
+        # (utf-8 -> cp936 -> latin-1), 中文与 "∪" 会被打坏成 mojibake。
+        "basis": ".pdata RUNTIME_FUNCTION OR real call/jmp target",
+    }
 
 
 def _driver_verbs(src):

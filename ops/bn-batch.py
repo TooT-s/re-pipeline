@@ -510,16 +510,51 @@ def build_payload(bn, bv, mode, target, args):
         rx, lim = _rx(args), _limit(args)
         # 先数全、再截断（同 ghidra-batch.py 的理由）：凑够 lim 就 break 会让
         # 驱动不知道总数，而信封仍会声称一个 total —— 那是假信息，不是 unknown。
+        #
+        # 段归属：2026-12-07 在 ACE-BASE.sys 上发现，PE 可以有非标准命名的
+        # 可执行段（.tvm0 = 腾讯虚拟化保护段，2976 KB）。在那样的段上
+        # <total> 不具可比性（ghidra 279 / ida 417 / 交集 236，两边都报
+        # truncated=false），一个总数字会让消费者以为函数表是完整的。
+        #
+        # BN 6.0.10601: bv.segments 是 **list** 不是 dict（见 _pairs 的注释），
+        # 且 get_segment_at 在本环境返回 None —— 所以一次性用 _pairs 建
+        # (start, end, name) 索引再二分，别在函数循环里逐个遍历 bv.segments。
+        import bisect as _bisect
+        _segs = []
+        for nm, sg in _pairs(bv.segments):
+            try:
+                _segs.append((int(sg.start), int(sg.end), str(nm)))
+            except Exception:
+                continue
+        _segs.sort()
+        _starts = [s[0] for s in _segs]
+
+        def _sect_of(ea):
+            if not _segs:
+                return None
+            i = _bisect.bisect_right(_starts, int(ea)) - 1
+            if i < 0:
+                return None
+            lo, hi, nm = _segs[i]
+            return nm if lo <= int(ea) < hi else None
+
         for f in bv.functions:
             if rx and not rx.search(f.name or ""):
                 continue
             rows.append({"ea": f.start, "name": f.name,
                          "size": (f.total_bytes if hasattr(f, "total_bytes") else None),
-                         "basic_blocks": len(list(f.basic_blocks))})
+                         "basic_blocks": len(list(f.basic_blocks)),
+                         "section": _sect_of(f.start)})
         total = len(rows)
+        by_section = {}
+        for r in rows:
+            k = str(r.get("section"))
+            by_section[k] = by_section.get(k, 0) + 1
+        by_section = dict(sorted(by_section.items(), key=lambda x: -x[1]))
         if lim:
             rows = rows[:lim]
         payload["total"] = total
+        payload["by_section"] = by_section
         payload["count"] = len(rows)
         payload["functions"] = rows
         return payload
@@ -2535,6 +2570,12 @@ def evaluate(ev, mode, payload, out_dir=None):
         # total=上游总量、count=本次返回 —— 两个数分开喂，caps.truncated
         # 才能被推导出来。之前只传 count，等于声称「上游就只有这么多」。
         ev.cap(payload.get("total"), payload.get("count"))
+        # 段分解：单靠 total 会掩盖「某个可执行段基本没扫」(2026-12-07)。
+        bs = payload.get("by_section") or {}
+        if bs:
+            # verdict 显式给：record() 缺省时按 "equal" 拿 dict 跟中文说明比，恒假。
+            ev.record("函数按段分布", bs, "by_section", verdict="pass")
+            ev.limit("by_section: %s" % json.dumps(bs, ensure_ascii=False))
 
     elif mode == "decompile":
         if payload.get("error"):
