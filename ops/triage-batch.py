@@ -220,9 +220,35 @@ def cmd_version(name, args, ev):
     ver = m.group(1) if m else ""
     if ver:
         _VER_CACHE[name] = ver
-    ev.assert_nonempty(ver or raw, "%s 能报出版本" % name)
+    # ## 判据不能把「工具有输出」当成「能报出版本」
+    #
+    # 旧代码：`ev.assert_nonempty(ver or raw, "%s 能报出版本" % name)`
+    #
+    # `ver or raw` 的意思是「抽不到版本号时，只要有任何输出就算通过」——
+    # 而 claim 说的是「能报出版本」。2026-12-08 实测（stub 往 stderr 打两行
+    # ERROR 后 exit 1）：
+    #     version=''  raw="ERROR: failed to load library 'libcapstone.dll'..."
+    #     payload.exit_code=1   verdict=pass   claim=pass
+    # 「工具坏了、没有版本号」被记成「capa 能报出版本」，错误方向固定：永远读成正常。
+    #
+    # 判据改成三段，主语统一到「版本号」：
+    #   有版本号            -> pass
+    #   没版本号但进程正常  -> unknown（工具跑了，没按 --version 的约定报版本）
+    #   没版本号且进程失败  -> fail（工具自己坏了）
+    # 注释里点明「没有版本号」这件事仍留在 payload.raw 里，供人看原文。
+    if ver:
+        ev.record("%s 能报出版本" % name, ver, "非空版本号", verdict="pass")
+    elif run.timed_out:
+        ev.assert_unknown("%s 能报出版本" % name,
+                          "version 调用超时（%ss），未给出结论" % args.timeout)
+    else:
+        ev.record("%s 能报出版本" % name, ver, "非空版本号",
+                  verdict="fail" if run.exit_code != 0 else "unknown")
     return {"mode": "version", "tool": name, "version": ver, "entry": exe,
-            "exit_code": run.exit_code, "raw": raw[:300]}
+            "exit_code": run.exit_code, "raw": raw[:300],
+            # 没有版本号时把「为什么」结构化写出来 —— 只留 raw 会让
+            # 消费方以为「这个字段没实现」。
+            "version_source": "stdout+stderr regex" if ver else None}
 
 
 def capa_parse_hits(data):
@@ -1622,6 +1648,33 @@ def cmd_apk(name, args, ev):
     payload = {"mode": "apk", "apk": args.binary, "exit_code": run.exit_code,
                "tool": os.path.basename(exe)}
 
+    # ## `apk` 是第六个必须共用 `_mark_not_run` 的动词 —— 而且它最危险
+    #
+    # 2026-12-08 实测：`capa`/`die`/`yara`/`floss`/`goresym` 五个都已走
+    # `_mark_not_run`（那个 docstring 收了四条实测），`apk` 漏了。它同样是
+    # **解析结构化输出**的动词，所以同样的病在这里更重：
+    #
+    # aapt2 是边扫边打的。被 `--timeout` 杀掉时 stdout 里留下一份
+    # **看起来完整**的 badging 前缀。旧代码直接解析它：
+    #
+    #   桩先吐 5 行合法 badging 再挂 60s，--timeout 3：
+    #     rc=0  verdict=**pass**  timing.timed_out=**True**
+    #     package='com.fake.partial'  version='1.2.3'  abis=['arm64-v8a']
+    #     permissions=[]  ->  assert_note「权限条数 0」pass
+    #
+    # 同一个信封里同时说「超时了」和「这个 APK 零权限」。后者是与安全直接
+    # 相关的错误结论，且**错误方向固定**：被杀得越早，读到的权限越少，
+    # 即危险性被系统性低估。真 termux.apk 实测 45 条权限，被截断时读到 0。
+    #
+    # 所以这里不只是「超时报 unknown」，是「被杀进程的 stdout 是前缀，
+    # 不是结论」—— 同 `die` 的判据（`ops/triage-batch.py` 的 die 分支注释）。
+    if _mark_not_run(ev, payload, run, "apk", args.timeout):
+        return payload
+    if payload.get("timed_out") or payload.get("failure_kind") == "timeout":
+        payload["stdout_bytes"] = len(out)
+        payload["stderr_tail"] = (run.stderr or "")[-600:]
+        return payload
+
     def grab(rx):
         m = re.search(rx, out, re.MULTILINE)
         return m.group(1).strip() if m else None
@@ -1754,7 +1807,33 @@ def main(argv=None):
                 "de4dot": cmd_de4dot, "apk": cmd_apk, "raw": cmd_raw}
     try:
         if args.mode == "version":
-            payload = handlers[args.mode](args.extra[0] if args.extra else "capa", args, ev)
+            # ## `version <tool>` 的工具名从哪来 —— 曾经取错了地方
+            #
+            # 旧代码：`handlers["version"](args.extra[0] if args.extra else "capa", ...)`
+            #
+            # 但 `args.extra = raw_argv`（见 `main` 开头），而 `raw_argv` **只在
+            # `args.mode == "raw"` 时**才被填。`version` 模式下它恒为 []，于是
+            # `version floss` 永远 `find_tool("capa")`，读 capa 的版本号当成 floss 的。
+            #
+            # 2026-12-08 实测（6 个工具全报同一个版本）：
+            #     version capa   -> tool='capa' version='10.0.0' entry=...capa.EXE
+            #     version floss  -> tool='capa' version='10.0.0' entry=...capa.EXE
+            #     version yara   -> tool='capa' version='10.0.0'
+            #
+            # 失败形态是最难发现的那种：**输出合法、verdict=pass、exit=0，
+            # 版本号也真实存在**，只是主语错了。下游拿它做版本门控会在错误的
+            # 工具上做正确的判断。
+            #
+            # 修法：`version` 不在 NEEDS_BINARY 里，所以第二个位置参数
+            # （`args.binary`）本来就装着工具名 —— 用真值来源，不再借 extra。
+            # `extra` 那条路保留给 `raw`（它的第一个元素确实是工具名）。
+            if args.extra:
+                tool_name = args.extra[0]
+            elif args.binary:
+                tool_name = args.binary
+            else:
+                tool_name = "capa"
+            payload = handlers[args.mode](tool_name, args, ev)
         else:
             payload = handlers[args.mode](args.mode, args, ev)
     except SystemExit:

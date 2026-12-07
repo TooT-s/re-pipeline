@@ -97,15 +97,34 @@ def call(verb, args, env=None, timeout=900):
 
 
 def payload_of(env_json):
-    return (env_json.get("json") or {}).get("payload") or {}
+    """取 payload。**两种信封都要认**：
+
+    - `call()` 走 cli_backends -> 外层包一层 {"ok","verdict","json":{...信封...}}
+    - `call_direct()` / `call_via_argv()` 直调驱动 -> 驱自己 emit 的信封，无 json 层
+
+    2026-12-08 实测：G17/G18 第一版只用 `env["json"]["payload"]`，在直调信封上
+    恒为 None，于是「payload.tool=None」看起来像驱动的缺陷 —— 其实是 gate
+    读错了层。这是本次审计里第 8 次同形错误（判据引用了没读过的结构）。
+    统一在这里兼容，比每个 check 各自记得传对访问器可靠。
+    """
+    inner = env_json.get("json")
+    if isinstance(inner, dict):
+        return inner.get("payload") or {}
+    return env_json.get("payload") or {}
 
 
 def asserts_of(env_json):
-    return (env_json.get("json") or {}).get("assertions") or []
+    inner = env_json.get("json")
+    if isinstance(inner, dict):
+        return inner.get("assertions") or []
+    return env_json.get("assertions") or []
 
 
 def verdict_of(env_json):
-    return (env_json.get("json") or {}).get("verdict") or env_json.get("verdict")
+    inner = env_json.get("json")
+    if isinstance(inner, dict):
+        return inner.get("verdict") or env_json.get("verdict")
+    return env_json.get("verdict")
 
 
 def assertion_named(env_json, needle):
@@ -227,7 +246,90 @@ def build_fixtures():
     if not os.path.isfile(p_sleep):
         raise RuntimeError("csc 没能产出 stub_sleepy.exe")
     made["stub_sleepy"] = p_sleep
+
+    # (7) `version` 的阴性对照桩：能跑、会退出 1、但**没有版本号**。
+    #     旧判据 `ver or raw` 会把「只有 stderr 报错」判成「能报出版本」。
+    errver_src = os.path.join(STUB, "errver.cs")
+    open(errver_src, "w", encoding="utf-8").write(ERRVER_CS)
+    p_ev = os.path.join(STUB, "stub_errver.exe")
+    if os.path.isfile(p_ev):
+        os.remove(p_ev)
+    subprocess.run([CSC, "/nologo", "/target:exe", "/out:" + p_ev, errver_src],
+                   capture_output=True, timeout=180)
+    if not os.path.isfile(p_ev):
+        raise RuntimeError("csc 没能产出 stub_errver.exe")
+    made["stub_errver"] = p_ev
+
+    # (8) `apk` 的阳性桩：先吐 5 行**看起来完整**的 badging，再挂住。
+    #     被 --timeout 杀掉时 stdout 里留下的前缀会被当成完整结论 ——
+    #     「permissions=0 条」是这里最危险的产物（危险性被系统性低估）。
+    pb_src = os.path.join(STUB, "partial_badging.cs")
+    open(pb_src, "w", encoding="utf-8").write(PARTIAL_BADGING_CS)
+    p_pb = os.path.join(STUB, "stub_partial_badging.exe")
+    if os.path.isfile(p_pb):
+        os.remove(p_pb)
+    subprocess.run([CSC, "/nologo", "/target:exe", "/out:" + p_pb, pb_src],
+                   capture_output=True, timeout=180)
+    if not os.path.isfile(p_pb):
+        raise RuntimeError("csc 没能产出 stub_partial_badging.exe")
+    made["stub_partial_badging"] = p_pb
+
+    # (9) apk 的阴性对照：hard-manifest 里最大的那个 APK
+    hard = os.path.join(ROOT, "corpus", "hard-manifest.json")
+    if os.path.isfile(hard):
+        _m = json.load(open(hard, encoding="utf-8"))
+        _apks = []
+        for _v in (_m.get("items") or {}).values():
+            _p = _v.get("path") if isinstance(_v, dict) else _v
+            if _p and str(_p).lower().endswith(".apk") and os.path.isfile(_p):
+                _apks.append(_p)
+        if _apks:
+            made["termux_apk"] = max(_apks, key=os.path.getsize)
+    made.setdefault("termux_apk", "")
+
     return made
+
+
+ERRVER_CS = r'''
+using System;
+
+class ErrVer {
+    static int Main(string[] args) {
+        // 模拟「工具能跑，但报的是错，没有版本号」:
+        // 旧判据 `ver or raw` 会把它判成「能报出版本」。
+        Console.Error.WriteLine("ERROR: failed to load library 'libcapstone.dll'");
+        Console.Error.WriteLine("capa: cannot initialize the engine");
+        return 1;
+    }
+}
+'''
+
+
+PARTIAL_BADGING_CS = r'''
+using System;
+using System.Threading;
+
+class PartialBadging {
+    static int Main(string[] args) {
+        // 先吐一段合法 badging（模拟 aapt2 打到一半），再挂住 ——
+        // 被 --timeout 杀掉时，stdout 里留下一份**看起来完整**的 badging。
+        Console.Out.Write("package: name='com.fake.partial' versionCode='7' versionName='1.2.3'\n");
+        Console.Out.Write("sdkVersion:'21' targetSdkVersion:'33'\n");
+        Console.Out.Write("application-label:'Partial'\n");
+        Console.Out.Write("launchable-activity: name='com.fake.Main'\n");
+        Console.Out.Write("native-code: 'arm64-v8a'\n");
+        Console.Out.Flush();
+        int secs = 60;
+        try {
+            string s = Environment.GetEnvironmentVariable("STUB_SLEEP_SECS");
+            if (!string.IsNullOrEmpty(s)) secs = int.Parse(s);
+        } catch {}
+        Thread.Sleep(secs * 1000);
+        // 真正完整的 badging 还有权限等 200 行 —— 永远不会到这里
+        return 0;
+    }
+}
+'''
 
 
 SLEEPY_CS = r'''
@@ -305,6 +407,38 @@ def need(cond, msg):
     """判据前提检查：不成立就抛 GateError（SKIP），不是 return False。"""
     if not cond:
         raise GateError(msg)
+
+
+def call_via_argv(argv_list, env=None, timeout=300):
+    """按**真命令行 argv** 调 triage-batch.py，返回 (envelope_dict, cli_rc)。
+
+    与 `call()` 的区别：`call()` 走 `cli_backends.py call <verb> <json>`，
+    参数只能经 schema 表达 —— 而 `version` 的工具名是**位置参数**，
+    schema 里根本没有 `tool` 字段（实测 properties 只有
+    deep/detect/entropy/envelope/limit/min_len/only/out/raw/retries/rules/
+    strings/tag/timeout/types），所以走那条路**无法指定工具名**，
+    只能落到默认值 capa。要验「version 读的是不是你请求的工具」，
+    必须绕过 schema 直接给 argv。
+
+    这不是偷懒 —— 它是这个缺陷能长期存在的原因之一：MCP 侧根本
+    没有「问某个具体工具版本」的能力。
+    """
+    cmd = [PY, os.path.join(ROOT, "ops", "triage-batch.py")] + list(argv_list)
+    cmd += ["--envelope"]
+    e = dict(os.environ)
+    e.update(env or {})
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout,
+                           env=e)
+    except subprocess.TimeoutExpired:
+        return {"_gate_error": "gate 侧超时 %ss" % timeout}, -1
+    raw = p.stdout.decode("utf-8", "replace").strip()
+    try:
+        env_json = json.loads(raw)
+    except ValueError:
+        return {"_gate_error": "CLI 输出不是 JSON: %r / stderr=%r"
+                % (raw[:200], p.stderr.decode("utf-8", "replace")[:200])}, p.returncode
+    return env_json, p.returncode
 
 
 def check(cid, desc):
@@ -1236,6 +1370,151 @@ def g16c(F):
     ok = a.get("verdict") == "pass" and "未实现" in (a.get("observed") or "")
     basis = ("language_strings_missed=%s | observed=%r"
              % (c.get("language_strings_missed"), (a.get("observed") or "")[:100]))
+    return ok, basis
+
+
+# ── G17：version 动词必须真读被请求的那个工具 ────────────────────────────
+
+@check("G17a", "version <tool> 必须读被请求的那个工具，不能固定读 capa（阳性）")
+def g17a(F):
+    """`ops/triage-batch.py:1757`：
+
+        payload = handlers[args.mode](args.extra[0] if args.extra else "capa", args, ev)
+
+    但 `args.extra = raw_argv`（`:1732`），而 `raw_argv` 只在 `args.mode == "raw"`
+    时才被填（`:1700-1708`）。`version` 模式下它恒为 `[]`，于是 `version floss`
+    **永远执行 `find_tool("capa")`**，读 capa 的版本号当成 floss 的。
+
+    实测（真 argv）：
+        version capa  -> payload.tool='capa'  version='10.0.0'  entry=...capa.EXE
+        version floss -> payload.tool='capa'  version='10.0.0'  entry=...capa.EXE
+        version yara  -> payload.tool='capa'  version='10.0.0'
+        （6 个工具全报 'capa.EXE 10.0.0'）
+
+    这是「失败形态看起来正常」的极端形态：**输出合法、verdict=pass、exit=0，
+    数字正确（确实是某个真工具的版本），只是主语错了。** 消费方拿它做版本门控
+    （例如「capa < 10 没有 -j」）会在错误的工具上做正确的判断。
+
+    判据输入量：`payload.tool` 必须等于请求的工具名，`payload.entry` 必须指向
+    那个工具的路径，`payload.version` 必须来自它。
+    """
+    rows, bad = [], []
+    for name in ("capa", "floss", "die", "yara", "goresym", "de4dot"):
+        env, _rc = call_via_argv(["version", name])
+        p = payload_of(env)
+        got = p.get("tool")
+        entry = (p.get("entry") or "").lower()
+        # tool 主语对，且 entry 指向那个工具（goresym 的目录名与工具名同形）
+        ok = (got == name and name in entry)
+        rows.append("%s->tool=%r" % (name, got))
+        if not ok:
+            bad.append(name)
+    basis = "各工具 version 的 payload.tool: %s | 主语错: %s" % (
+        " ".join(rows), bad or "无")
+    return not bad, basis
+
+
+@check("G17b", "version 在不同工具上必须给出不同版本号（防同一实现被复用）")
+def g17b(F):
+    """若 6 个工具全报同一个版本字符串，那一定是只读了一个工具。
+    这不是「恰好版本相同」—— 6 个不同厂商的二进制不可能同版本。
+    答案是「分发不到」，只能用「版本集合的唯一性」反推。
+    """
+    seen = {}
+    for name in ("capa", "floss", "die", "yara", "goresym", "de4dot"):
+        env, _rc = call_via_argv(["version", name])
+        seen[name] = (payload_of(env).get("version") or "")
+    uniq = set(v for v in seen.values() if v)
+    ok = len(uniq) >= 2
+    basis = "version 串分布: %s | 唯一值 %d 个（>=2 才说明分发到位）" % (
+        seen, len(uniq))
+    return ok, basis
+
+
+@check("G17c", "version 读不到版本号时不得判 pass，claim 不得说「能报出版本」（阴性对照）")
+def g17c(F):
+    """`ops/triage-batch.py:223`：
+
+        ev.assert_nonempty(ver or raw, "%s 能报出版本" % name)
+
+    `ver` 是正则抽出的版本号，`raw` 是 stdout+stderr 全文。`ver or raw` 的意思是
+    「抽不到版本号时，只要有**任何**输出就算通过」—— 而 claim 说的是「能报出版本」。
+
+    实测（`stub_errver.exe` 往 stderr 打两行 ERROR 后退出 1）：
+        version=''   raw="ERROR: failed to load library 'libcapstone.dll'..."
+        payload.exit_code=1   verdict=**pass**   claim=**pass**
+    「工具坏了、没有版本号」被记成「capa 能报出版本」。错误方向固定：
+    永远读成「正常」。
+
+    判据输入量：`payload.version` 非空才算 pass；只有 `raw` 不算。
+    """
+    need(os.path.isfile(F.get("stub_errver", "")), "缺 stub_errver.exe 夹具")
+    env, _rc = call_direct("version", [], env={"CAPA": F["stub_errver"]})
+    p = payload_of(env)
+    a = assertion_named(env, "能报出版本")
+    need(a is not None, "没有「能报出版本」这条断言")
+    ok = (not p.get("version")) and a.get("verdict") != "pass"
+    basis = ("真输出无版本号时: version=%r raw=%r | 该断言 verdict=%s"
+             "（pass=缺陷：把「工具坏了」记成「能报版本」）"
+             % (p.get("version"), (p.get("raw") or "")[:56], a.get("verdict")))
+    return ok, basis
+
+
+# ── G18：apk 是第五个漏掉 _mark_not_run 的解析型动词 ─────────────────────
+
+@check("G18a", "apk 在真超时且只有半份 badging 时不得判 pass（阳性）")
+def g18a(F):
+    """`ops/triage-batch.py:1607-1650` 的 `cmd_apk` 是**唯一一个既解析结构化
+    输出、又不调 `_mark_not_run` 的动词**。capa/die/yara/floss/goresym 五个
+    都已修（`_mark_not_run` 的 docstring 收录了四条实测），apk 漏了。
+
+    后果比「超时报 fail」更严重：aapt2 是**边扫边打**的，被杀时 stdout 里留下
+    一份**看起来完整**的 badging 前缀。旧代码把它当完整输出解析，于是：
+
+        部分badging+挂住（stub 先吐 5 行合法 badging 再挂 60s，--timeout 3）:
+            rc=0  verdict=**pass**  timing.timed_out=**True**
+            package='com.fake.partial'  version='1.2.3'  abis=['arm64-v8a']
+            permissions=[]  →  assert_note「权限条数 0」pass
+
+    同一个信封里同时说「超时了」和「这个 APK 零权限」。后者是与安全直接相关的
+    错误结论，而它的错误方向固定：**永远读成「权限更少」**（被杀越早，读到的
+    权限越少），即危险性被系统性低估。
+
+    判据输入量：`timing.timed_out is True` 时，`verdict` 不得是 pass，
+    且 `payload` 必须把「超时」结构化写出来（`timed_out` / `failure_kind`）。
+    """
+    need(os.path.isfile(F.get("stub_partial_badging", "")), "缺 stub_partial_badging.exe")
+    need(os.path.isfile(F.get("termux_apk", "")), "缺 APK 夹具")
+    env, _rc = call_direct("apk", [F["termux_apk"], "--timeout", "3"],
+                           env={"AAPT2": F["stub_partial_badging"]})
+    p = payload_of(env)
+    t = env.get("timing") or {}
+    structured = (p.get("timed_out") is True or p.get("failure_kind") == "timeout")
+    ok = (t.get("timed_out") is True and verdict_of(env) != "pass" and structured)
+    basis = ("timing.timed_out=%s verdict=%s payload.timed_out=%s "
+             "failure_kind=%s | 半份 badging 读出 package=%r permissions=%d 条"
+             % (t.get("timed_out"), verdict_of(env), p.get("timed_out"),
+                p.get("failure_kind"), p.get("package"),
+                len(p.get("permissions") or [])))
+    return ok, basis
+
+
+@check("G18b", "apk 正常读完时不得因为新增判据而误报超时（阴性对照）")
+def g18b(F):
+    """防「一刀切把 apk 全判 partial」。真 aapt2 在正常 APK 上必须仍然 pass，
+    且不得出现 timed_out/failure_kind —— 否则 G18a 可以靠「永远 partial」通过。
+    """
+    need(os.path.isfile(F.get("termux_apk", "")), "缺 APK 夹具")
+    env, _rc = call_direct("apk", [F["termux_apk"], "--timeout", "600"])
+    p = payload_of(env)
+    t = env.get("timing") or {}
+    ok = (t.get("timed_out") is not True
+          and verdict_of(env) == "pass"
+          and bool(p.get("package"))
+          and not p.get("timed_out") and not p.get("failure_kind"))
+    basis = ("真 aapt2: verdict=%s timed_out=%s package=%r permissions=%d 条"
+             % (verdict_of(env), t.get("timed_out"), p.get("package"),
+                len(p.get("permissions") or [])))
     return ok, basis
 
 
