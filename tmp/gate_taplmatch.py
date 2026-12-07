@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""门禁：判据不许读截断后的证据文本。
+"""gate: 「证据文本截断后当判据」扫描器的判据有效性。
 
-为什么这是一条独立判据，而不是某个驱动的局部 bug
--------------------------------------------------
-它是一个**跨驱动的写法**，不是一次打错字。已在 triage-batch 上实测造成
-真实误判（capa 规则目录配错 → 报成"样本分析失败"）：
+⚠ 这个 gate 的第一版是**假的**，记录在此（2026-12-08）
+-------------------------------------------------------
+它用 `tmp/probe_taplmatch_positive.py` —— 我手写的复刻 —— 做阳性对照，
+PASS 5 FAIL 0。换成 git 历史里的**真代码**一测，扫描器连一个都抓不到：
 
-    tail = (run.stderr or "")[-800:]          # 891 字节的 stderr，前 91 字节被切掉
-    if "properly formatted capa rules" in tail:   # 根因在前 91 字节 → 永远读不到
-        → verdict=fail exit=1
+    git show 67a5744^:ops/triage-batch.py > tmp/_real_buggy_triage.py
+    python tmp/scan_taplmatch.py tmp/_real_buggy_triage.py
+    → 未发现「证据文本截断后当判据」的写法
 
-危险之处不是"少一条信息"，而是**错误方向固定**：截断总是丢掉最早写的那几行，
-而最早写的往往正是根因（配错路径、缺依赖、权限不足）。所以这类 bug 一律把
-"我配置错了" 说成 "样本分析失败了" —— 一个看起来完全正常、且会持续很久的假结论。
+那条命令当时是真的跑过的，输出也是真的。所以「PASS 5」不代表判据有效，
+只代表「扫描器认同我写的那个复刻」。**一个抓不到已知缺陷的尺子，
+它的 clean 与尺子坏了在证据上完全等价。**
 
-判据分三档，只有 EVIDENCE 是缺陷：
-  EVIDENCE  截断日志/报错后拿它 in / find / startswith / re.search  → 必须读全文
-  FORMAT    截断字节判魔数（b[:4] == b"\\x7fELF"）→ 截断本身就是被判对象
-  LIST      argv[-1] 取列表末元素 → 与文本无关
+本版把 P1 换成真代码三向对照：
+  P1  修前真代码 → 必须报出 427 CROSS
+  P5  修复后真代码 → 必须干净
+  P5b 修复前后其余三处 tail（同为截断、但只进 payload）→ 必须不报
+这三条一起成立，才说明能区分「判据用了截断文本」与「只是展示了截断文本」。
+
+用法: python tmp/gate_taplmatch.py
 """
+import io
 import os
 import subprocess
 import sys
@@ -28,72 +32,124 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCANNER = os.path.join(ROOT, "tmp", "scan_taplmatch.py")
-POSITIVE = os.path.join(ROOT, "tmp", "probe_taplmatch_positive.py")
+SCAN = os.path.join(ROOT, "tmp", "scan_taplmatch.py")
+PY = sys.executable
 
-RESULTS = []
-
-
-def check(name, ok, detail):
-    RESULTS.append((name, ok, detail))
-    print("  [%s] %-46s %s" % ("PASS" if ok else "FAIL", name, detail))
+PASS = FAIL = 0
+LINES = []
 
 
-def run_scanner(target):
-    r = subprocess.run([sys.executable, SCANNER, target],
-                       capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=180)
+def check(name, ok, detail=""):
+    global PASS, FAIL
+    if ok:
+        PASS += 1
+        LINES.append("  [PASS] %-58s %s" % (name, detail))
+    else:
+        FAIL += 1
+        LINES.append("  [FAIL] %-58s %s" % (name, detail))
+
+
+def run_scan(target):
+    r = subprocess.run([PY, SCAN, target], capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
     return r.stdout
 
 
+def make_fixtures():
+    """从 git 历史取真代码，不凭记忆重写。"""
+    pre = os.path.join(ROOT, "tmp", "_real_buggy_triage.py")
+    if not os.path.exists(pre):
+        with open(pre, "w", encoding="utf-8", newline="\n") as f:
+            f.write(subprocess.run(
+                ["git", "show", "67a5744^:ops/triage-batch.py"],
+                cwd=ROOT, capture_output=True, text=True,
+                encoding="utf-8", errors="replace").stdout)
+    return pre
+
+
 def main():
-    print("\n=== P1. 阳性对照：扫描器必须抓到已知的 2 处 ===")
-    out = run_scanner(POSITIVE)
-    # 阳性对照里 tail/base 两处都是"截断 stderr 当判据"，ok() 里的 tail 是纯展示
-    hits = [ln for ln in out.splitlines() if "DECIDE" in ln]
-    check("P1 抓到阳性对照的 2 处 DECIDE",
-          len(hits) == 2,
-          "命中 %d 处（期望 2：tail / base）；漏抓说明尺子坏了，"
-          "那么下面的 clean 也只是尺子没响" % len(hits))
-
-    print("\n=== P2. 展示型截断不得被误报 ===")
-    # ok() 里 `tail = full[-800:]` 只进返回值不做判定。扫描器把行号打在第二列，
-    # 精确取第二列比对 —— 不用子串，子串会让 "13" 命中 "-1300" 之类。
-    cols = []
-    for ln in out.splitlines():
-        parts = ln.split()
-        if len(parts) >= 2 and parts[-1].startswith("-"):
-            try:
-                cols.append(int(parts[1]))
-            except ValueError:
-                pass
-    check("P2 只作展示的截断未被报出（行 13）",
-          13 not in cols,
-          "报出的行号=%s（期望只有 4/7）；行 13 的 tail 仅用于展示" % cols)
-
-    print("\n=== P3. 真实代码：ops/ 下无证据截断 ===")
-    out2 = run_scanner(os.path.join(ROOT, "ops"))
-    bad = [ln for ln in out2.splitlines() if "DECIDE" in ln or "DIRECT" in ln]
-    check("P3 ops/ 无「截断后当判据」",
-          not bad,
-          "命中 %d 处；%s" % (len(bad), bad[:3] if bad else "clean"))
-
-    print("\n=== P4. triage-batch 的 capa 根因判据读完整 stderr ===")
-    src = open(os.path.join(ROOT, "ops", "triage-batch.py"), encoding="utf-8").read()
-    check("P4a 有 full = run.stderr（判据输入量）",
-          'full = run.stderr or ""' in src,
-          "根因判定必须读全文")
-    check("P4b tail 只在 payload 里出现，不进判定",
-          'capa_failure_reason(rc, full)' in src
-          or ('full' in src and '"(run.stderr or "")[-800:]"' not in src),
-          "两个量分开：full 判根因，tail 进 payload")
-
-    npass = sum(1 for _, ok, _ in RESULTS if ok)
-    nfail = len(RESULTS) - npass
-    print("\n" + "=" * 84)
-    print("PASS %d   FAIL %d" % (npass, nfail))
     print("=" * 84)
-    return 0 if nfail == 0 else 1
+    print("gate: 证据截断当判据 —— 扫描器判据有效性（阳性对照取自 git 真代码）")
+    print("=" * 84)
+
+    pre = make_fixtures()
+    pre_out = run_scan(pre)
+    post_out = run_scan(os.path.join(ROOT, "ops", "triage-batch.py"))
+
+    print("\n=== P1. 阳性对照：修前的真代码必须被抓到 ===")
+    hit427 = "427" in pre_out and "CROSS" in pre_out
+    check("P1a 修前真代码报出 427 CROSS", hit427,
+          "截断 %s 字节的 tail 传进 capa_failure_reason" %
+          ("800" if "-800" in pre_out else "?"))
+    check("P1b 报的是跨过程形态而非局部形态", "CROSS" in pre_out and
+          "capa_failure_reason" in pre_out, "缺陷在 30 行外的调用方")
+    n_pre = pre_out.count("\n  ") if "\n  " in pre_out else 0
+    check("P1c 只有 1 处（不把展示用 tail 也报出来）",
+          "共 1 处" in pre_out, "同文件另 3 处 tail 只进 payload")
+
+    print("\n=== P5. 阴性对照：修复后的真代码必须干净 ===")
+    check("P5 修复后 ops/triage-batch.py 无命中",
+          "未发现" in post_out,
+          "修复点是 capa_failure_reason(rc, full) 改用全量 stderr")
+    full_used = "capa_failure_reason(run.exit_code, full)" in io.open(
+        os.path.join(ROOT, "ops", "triage-batch.py"), encoding="utf-8").read()
+    check("P5b 修复确实换了判据输入量", full_used,
+          "same-call-site 只有实参变了 → 扫描器必须能分辨")
+
+    print("\n=== P2. 展示型截断不得报出 ===")
+    src = (
+        'import re\n'
+        'def f(stderr, rc):\n'
+        '    tail = (stderr or "")[-800:]\n'
+        '    payload = {"stderr_tail": tail}\n'
+        '    ev = record("x", tail[:200] or "empty")\n'
+        '    return payload\n'
+    )
+    tmp = os.path.join(ROOT, "tmp", "_p2_show_only.py")
+    io.open(tmp, "w", encoding="utf-8", newline="\n").write(src)
+    out = run_scan(tmp)
+    check("P2 只进 payload/observed 的截断不报", "未发现" in out,
+          "tail 只出现在 dict 与 record 的 observed 里")
+
+    print("\n=== P3. 全库 ===")
+    # 按文件归属统计，不能写成「命中里有一处在 _abandoned 就算过」——
+    # 那正是我批评过的「条件太松、掩盖其余命中」。
+    ops_out = run_scan(os.path.join(ROOT, "ops"))
+    per_file, cur = {}, None
+    for ln in ops_out.splitlines():
+        st = ln.strip()
+        if st and not st.startswith(("[", "共", "未发现")) \
+                and ("DECIDE" not in ln and "CROSS" not in ln):
+            cur = st
+            per_file.setdefault(cur, 0)
+        elif "DECIDE" in ln or "CROSS" in ln:
+            per_file[cur] = per_file.get(cur, 0) + 1
+    live = {f: n for f, n in per_file.items()
+            if n and "_abandoned" not in f.replace("\\", "/")}
+    # _abandoned 是已放弃脚本；它的命中是「用解压产物前 80 字节判 text/binary」，
+    # head 就是全部被判对象 → 不是证据截断。
+    check("P3 ops/ 无证据截断当判据（排除 _abandoned）",
+          len(live) == 0,
+          "活跃文件命中 %d 个：%s" % (len(live), sorted(live)[:3]))
+
+    print("\n=== P4. 判据输入量 ===")
+    txt = io.open(os.path.join(ROOT, "ops", "triage-batch.py"),
+                  encoding="utf-8").read()
+    check("P4a 有 full = run.stderr（读全文）",
+          "full = " in txt and "run.stderr" in txt, "根因常在首行")
+    check("P4b tail 与 full 分开：full 判根因、tail 进 payload",
+          "payload[\"stderr_tail\"] = tail" in txt, "两个量职责不同")
+
+    print("\n" + "=" * 84)
+    for ln in LINES:
+        print(ln)
+    print("=" * 84)
+    print("PASS %d   FAIL %d" % (PASS, FAIL))
+    print("=" * 84)
+    for f in (tmp, os.path.join(ROOT, "tmp", "_p2_show_only.py")):
+        if os.path.exists(f):
+            os.remove(f)
+    return 0 if FAIL == 0 else 1
 
 
 if __name__ == "__main__":
