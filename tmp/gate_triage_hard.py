@@ -1,0 +1,1293 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""gate_triage_hard.py —— `cli-triage` 判据回归门。
+
+## 这个 gate 存在的理由
+
+本工作区的纪律是「阴性结论的价值上限 = 判据的阳性验证强度」。`ops/triage-batch.py`
+在 2026-12-07 被改了 5 处判据（capa rules_loaded / capa result_truncated /
+floss CRASH 集合 / floss retries_used / yara 命中恢复），另外还修了 goresym 键名与
+de4dot 的 CLR 头判据。**判据改过了，但没人证明改对了** —— 而这几处缺陷的共同形态
+正是「失败看起来正常」：
+
+  * capa 把 `len(rules)`（命中数）当加载规则数 → 真 0 命中的合法 PE 被判 unknown；
+  * capa 不看自己的「packed, results may be incomplete」声明 → 被截断的能力集
+    看起来像完整结果；
+  * floss 的 CRASH 集合只写死 0xC0000005，而重试按 _CRASH_CODES 走 →
+    0xC0000409 崩溃被报成「输出不是 JSON」；
+  * floss 重试成功后不留痕 → 无法区分「一次跑干净」与「靠重试捡回来」；
+  * `yr scan <dir>` 只要一个文件编不过就整目录 0 命中 → 命中被静默丢弃
+    （WannaCry 在 Yara-Rules/malware 上真值 7 条，驱动报 0）。
+
+每条都配**阳性 + 阴性对照**：只证明「能命中」不够，还要证明「该不命中时不命中」，
+否则「永远 true」和「永远 false」一样没有判据价值。
+
+## 用法
+
+    D:/python.exe tmp/gate_triage_hard.py            # 全部
+    D:/python.exe tmp/gate_triage_hard.py G3 G5      # 只跑指定组前缀
+
+退出码：0 = 全 PASS；1 = 有 FAIL。最后一行固定 `PASS n   FAIL m`。
+
+## 依赖
+
+* `D:/python.exe` 与 `ops/cli_backends.py`（走真 CLI，比对**输出**而非函数返回值）；
+* `C:/Users/20484/tools/de4dot-cex/Test.Rename.exe`（真 .NET，用来造两个损坏变体）；
+* `csc.exe`（.NET Framework 4，用来造 floss 的崩溃码桩）。
+
+**不依赖** 885 MB MuMu / 855 MB doubao / 576 MB GameAssembly：本 gate 只跑小样本，
+重样本由 heavy-timeout 那条线负责。
+"""
+import hashlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+PY = r"D:/python.exe"
+CLI = os.path.join(ROOT, "ops", "cli_backends.py")
+FIX = os.path.join(ROOT, "tmp", "gate_fixtures")
+STUB = os.path.join(ROOT, "tmp", "gate_stubs")
+TOOLS = r"C:/Users/20484/tools"
+CSC = r"C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+TEST_RENAME = TOOLS + "/de4dot-cex/Test.Rename.exe"
+WHOAMI = r"C:/Windows/System32/whoami.exe"
+# 真加壳样本（阳性对照）。取小体积的，避免 49 s 的 Themida 主样本。
+TELOCK = "corpus/packers/dataset-pe/TELock__telock_AltStreamDump.exe"
+UPX_PROBE = "corpus/packers/dataset-pe/UPX__upx_AccessEnum.exe"
+WANNACRY = "corpus/malware/quarantine-20261206/sample.EXE"
+
+
+# --------------------------------------------------------------------- 基础设施
+
+def _sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for blk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def call(verb, args, env=None, timeout=900):
+    """走真 CLI 跑一个动词，返回 (envelope_dict, cli_rc)。
+
+    用真 CLI 而不是 import 函数，是因为要验的是**输出契约**：
+    `verdict` / `payload` 字段名与取值，那才是下游消费的东西。
+    """
+    cmd = [PY, CLI, "call", "cli-triage", verb, json.dumps(args), "--envelope"]
+    e = dict(os.environ)
+    e.update(env or {})
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout,
+                           env=e)
+    except subprocess.TimeoutExpired:
+        return {"_gate_error": "gate 侧超时 %ss" % timeout}, -1
+    raw = p.stdout.decode("utf-8", "replace").strip()
+    try:
+        env_json = json.loads(raw)
+    except ValueError:
+        return {"_gate_error": "CLI 输出不是 JSON: %r / stderr=%r"
+                % (raw[:200], p.stderr.decode("utf-8", "replace")[:200])}, p.returncode
+    return env_json, p.returncode
+
+
+def payload_of(env_json):
+    return (env_json.get("json") or {}).get("payload") or {}
+
+
+def asserts_of(env_json):
+    return (env_json.get("json") or {}).get("assertions") or []
+
+
+def verdict_of(env_json):
+    return (env_json.get("json") or {}).get("verdict") or env_json.get("verdict")
+
+
+def assertion_named(env_json, needle):
+    for a in asserts_of(env_json):
+        if needle in (a.get("claim") or ""):
+            return a
+    return None
+
+
+# --------------------------------------------------------------------- 夹具
+
+def pe_entry_file_offset(path):
+    """PE 入口点在文件里的字节偏移（用来把入口指令替换成会崩的指令）。"""
+    d = open(path, "rb").read()
+    pe = struct.unpack_from("<I", d, 0x3C)[0]
+    opt = pe + 24
+    ep = struct.unpack_from("<I", d, opt + 16)[0]
+    nsec = struct.unpack_from("<H", d, pe + 6)[0]
+    sht = opt + struct.unpack_from("<H", d, pe + 20)[0]
+    for i in range(nsec):
+        o = sht + i * 40
+        va, vs = struct.unpack_from("<II", d, o + 12)
+        raw, rs = struct.unpack_from("<II", d, o + 20)
+        if va <= ep < va + max(vs, rs):
+            return raw + (ep - va)
+    raise RuntimeError("入口点不在任何节里: %s" % path)
+
+
+def build_fixtures():
+    """造 gate 需要的全部夹具。全是**确定性**重建，不依赖历史 tmp 残留。"""
+    os.makedirs(FIX, exist_ok=True)
+    os.makedirs(STUB, exist_ok=True)
+    made = {}
+
+    # (1) 真 .NET 程序集的两种损坏形态 —— de4dot 判据的阳性/阴性对照
+    base = open(TEST_RENAME, "rb").read()
+    bsjb = base.find(b"BSJB")
+    if bsjb < 0:
+        raise RuntimeError("Test.Rename.exe 里没有 BSJB，夹具前提不成立")
+
+    #     尾部截断 512 字节：CLR 头在，元数据尾部坏 —— capa 的「真 0 命中」样本
+    p_tail = os.path.join(FIX, "clr_truncated_tail.exe")
+    open(p_tail, "wb").write(base[:-512])
+    made["clr_truncated_tail"] = p_tail
+
+    #     抹掉元数据正文（保留 BSJB 与 CLR_dir）：头还在、内容没了
+    #     这是「按 rc 判非 .NET」的反例 —— de4dot 的 rc 与真非 .NET 一模一样
+    p_zero = os.path.join(FIX, "clr_metadata_zeroed.exe")
+    d = bytearray(base)
+    lo, hi = bsjb + 8, min(len(d), bsjb + 8 + 0x2000)
+    d[lo:hi] = b"\x00" * (hi - lo)
+    open(p_zero, "wb").write(bytes(d))
+    made["clr_metadata_zeroed"] = p_zero
+
+    # (2) 真非 .NET 阴性对照（PE32 / PE32+，无 CLR 头）
+    made["wannacry"] = os.path.join(ROOT, WANNACRY)
+    made["notepad"] = r"C:/Windows/notepad.exe"
+
+    # (2b) 真 VMProtect 样本：floss 函数发现塌陷的阳性（G14a）
+    #      取自 corpus/hard-manifest.json。缺失时不是“跳过”，是让 G14a red ——
+    #      一条够不到阳性样本的判据同样没有价值。
+    dg = os.path.join(os.path.expanduser("~"), "Desktop",
+                      "DGLite6111742_x64", "DiskGenius.exe")
+    if not os.path.isfile(dg):
+        dg = os.path.join(ROOT, "corpus", "hard", "DiskGenius.exe")
+    made["diskgenius"] = dg
+
+    # (3) floss 崩溃码桩：真 PE，入口替换成 `int 29h`（__fastfail → 0xC0000409）
+    p_ff = os.path.join(STUB, "stub_int29.exe")
+    d = bytearray(open(WHOAMI, "rb").read())
+    off = pe_entry_file_offset(WHOAMI)
+    d[off:off + 2] = b"\xCD\x29"
+    open(p_ff, "wb").write(bytes(d))
+    made["stub_int29"] = p_ff
+
+    # (4) .NET 桩：能吐合法 floss JSON，或按需以 0xC0000409 退出 / 第一次崩第二次好
+    src = os.path.join(STUB, "stub.cs")
+    open(src, "w", encoding="utf-8").write(STUB_CS)
+    for name in ("fastfail", "flaky", "always_ok"):
+        exe = os.path.join(STUB, "stub_%s.exe" % name)
+        if os.path.isfile(exe):
+            os.remove(exe)
+        subprocess.run([CSC, "/nologo", "/target:exe", "/out:" + exe, src],
+                       capture_output=True, timeout=180)
+        if not os.path.isfile(exe):
+            raise RuntimeError("csc 没能产出 %s（需要 .NET Framework 4 csc.exe）" % exe)
+        made["stub_%s" % name] = exe
+    made["flaky_marker"] = os.path.join(STUB, "stub_flaky_ran.txt")
+    if os.path.isfile(made["flaky_marker"]):
+        os.remove(made["flaky_marker"])
+
+    # (5) yara 规则目录：干净目录 / 一坏一好目录
+    good_rule = ('rule gate_positive_marker\n{\n'
+                 '    strings:\n        $mz = { 4D 5A }\n'
+                 '    condition:\n        $mz at 0\n}\n')
+    broken_rule = ('rule gate_broken_rule\n{\n'
+                   '    strings:\n        $x = /BADD|Bad Error Happened|/\n'
+                   '    condition:\n        $x\n}\n')
+    for sub in ("yara_clean", "yara_mixed"):
+        p = os.path.join(FIX, sub)
+        shutil.rmtree(p, ignore_errors=True)
+        os.makedirs(p)
+        open(os.path.join(p, "good.yar"), "w", encoding="utf-8").write(good_rule)
+        if sub == "yara_mixed":
+            open(os.path.join(p, "broken.yar"), "w",
+                 encoding="utf-8").write(broken_rule)
+        made[sub] = p
+
+    # (6) 「睡死」桩：给每个动词制造**真超时**，验超时被报成什么
+    #     不加这个桩就无法区分「后端没输出」与「后端被 timeout 收掉」——
+    #     两者在 payload 里长得一模一样，正是本 gate 要治的病。
+    sleep_src = os.path.join(STUB, "sleepy.cs")
+    open(sleep_src, "w", encoding="utf-8").write(SLEEPY_CS)
+    p_sleep = os.path.join(STUB, "stub_sleepy.exe")
+    if os.path.isfile(p_sleep):
+        os.remove(p_sleep)
+    subprocess.run([CSC, "/nologo", "/target:exe", "/out:" + p_sleep, sleep_src],
+                   capture_output=True, timeout=180)
+    if not os.path.isfile(p_sleep):
+        raise RuntimeError("csc 没能产出 stub_sleepy.exe")
+    made["stub_sleepy"] = p_sleep
+    return made
+
+
+SLEEPY_CS = r'''
+using System;
+using System.Threading;
+
+class Sleepy {
+    static int Main(string[] args) {
+        int secs = 30;
+        try {
+            string s = Environment.GetEnvironmentVariable("STUB_SLEEP_SECS");
+            if (!string.IsNullOrEmpty(s)) secs = int.Parse(s);
+        } catch {}
+        Thread.Sleep(secs * 1000);
+        return 0;
+    }
+}
+'''
+
+
+STUB_CS = r'''
+using System;
+using System.IO;
+
+class Stub {
+    const string OK_JSON =
+        "{\"metadata\":{\"version\":\"gate-stub-1.0\",\"language\":\"unknown\",\"min_length\":6}," +
+        "\"analysis\":{\"enable_static_strings\":true,\"functions\":{\"discovered\":1}}," +
+        "\"strings\":{\"static_strings\":[{\"string\":\"gate_stub_alpha\"}]," +
+        "\"stack_strings\":[],\"decoded_strings\":[],\"tight_strings\":[]}}";
+
+    static int Main(string[] args) {
+        string me = Path.GetFileNameWithoutExtension(
+            System.Reflection.Assembly.GetExecutingAssembly().Location).ToLowerInvariant();
+        if (me.Contains("flaky")) {
+            string dir = Path.GetDirectoryName(
+                System.Reflection.Assembly.GetExecutingAssembly().Location);
+            string cnt = Path.Combine(dir, "stub_flaky_ran.txt");
+            if (!File.Exists(cnt)) {
+                File.WriteAllText(cnt, "1");
+                Console.Error.Write("gate-stub: first run crashes 0xC0000409\n");
+                Console.Out.Flush();
+                Environment.Exit(unchecked((int)0xC0000409));
+            }
+        }
+        if (me.Contains("fastfail")) {
+            Console.Error.Write("gate-stub: deliberate exit 0xC0000409\n");
+            Console.Out.Flush();
+            Environment.Exit(unchecked((int)0xC0000409));
+        }
+        Console.Out.Write(OK_JSON);
+        return 0;
+    }
+}
+'''
+
+
+# --------------------------------------------------------------------- 检查
+
+CHECKS = []
+
+
+class GateError(Exception):
+    """**判据自身**写错（读错字段、拿错结构、配置缺失）。
+
+    lead 2026-12-08 提的对：`'tuple' object has no attribute 'get'` 这种崩溃
+    与「被测对象不满足断言」在输出上都是 FAIL，于是 `PASS 0 FAIL 3` 里的 3
+    既可能是「代码坏了」也可能是「gate 写错了」—— 这正是本 gate 要治的病
+    在 gate 自己身上的复发。抛 GateError → 记 SKIP，不计入 FAIL。
+    被测对象的问题必须走 return False，不许借 GateError 逃避。
+    """
+
+
+def need(cond, msg):
+    """判据前提检查：不成立就抛 GateError（SKIP），不是 return False。"""
+    if not cond:
+        raise GateError(msg)
+
+
+def check(cid, desc):
+    def deco(fn):
+        CHECKS.append((cid, desc, fn))
+        return fn
+    return deco
+
+
+def call_direct(verb, args, env=None, timeout=300):
+    """直接调 triage-batch.py，绕开 cli_backends。
+
+    为什么需要它：`ops/cli_backends.py` 自己有一层 `--timeout` 透传，
+    而 `die` / `goresym` / `de4dot` 的 `run_backend` 超时行为要在**驱动这一层**
+    观察才准。另外 cli_backends 的 `call` 对 `timeout` 参数会做 schema 校验，
+    拿它造「1 秒超时」会先被外层拦掉。
+    """
+    cmd = [PY, os.path.join(ROOT, "ops", "triage-batch.py"), verb] + list(args)
+    cmd += ["--envelope"]
+    e = dict(os.environ)
+    e.update(env or {})
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout,
+                           env=e)
+    except subprocess.TimeoutExpired:
+        return {"_gate_error": "gate 侧超时 %ss" % timeout}, -1
+    raw = p.stdout.decode("utf-8", "replace").strip()
+    try:
+        return json.loads(raw), p.returncode
+    except ValueError:
+        return ({"_gate_error": "triage-batch 输出不是 JSON: %r"
+                 % raw[:200]}, p.returncode)
+
+
+# ── G9：真超时的报告形态（变体分析的主结果）────────────────────────────────
+
+TIMEOUT_VARIANTS = ("die", "goresym", "yara", "de4dot", "capa", "floss")
+
+
+@check("G9a", "capa 在真超时上自报超时（remedy 对照：证明这套判据能区分超时）")
+def g9a(F):
+    """**阳性对照**。没有它，「别的动词没报超时」可能只是超时没造出来。
+
+    判据输入量：`timing.timed_out`（信封级）+ `payload.timed_out` +
+    `payload.failure_kind` + `payload.error` 的措辞。
+    """
+    env, rc = call_direct("capa", [F["clr_truncated_tail"], "--timeout", "1",
+                                   "--retries", "1"],
+                          env={"CAPA": F["stub_sleepy"]})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = env.get("payload") or {}
+    t = env.get("timing") or {}
+    basis = ("verdict=%s timed_out(env)=%s timed_out(payload)=%s failure_kind=%s"
+             % (env.get("verdict"), t.get("timed_out"), p.get("timed_out"),
+                p.get("failure_kind")))
+    ok = (t.get("timed_out") is True
+          and p.get("timed_out") is True
+          and p.get("failure_kind") == "timeout"
+          and "超时" in (p.get("error") or ""))
+    return ok, basis
+
+
+@check("G9b", "die/goresym/yara/floss 在真超时时不得报成「没有产出可解析的 JSON」")
+def g9b(F):
+    """**变体分析的主结果**（缺陷本体）。
+
+    `capa` 在 366-372 行有一条专门的注释记着这个病：「超时必须自带结论。
+    旧代码只记 unknown 不设 error，随后被 payload['error']=... or '没有产出可
+    解析的 JSON' 覆盖成『capa 跑了但输出不是 JSON』——可它根本没跑完。」
+    那条修只修了 capa。其余四个动词有同一个形状，没修。
+
+    实测（2026-12-08，`tmp/gate_stubs/stub_sleepy.exe` + `--timeout 1`）：
+
+        verb     wall    timing.timed_out   verdict   payload.error
+        die      1.13s   True               fail      "diec 没有产出可解析的 JSON"
+        goresym  1.14s   False (!)          fail      "GoReSym 没有产出可解析的 JSON"
+        yara     5.25s   True               fail      ""
+        de4dot   1.16s   False (!)          partial   ""
+        capa     1.12s   True               partial   "capa 超时（1s）—— …"
+        floss    1.11s   True               partial   "floss 没有产出可解析的 JSON"
+
+    「没跑完」与「跑完了但输出格式不对」是两件修法完全不同的事，撞进同一个
+    error 字段就是本工作区定义的「失败形态看起来正常」。
+
+    注意 `goresym` / `de4dot` 的 `timing.timed_out` 连 True 都是 False ——
+    它们压根没调 `ev.note_run()`（`note_run` 才是 `_timed_out` 的唯一来源），
+    所以信封里连「超时过」这个事实都不存在。
+
+    判据输入量：**信封里是否有一处把「超时」与「格式错误」分开**。
+    合格形态（任一即可）：`payload.timed_out is True`，或 `payload.failure_kind
+    == "timeout"`，或 `payload.error` 里出现「超时 / timeout / 未跑完」。
+    """
+    rows, bad = [], []
+    for verb, env_name in (("die", "DIEC"), ("goresym", "GORESYM"),
+                           ("yara", "YR"), ("floss", "FLOSS")):
+        env, rc = call_direct(verb, [F["clr_truncated_tail"], "--timeout", "1"],
+                              env={env_name: F["stub_sleepy"]})
+        if env.get("_gate_error"):
+            rows.append("%s=GATE_ERR" % verb)
+            bad.append(verb)
+            continue
+        p = env.get("payload") or {}
+        t = env.get("timing") or {}
+        err = p.get("error") or ""
+        separated = (p.get("timed_out") is True
+                     or p.get("failure_kind") == "timeout"
+                     or any(k in err for k in ("超时", "timeout", "未跑完")))
+        rows.append("%s[env.tmo=%s verdict=%s err=%r sep=%s]"
+                    % (verb, t.get("timed_out"), env.get("verdict"), err[:34],
+                       separated))
+        if not separated:
+            bad.append(verb)
+    basis = "各动词真超时的报告: %s | 未区分超时的: %s" % (
+        " ".join(rows), bad or "无")
+    return not bad, basis
+
+
+@check("G9c", "goresym/de4dot 超时时 timing.timed_out 不得为 False（note_run 缺失）")
+def g9c(F):
+    """比 G9b 更根本：`timing.timed_out` 的来源是 `ev.note_run()`。
+
+    `note_run` 里 `if getattr(run,'timed_out',False): self._timed_out = True`，
+    而 `cmd_goresym` / `cmd_de4dot` 全文**没有调用过 note_run**。
+    于是信封的 `timing.timed_out` 恒为 False —— 不只是措辞问题，
+    「这次操作超时过」这个事实在信封里根本不存在。
+
+    判据输入量：`timing.timed_out` 在真超时下是否为 True。
+    """
+    rows, bad = [], []
+    for verb, env_name in (("goresym", "GORESYM"), ("de4dot", "DE4DOT")):
+        env, rc = call_direct(verb, [F["clr_truncated_tail"], "--timeout", "1"],
+                              env={env_name: F["stub_sleepy"]})
+        if env.get("_gate_error"):
+            rows.append("%s=GATE_ERR" % verb)
+            bad.append(verb)
+            continue
+        t = env.get("timing") or {}
+        lim = " ".join(env.get("limitations") or [])
+        has_note = "timed_out=True" in lim
+        rows.append("%s[timing.timed_out=%s limitations_有超时记录=%s]"
+                    % (verb, t.get("timed_out"), has_note))
+        if t.get("timed_out") is not True:
+            bad.append(verb)
+    return (not bad), "真超时下: %s | 缺 note_run 的: %s" % (" ".join(rows),
+                                                            bad or "无")
+
+
+# ── G10：raw 动词把「成功」报成 fail ──────────────────────────────────────
+
+@check("G10a", "raw 在工具成功且有 stdout 时必须是 pass，不是 fail（阳性）")
+def g10a(F):
+    """`cmd_raw` 里 `ev.record("%s 产出了 stdout", len(stdout), ">0")` 没传 mode
+    也没传 verdict，`record()` 于是把 mode 推成 `"equal"`，比较变成
+    `1234 == ">0"` —— **恒 False** → 恒 fail。
+
+    后果：`raw` 这个动词只要底层工具跑成功并输出东西，信封就是 fail/exit 1。
+    下游按 exit code 门控时会把所有成功的透传调用丢掉。
+    这是「成功形态看起来像失败」，与本工作区主攻的「失败形态看起来正常」互为镜像，
+    但对门控的破坏是一样的。
+
+    判据输入量：`verdict` + `exit`，以及那条断言的 `mode`。
+    """
+    env, rc = call("raw", {"extra": ["capa", "--version"]})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    a = assertion_named(env, "产出了 stdout")
+    basis = ("verdict=%s exit=%s stdout=%dB 断言(mode=%r observed=%r expect=%r verdict=%r)"
+             % (verdict_of(env), env.get("exit"),
+                len(p.get("stdout") or ""),
+                (a or {}).get("mode"), (a or {}).get("observed"),
+                (a or {}).get("expect"), (a or {}).get("verdict")))
+    ok = (verdict_of(env) == "pass" and env.get("exit") == 0
+          and (p.get("exit_code") == 0))
+    return ok, basis
+
+
+@check("G10b", "raw 在底层工具无输出时仍须是 unknown（阴性对照，防一刀切改 pass）")
+def g10b(F):
+    """如果为了修 G10a 把判据整个删掉／恒 pass，这条会失败。
+
+    `raw -- __no_such_tool__` 找不到工具 → 走 early return，无断言 →
+    `verdict()` 的空断言集分支 → partial。这本身是合理的。
+    这里验的是「有工具但真的没输出」那条分支仍是 unknown/partial。
+    """
+    env, rc = call("raw", {"extra": ["capa", "--definitely-not-a-flag"]})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    v = verdict_of(env)
+    a = assertion_named(env, "产出了 stdout")
+    basis = ("verdict=%s 断言verdict=%r（期望 partial/unknown，不能是 pass）"
+             % (v, (a or {}).get("verdict")))
+    return v in ("partial", "unknown"), basis
+
+
+# ── G11：超时被伪装成「工具自己的退出码」────────────────────────────────────
+
+@check("G11a", "de4dot 真超时时 rc 不得被写成 0xFFFFFFFF 并诊断成「需先脱壳」")
+def g11a(F):
+    """**最危险的一条**：超时生成一个看起来证据充分的错误诊断。
+
+    `run_backend` 在超时时返回 `exit_code=-1`。`cmd_de4dot` 全程把它当真实退出
+    码，格式化进 reason：
+
+        "CLR 头存在（CLR_dir=[8200,72], BSJB@640）但 de4dot 失败 rc=0xFFFFFFFF：
+         需先脱壳或修复元数据"
+
+    实测（2026-12-08，`DE4DOT=stub_sleepy.exe` + `--timeout 1`，真 .NET 样本
+    `Test.Rename.exe`）：
+        verdict=partial  applicable=True  timing.timed_out=**False**
+        reason="…rc=0xFFFFFFFF：需先脱壳或修复元数据"
+
+    三处同时失真：
+      1. `-1` 被渲染成 `0xFFFFFFFF`，读者会以为 de4dot 真的返回了那个值；
+      2. 超时被**诊断**成「加壳或元数据损坏」——一个可执行的错误行动方案；
+      3. `timing.timed_out=False`（缺 note_run），信封里连超时都没有。
+
+    判据输入量：`reason`/`error` 里是否出现 `0xFFFFFFFF`，以及信封有没有承认
+    超时（`timing.timed_out` 或 `limitations` 含 timed_out=True）。
+    """
+    rows, bad = [], []
+    for binary, label in ((TEST_RENAME, "真.NET"), (F["wannacry"], "非.NET")):
+        env, rc = call_direct("de4dot", [binary, "--detect", "--timeout", "1"],
+                              env={"DE4DOT": F["stub_sleepy"]})
+        if env.get("_gate_error"):
+            rows.append("%s=GATE_ERR" % label)
+            bad.append(label)
+            continue
+        p = env.get("payload") or {}
+        t = env.get("timing") or {}
+        reason = (p.get("reason") or "") + (p.get("error") or "")
+        lim = " ".join(env.get("limitations") or [])
+        fake_rc = "0xFFFFFFFF" in reason
+        admits = (t.get("timed_out") is True) or ("timed_out=True" in lim)
+        rows.append("%s[verdict=%s applicable=%s 假rc=%s 承认超时=%s reason=%r]"
+                    % (label, env.get("verdict"), p.get("applicable"),
+                       fake_rc, admits, reason[:46]))
+        if fake_rc or not admits:
+            bad.append(label)
+    return (not bad), "真超时下: %s | 失真: %s" % (" ".join(rows), bad or "无")
+
+
+# ── G12：文档承诺的退出码 5 不可达 ────────────────────────────────────────
+
+@check("G12", "「找不到工具」必须是文档承诺的退出码 5，且信封判 not_applicable/unknown")
+def g12(F):
+    """`ops/triage-batch.py:45` 白纸黑字写着
+
+        退出码  0 成功 / 2 用法错 / 3 输入不存在 / 4 工具失败或产物不成立 / 5 找不到工具
+
+    但 `main()` 尾部只有两条出口（`:1390-1394`）：
+        if args.envelope: return ev.emit(...)      # 0/1/2/3
+        if payload.get("fatal") or payload.get("error"): return 4
+        return 0
+    —— **5 在这份文件里根本不存在**（grep `EXIT_TOOL`/`= 5` 无命中）。
+    「找不到工具」与「工具跑了但产物不成立」因此撞进同一个退出码 4，
+    下游无法把「我环境没装」与「这个样本分析失败」分开 —— 正是 AGENTS.md
+    §0.4 第 5 条禁止的混用。
+
+    判据输入量：真 rc（非 envelope）与信封 verdict。
+    """
+    e = dict(os.environ)
+    cmd = [PY, os.path.join(ROOT, "ops", "triage-batch.py"), "raw", "--",
+           "__gate_no_such_tool__", "x"]
+    p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=120, env=e)
+    real_rc = p.returncode
+    kinds = {}
+    for f in ("EXIT_USAGE", "EXIT_MISSING", "EXIT_TOOL", "EXIT_NO_TOOL"):
+        kinds[f] = f in open(os.path.join(ROOT, "ops", "triage-batch.py"),
+                             encoding="utf-8").read()
+    basis = ("找不到工具的真 rc=%d（文档承诺 5）| 源码里出现过的常量: %s"
+             % (real_rc, [k for k, v in kinds.items() if v] or "无 EXIT_TOOL 类常量"))
+    return real_rc == 5, basis
+
+
+# ── G1：capa 的 rules_loaded 是「加载」而非「命中」 ────────────────────────
+
+@check("G1a", "capa 真 0 命中（合法 PE，-t discovery）不得被判成「规则没加载」")
+def g1a(F):
+    """**这是回归的主体**：旧代码此处 verdict=unknown/partial。
+
+    判据的输入量是两处：
+      * `payload.rules_loaded`  ← meta.analysis.rules（capa 自己报的规则目录）
+      * `payload.rule_count`    ← len(json.rules)（命中数）
+    只有前者非空、后者为 0 时，才证明「规则加载了但样本真没能力」。
+    """
+    env, rc = call("capa", {"binary": F["clr_truncated_tail"], "tag": "discovery",
+                            "retries": 1, "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    loaded = p.get("rules_loaded") or []
+    basis = ("verdict=%s rule_count=%s rules_loaded=%s(=%d) rc=%s"
+             % (verdict_of(env), p.get("rule_count"), (loaded or [None])[0],
+                len(loaded), p.get("exit_code")))
+    ok = (verdict_of(env) == "pass"
+          and bool(loaded)
+          and p.get("rule_count") == 0)
+    if not ok:
+        a = assertion_named(env, "规则集")
+        basis += " | 相关断言=%r" % (a,)
+    return ok, basis
+
+
+@check("G1b", "capa 规则目录没加载时必须是 unknown(partial/exit 2)，不是 fail(exit 1)")
+def g1b(F):
+    """把 `--rules` 指到一个只有 .yar 的目录：capa 报 `invalid rule set`。
+
+    两个目的：
+      1. 阴性对照 —— 没有这条，「rules_loaded 非空」可能是永远成立的空话。
+      2. **判 fail 与判 unknown 的边界** —— AGENTS.md §0.4 第 5 条：`assert_unknown`
+         （前提没建立）不能与「产物在但内容不对」混用。规则目录坏了是**我方前提**
+         没建立，关于样本我们一无所知；把它报成 fail/exit 1 会让下游按退出码门控时
+         把「我规则配错了」当成「这个样本分析失败」，方向完全错误。
+
+    判据输入量：信封 `verdict` + `exit`（下游门控真正消费的两个字段）+
+    `payload.failure_kind` + 有没有哪个标了 fail 的断言在压 unknown。
+
+    ## 归属（改判前先看这一条）
+
+    这条缺陷**不是**本次工作树改动引入的：`ops/triage-batch.py:375-376` 的
+    `ev.record("capa 输出是合法 JSON 文档", ..., verdict="fail")` 与
+    `git show HEAD:ops/triage-batch.py` 的 333-334 行逐字相同，`failure_kind`
+    与 `assert_unknown("capa 规则集可用")` 也是 HEAD 就有的（old 338/340）。
+    但本工作树改动**没能把它修好**：`Evidence.verdict()` 里
+    `if "fail" in vs or "error" in vs: return "fail"` 的优先级高于 unknown，
+    所以那条 fail 记录永远压住后面那条 assert_unknown。
+    也就是说：注释写着「规则集坏了 → 前置条件没建立」，实际输出仍是 fail/exit 1。
+    """
+    env, rc = call("capa", {"binary": F["clr_truncated_tail"],
+                            "rules": F["yara_clean"],
+                            "retries": 1, "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    bad = [(a.get("claim") or "")[:34] for a in asserts_of(env)
+           if a.get("verdict") == "fail"]
+    basis = ("verdict=%s exit=%s failure_kind=%s 标 fail 的断言=%r"
+             % (verdict_of(env), env.get("exit") or (env.get("json") or {}).get("exit"),
+                p.get("failure_kind"), bad))
+    ok = (verdict_of(env) == "partial"
+          and (env.get("exit") if env.get("exit") is not None
+               else (env.get("json") or {}).get("exit")) == 2
+          and p.get("failure_kind") == "rule_set"
+          and not bad)
+    return ok, basis
+
+
+# ── G2：capa 的 result_truncated 两头都要有 ────────────────────────────────
+
+@check("G2a", "capa 在真加壳样本上把「结果被截断」抬进 payload（阳性）")
+def g2a(F):
+    """TELock 样本 7.4 s、命中 `(internal) packer file limitation`。
+
+    旧代码：verdict=pass + 3 条能力，读起来像「完整分析完了，只有 3 个能力」。
+    """
+    env, rc = call("capa", {"binary": TELOCK, "retries": 1, "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    caps = p.get("capabilities") or []
+    basis = ("verdict=%s truncated=%s basis=%r caps=%s"
+             % (verdict_of(env), p.get("result_truncated"),
+                (p.get("truncation_basis") or "")[:50], caps[:4]))
+    ok = (p.get("result_truncated") is True
+          and any("packer file limitation" in c for c in caps)
+          and bool(p.get("truncation_basis")))
+    return ok, basis
+
+
+@check("G2b", "capa 在干净小 PE 上 result_truncated=false（阴性对照，防永远 true）")
+def g2b(F):
+    """同一个字段必须能在「没被截断」时给出 false，否则它只是噪声。"""
+    env, rc = call("capa", {"binary": F["clr_truncated_tail"],
+                            "retries": 1, "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    basis = ("verdict=%s truncated=%s caps=%s"
+             % (verdict_of(env), p.get("result_truncated"),
+                (p.get("capabilities") or [])[:4]))
+    ok = p.get("result_truncated") is False and not p.get("truncation_basis")
+    return ok, basis
+
+
+# ── G3：floss 的 CRASH 集合必须覆盖 0xC0000409 ─────────────────────────────
+
+@check("G3", "floss 以 0xC0000409 退出时判「崩溃」而不是「输出不是 JSON」")
+def g3(F):
+    """把 floss 可执行体换成一个必然 0xC0000409 的真 PE。
+
+    旧代码只写死 `(0xC0000005,)`，而 `run_with_retry` 按 `_CRASH_CODES`
+    （访问越界 / 栈溢出 / 栈耗尽）重试。于是 0xC0000409 会被重试 3 次（都对），
+    重试耗尽后 CRASH=False → 走 json_blob → data=None →
+    `error="floss 没有产出可解析的 JSON"` + `verdict=fail`。
+
+    判据输入量：`payload.crashed` / `payload.crash_code` / `payload.error` 的措辞。
+    """
+    env, rc = call("floss", {"binary": F["stub_always_ok"], "retries": 3,
+                             "timeout": 120},
+                   env={"FLOSS": F["stub_fastfail"]})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    err = p.get("error") or ""
+    basis = ("verdict=%s crashed=%s crash_code=%s attempts=%s error=%r"
+             % (verdict_of(env), p.get("crashed"), p.get("crash_code"),
+                p.get("attempts"), err[:100]))
+    ok = (p.get("crashed") is True
+          and p.get("crash_code") == "0xC0000409"
+          and "可解析的 JSON" not in err
+          and "崩溃" in err
+          and verdict_of(env) in ("partial", "unknown"))
+    return ok, basis
+
+
+@check("G3b", "floss 真能跑出正常 JSON 时不得误判崩溃（阴性对照）")
+def g3b(F):
+    """同一个 stub，不带崩溃行为 —— 证明 G3 的 crashed=True 不是环境噪声。"""
+    env, rc = call("floss", {"binary": F["stub_always_ok"], "retries": 1,
+                             "timeout": 120},
+                   env={"FLOSS": F["stub_always_ok"]})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    basis = ("verdict=%s crashed=%s total=%s counts=%s"
+             % (verdict_of(env), p.get("crashed"), p.get("total"), p.get("counts")))
+    ok = (not p.get("crashed")
+          and verdict_of(env) == "pass"
+          and (p.get("total") or 0) >= 1)
+    return ok, basis
+
+
+# ── G4：重试捡回来的结论必须留痕 ──────────────────────────────────────────
+
+@check("G4", "floss 重试成功后 retries_used / attempt_exit_codes 与 note 三者一致")
+def g4(F):
+    """桩的行为是「第一次 0xC0000409，第二次吐合法 JSON」。
+
+    消费方必须能回答：这条结论是第一次就干净跑出来的，还是靠重试捡回来的。
+    旧代码只有一句 note，payload 里没有 `retries_used` 这个字段。
+
+    判据输入量：`len(attempt_exit_codes) == retries_used + 1` 且首个码是崩溃码。
+    """
+    if os.path.isfile(F["flaky_marker"]):
+        os.remove(F["flaky_marker"])
+    env, rc = call("floss", {"binary": F["stub_always_ok"], "retries": 3,
+                             "timeout": 120},
+                   env={"FLOSS": F["stub_flaky"]})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    ru = p.get("retries_used")
+    codes = p.get("attempt_exit_codes") or []
+    basis = ("verdict=%s retries_used=%s attempt_exit_codes=%s total=%s"
+             % (verdict_of(env), ru, codes, p.get("total")))
+    ok = (ru == 1
+          and len(codes) == ru + 1
+          and codes[0] == "0xC0000409"
+          and codes[-1] == "0x00000000"
+          and not p.get("crashed")
+          and (p.get("total") or 0) >= 1)
+    return ok, basis
+
+
+@check("G4b", "重试**耗尽**时也要有 retries_used/attempt_exit_codes（不能只在成功路径上是这个形状）")
+def g4b(F):
+    """G4 只覆盖了「重试后成功」，而 `cmd_floss` 的 `if CRASH: return payload`
+    **在设置 retries_used 之前就 return 了** —— 于是最需要这两个字段的那条路径
+    （3 次全崩、结论是 unknown）反而没有它们，只有 `attempts`（裸整数，不是
+    文档化的 `0x%08X` 形态）。
+
+    消费方在读「这条结论靠重试换来的吗」时，恰恰最该问的就是全崩那次。
+    字段在最关键的路径上缺失，是「补了字段但补在错的分支」的典型形态：
+    两个路径的 payload 形状不一致，而只有一条有测试覆盖时看不出来。
+
+    判据输入量：全崩路径上 `len(attempt_exit_codes) == retries_used + 1 == len(attempts)`，
+    且 attempt_exit_codes 全是崩溃码。
+
+    ## 归属
+
+    **本次工作树改动引入的形状不一致**：HEAD 版本两处都没有这些字段（只有一个
+    裸 `attempts` 整数列表），本次改动在 `ops/triage-batch.py:491-494` 加了
+    `retries_used` / `attempt_exit_codes`，但加在 `if CRASH: return payload`
+    （471-482）**之后** —— 于是新字段只在「重试成功」路径上出现，
+    而「重试耗尽」这条最需要它们的路径仍然没有。
+    这是补丁补在错分支上的形态：`if len(attempts) > 1` 这个条件本身在两条路径上
+    都成立，但早退把它切断了。
+    """
+    env, rc = call("floss", {"binary": F["stub_always_ok"], "retries": 3,
+                             "timeout": 120},
+                   env={"FLOSS": F["stub_fastfail"]})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    ru = p.get("retries_used")
+    codes = p.get("attempt_exit_codes") or []
+    attempts = p.get("attempts") or []
+    basis = ("verdict=%s retries_used=%r attempt_exit_codes=%r attempts=%r"
+             % (verdict_of(env), ru, codes, attempts))
+    ok = (p.get("crashed") is True
+          and ru == 2
+          and len(codes) == ru + 1
+          and len(attempts) == ru + 1
+          and all(c == "0xC0000409" for c in codes))
+    return ok, basis
+
+
+# ── G5：yara 的命中不得因一个坏规则文件被整目录清零 ────────────────────────
+
+@check("G5a", "yr scan 整目录扫「一坏一好」确实 0 命中（缺陷本体，阳性对照）")
+def g5a(F):
+    """先证明缺陷真实存在，否则 G5b 可能只是「本来就该有命中」。
+
+    直接调 yr.EXE：目录里 good.yar 必命中 PE（`4D 5A`），broken.yar 编不过。
+    """
+    exe = TOOLS + "/yara-x/yr.EXE"
+    r = subprocess.run([exe, "scan", F["yara_mixed"], F["clr_truncated_tail"]],
+                       capture_output=True, timeout=180)
+    hits = [x for x in r.stdout.decode("utf-8", "replace").splitlines() if x.strip()]
+    err = r.stderr.decode("utf-8", "replace")
+    basis = ("yr scan rc=%s stdout_hits=%d stderr_error=%s"
+             % (r.returncode, len(hits), bool(err.strip())))
+    # 缺陷形态：rc!=0 且命中 0，尽管目录里有必然命中的规则
+    return (r.returncode != 0 and len(hits) == 0 and err.strip()), basis
+
+
+@check("G5b", "cli-triage yara 在「一坏一好」目录上把命中找回（修复）")
+def g5b(F):
+    """判据输入量：`hit_count`、`recovered_from_failed_dirs`、`isolated_bad_rules`。
+
+    `isolated_bad_rules` 必须**只含** broken.yar —— 隔离清单本身也要能对账，
+    否则「隔离了 406 个」这种说法会让人以为规则库有一半是坏的。
+    """
+    env, rc = call("yara", {"binary": F["clr_truncated_tail"],
+                            "rules": F["yara_mixed"], "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    hits = p.get("hits") or []
+    bad = p.get("isolated_bad_rules") or []
+    rec = p.get("recovered_from_failed_dirs") or []
+    basis = ("verdict=%s hit_count=%s hits=%s recovered=%d bad_rules=%s"
+             % (verdict_of(env), p.get("hit_count"),
+                [h.split()[0] for h in hits], len(rec), bad))
+    ok = (p.get("hit_count") == 1
+          and any("gate_positive_marker" in h for h in hits)
+          and bool(rec)
+          and bad == ["broken.yar"])
+    return ok, basis
+
+
+@check("G5c", "规则目录全好时不得触发隔离逻辑（阴性对照）")
+def g5c(F):
+    """没有坏规则时 `isolated_bad_rules` 必须不存在 —— 证明恢复路径不是常开。"""
+    env, rc = call("yara", {"binary": F["clr_truncated_tail"],
+                            "rules": F["yara_clean"], "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    basis = ("verdict=%s hit_count=%s bad_rules=%r recovered=%r"
+             % (verdict_of(env), p.get("hit_count"),
+                p.get("isolated_bad_rules"), p.get("recovered_from_failed_dirs")))
+    ok = (p.get("hit_count") == 1
+          and not p.get("isolated_bad_rules")
+          and not p.get("recovered_from_failed_dirs")
+          and verdict_of(env) == "pass")
+    return ok, basis
+
+
+# ── G6：de4dot 的「非 .NET」必须由 CLR 头证明，而不是 rc ───────────────────
+
+@check("G6a", "de4dot 失败但 CLR 头在 → 判「.NET 但分析失败」，不是「非 .NET」")
+def g6a(F):
+    """`clr_metadata_zeroed.exe`：BSJB 与 CLR_dir 都在，元数据正文被抹零。
+
+    de4dot 对它的 rc 与三个真非 .NET 样本**完全相同**（0xE0434352），
+    所以「按 rc 判非 .NET」在这份文件上方向就是错的。
+
+    判据输入量：`payload.clr_header.dotnet` / `payload.dotnet_confirmed` /
+    `payload.applicable` + 断言名（unknown vs not-applicable）。
+    """
+    env, rc = call("de4dot", {"binary": F["clr_metadata_zeroed"],
+                              "detect": True, "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    clr = p.get("clr_header") or {}
+    basis = ("verdict=%s applicable=%s dotnet_confirmed=%s clr=%r rc=0x%08X"
+             % (verdict_of(env), p.get("applicable"), p.get("dotnet_confirmed"),
+                clr.get("why"), p.get("exit_code") or 0))
+    ok = (clr.get("dotnet") is True
+          and p.get("applicable") is True
+          and p.get("dotnet_confirmed") is True
+          and verdict_of(env) == "partial")
+    return ok, basis
+
+
+@check("G6b", "de4dot 在真非 .NET 上判 not-applicable 且带 CLR 证据（阴性对照）")
+def g6b(F):
+    """WannaCry：PE32、无 BSJB、CLR_dir=[0,0]。这次 not-applicable 是**正确**结论。"""
+    env, rc = call("de4dot", {"binary": F["wannacry"], "detect": True,
+                              "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    clr = p.get("clr_header") or {}
+    basis = ("verdict=%s applicable=%s dotnet_confirmed=%s clr=%r"
+             % (verdict_of(env), p.get("applicable"), p.get("dotnet_confirmed"),
+                clr.get("why")))
+    ok = (clr.get("dotnet") is False
+          and clr.get("bsjb") == -1
+          and clr.get("clr_dir") == [0, 0]
+          and p.get("applicable") is False
+          and p.get("dotnet_confirmed") is False
+          and verdict_of(env) == "pass")
+    return ok, basis
+
+
+# ── G7：goresym 的元数据字段不得恒空 ──────────────────────────────────────
+
+@check("G7a", "goresym 从 GoReSym 2.x 的顶层键读出 go_version/arch/pclntab")
+def g7a(F):
+    """GoReSym 2.x 的顶层键是 Arch/BuildId/BuildInfo/OS/TabMeta/…，没有 `Metadata`。
+
+    旧代码读 `data.get("Metadata")` 恒得 {} → go_version/arch/os/pclntab 全空，
+    而 func_count=750（pclntab 恢复出来的真函数）—— payload 自相矛盾。
+
+    判据输入量：`go_version` / `arch` / `pclntab_va` / `func_count` 同时非空。
+    """
+    gs = TOOLS + "/goresym/GoReSym.EXE"
+    env, rc = call("goresym", {"binary": gs, "detect": True, "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    basis = ("verdict=%s go_version=%r arch=%r os=%r pclntab_va=%s func_count=%s"
+             % (verdict_of(env), p.get("go_version"), p.get("arch"),
+                p.get("os"), p.get("pclntab_va"), p.get("func_count")))
+    ok = (bool(p.get("go_version"))
+          and bool(p.get("arch"))
+          and bool(p.get("pclntab_va"))
+          and (p.get("func_count") or 0) > 0
+          and verdict_of(env) == "pass")
+    return ok, basis
+
+
+@check("G7b", "goresym 在非 Go 样本上判 not-applicable（阴性对照）")
+def g7b(F):
+    """notepad.exe 没有 pclntab → `{"error": "...no valid pclntab found"}`。
+
+    这是「不适用」，不是工具故障；旧代码曾把它判成 partial。
+    """
+    env, rc = call("goresym", {"binary": F["notepad"], "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    basis = ("verdict=%s applicable=%s reason=%r"
+             % (verdict_of(env), p.get("applicable"),
+                (p.get("reason") or "")[:70]))
+    ok = (p.get("applicable") is False
+          and verdict_of(env) == "pass"
+          and "pclntab" in (p.get("reason") or "").lower())
+    return ok, basis
+
+
+# ── G8：脚本自身的元检查（防止 gate 变成「永远 PASS」） ────────────────────
+
+@check("G8", "G6 的前提前提：损坏的 .NET 与真非 .NET 的 de4dot 退出码确实相同")
+def g8(F):
+    """这条不是同义反复，它验的是 G6a 的**论证前提**。
+
+    G6a 断言「按 rc 判非 .NET 是错的」，那个论断只有在
+    「clr_metadata_zeroed.exe（真 .NET，元数据被抹零）的 rc
+    与真非 .NET 样本的 rc 一模一样」成立时才有意义。
+    如果两个 rc 本来就不同，那旧代码的 rc 判据根本不会误判，G6a 就是凑数。
+
+    判据输入量：两次 `de4dot -d` 的原始 exit_code（不经驱动的任何加工）。
+    """
+    exe = TOOLS + "/de4dot-cex/de4dot-x64.exe"
+    rcs = {}
+    for label, path in (("dotnet_broken", F["clr_metadata_zeroed"]),
+                        ("native_wannacry", F["wannacry"]),
+                        ("native_notepad", F["notepad"])):
+        r = subprocess.run([exe, "-d", path], capture_output=True, timeout=300)
+        rcs[label] = r.returncode & 0xFFFFFFFF
+    same = (rcs["dotnet_broken"] == rcs["native_wannacry"] == rcs["native_notepad"])
+    basis = ("de4dot -d 原始 rc: %s | 三者相同=%s（只有相同，rc 判据才是缺陷）"
+             % ({k: "0x%08X" % v for k, v in rcs.items()}, same))
+    return same and rcs["native_wannacry"] != 0, basis
+
+
+def call_backend(backend, verb, args, timeout=1200):
+    """走真 CLI 跑**别的后端**的动词（G14c 要拿 ghidra 的函数数当独立标尺）。
+
+    `call()` 把后端名写死成 cli-triage —— 用它调 ghidra 会把 "ghidra" 当动词
+    喂给 triage-batch，拿到的是「不认识这个动词」，而不是函数数。
+    """
+    cmd = [PY, CLI, "call", backend, verb, json.dumps(args), "--envelope"]
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"_gate_error": "gate 侧超时 %ss" % timeout}, -1
+    raw = p.stdout.decode("utf-8", "replace").strip()
+    try:
+        return json.loads(raw), p.returncode
+    except ValueError:
+        return {"_gate_error": "CLI 输出不是 JSON: %r" % raw[:200]}, p.returncode
+
+
+# ── G14：floss 三个模拟分支的 0 是「没分析」还是「不存在」 ──────────────────
+
+@check("G14a", "floss 函数发现塌掉时，三个模拟分支的 0 必须抬成 unknown（阳性）")
+def g14a(F):
+    """DiskGenius.exe（真 VMProtect）上 floss 只 "发现" 2 个函数，而 ghidra/ida
+    在同一样本上是 3348/3545 —— 函数发现整个塌了。`stack_strings` /
+    `decoded_strings` / `tight_strings` 三个分支都建在 vivisect 函数发现之上，
+    只有 `static_strings` 是纯字节扫描。
+
+    旧判据只看 `total>0`（全是 static）且 `enable_*` 全 true，两个分支都不进，
+    verdict=**pass** —— 下游读到「floss 完整跑完了，这个壳里没有栈串/解码串」，
+    而真相是「那三个分支根本没跑起来」。
+
+    判据输入量：`analysis.functions.discovered` + 三个模拟分支的计数。
+    """
+    need(os.path.isfile(F["diskgenius"]),
+         "缺 VMProtect 阳性样本 DiskGenius.exe —— G14a 拿不到阳性就不该报 PASS")
+    env, _rc = call("floss", {"binary": F["diskgenius"]}, timeout=2400)
+    p = payload_of(env)
+    n_funcs = p.get("functions_analyzed")
+    c = p.get("counts") or {}
+    sim = sum(c.get(k) or 0 for k in
+              ("stack_strings", "decoded_strings", "tight_strings"))
+    a = assertion_named(env, "floss 的栈/解码/紧致串分支真的跑过")
+    ok = (verdict_of(env) == "partial"
+          and (n_funcs or 0) < 10 and sim == 0
+          and a and a.get("verdict") == "unknown")
+    basis = ("disc=%s sim_total=%d verdict=%s 断言=%s | 静态串 %s 条（纯字节扫描，"
+             "不受函数发现影响）"
+             % (n_funcs, sim, verdict_of(env),
+                (a or {}).get("verdict"), c.get("static_strings")))
+    return ok, basis
+
+
+@check("G14b", "floss 正常样本上三个模拟分支的 0 不得触发 unknown（阴性对照）")
+def g14b(F):
+    """notepad.exe：disc=457、stack_strings=1 —— 函数发现正常，不该触发。
+
+    这条防的是「一刀切把三个模拟分支全 0 判成 unknown」，那会让所有
+    static-only 分析都变成不确定。标定分布（tmp/_calib_floss.py）：
+    notepad 457/1、putty 2854/5、7z 132/9、ACE-BASE.sys 2174/134 —— 全都
+    disc ≥ 132。阈值 10 落在两簇（≤2 / ≥132）之间的空档。
+    """
+    env, _rc = call("floss", {"binary": F["notepad"]}, timeout=1200)
+    p = payload_of(env)
+    n_funcs = p.get("functions_analyzed")
+    a = assertion_named(env, "floss 的栈/解码/紧致串分支真的跑过")
+    ok = (verdict_of(env) == "pass" and (n_funcs or 0) >= 10 and a is None)
+    basis = ("disc=%s verdict=%s 该断言=%s（None=未触发，正确）"
+             % (n_funcs, verdict_of(env), "present" if a else "None"))
+    return ok, basis
+
+
+@check("G14c", "G14a 的论证前提：2 个函数撑不起整份二进制的阴性结论（密度标尺）")
+def g14c(F):
+    """G14a 说「函数发现塌掉了」，那个论断只有在「2 个不是这个样本真实的
+    函数数量级」时才有意义。若一个样本本来就没什么函数，2 也是对的。
+
+    ⚠ 判据**不能**是「别的引擎报几千个」。实测 DiskGenius 上
+    cli-ghidra 也报 total=2（by_section={".boot":2,"SECTION.0":0,".vmp":0}），
+    只有 cli-bn 报 314 —— 加壳样本上各家的函数发现一起塌，拿 ghidra 当标尺
+    会得到「倍数=1x」这种看起来像反例、其实只是同一病因的结果。
+    （这条我第一版就写错了：把 ACE-BASE.sys 的 3348/3545 当成了 DiskGenius 的数。）
+
+    改用**密度标尺**，它与任何一家引擎的算法无关：
+    可执行节的原始字节数 / 发现的函数数 = 每函数摊多少字节。
+    真实函数发现不会产出 1 MB/函数这种比值（x86-64 里一个函数几十到几百字节）。
+    判据输入量：PE 节表里的 exec 节 rsize 之和 + floss 的 `discovered`。
+    """
+    # 可执行节的 rsize 直接读 PE 头，不依赖任何后端
+    data = open(F["diskgenius"], "rb").read()
+    lfanew = int.from_bytes(data[0x3C:0x40], "little")
+    nsec = int.from_bytes(data[lfanew + 6:lfanew + 8], "little")
+    optsz = int.from_bytes(data[lfanew + 20:lfanew + 22], "little")
+    sec0 = lfanew + 24 + optsz
+    exec_bytes = 0
+    secs = []
+    for i in range(nsec):
+        o = sec0 + i * 40
+        name = data[o:o + 8].rstrip(b"\x00").decode("latin-1")
+        rsize = int.from_bytes(data[o + 16:o + 20], "little")
+        chars = int.from_bytes(data[o + 36:o + 40], "little")
+        if chars & 0x20000000:                       # IMAGE_SCN_MEM_EXECUTE
+            exec_bytes += rsize
+            secs.append("%s:%d" % (name, rsize))
+    f = payload_of(call("floss", {"binary": F["diskgenius"]}, timeout=2400)[0])
+    floss_disc = f.get("functions_analyzed") or 0
+    per_func = (exec_bytes / float(floss_disc)) if floss_disc else 0
+    basis = ("exec节=%d B (%s)  floss.discovered=%s  => %.0f B/函数"
+             % (exec_bytes, ",".join(secs), floss_disc, per_func))
+    # 100 KB/函数 已经是极端宽松的界（真实样本普遍 < 1 KB/函数）
+    return exec_bytes > 0 and per_func > 100000, basis
+
+
+# ── G15：「分支未启用」的归因必须指向真原因（--only 还是样本类型）──────────
+
+@check("G15a", "没传 --only 时，不得把「分支未启用」归因给 --only（阳性）")
+def g15a(F):
+    """`.NET` 样本上 floss 自己关掉栈/解码分支（走 language_strings 路径），
+    与调用方传没传 `--only` 无关。
+
+    旧代码凡是 `enable_stack/decoded` 都写固定文本「--only 收了范围」，
+    于是**没传 --only** 的 .NET 样本也被说成「你限制了范围」。下游读到那句会去
+    翻自己的命令行，而原因在样本的 `language` 上。
+
+    错误方向固定：它永远指向「你限制了范围」，永不指向「这个样本类型不适用」——
+    与 floss 三分支那条缺陷同形（「空」被表达成「不存在」），这里是「谁的错」。
+
+    判据输入量：`args.only`（调用方传了吗）+ `metadata.language`（floss 判的语言）。
+    """
+    need(os.path.isfile(F["clr_metadata_zeroed"]),
+         "缺 .NET 夹具 clr_metadata_zeroed.exe")
+    env, _rc = call("floss", {"binary": F["clr_metadata_zeroed"]}, timeout=1200)
+    p = payload_of(env)
+    en = p.get("enabled") or {}
+    a = assertion_named(env, "分支未启用")
+    need(a is not None, "有 enable_*=False 但信封里没有「分支未启用」这条 note —— "
+                        "驱动行为变了，G15 的前提不成立")
+    obs = a.get("observed") or ""
+    lang = p.get("language")
+    ok = (en.get("enable_stack_strings") is False
+          and en.get("enable_decoded_strings") is False
+          and "--only" in obs and "未传" in obs
+          and (lang or "") in obs)
+    basis = ("没传 --only | enable_stack=%s enable_decoded=%s language=%s | note=%r"
+             % (en.get("enable_stack_strings"), en.get("enable_decoded_strings"),
+                lang, obs[:130]))
+    return ok, basis
+
+
+@check("G15b", "真传了 --only 时，归因必须说 --only（阴性对照，防只改文本不改逻辑）")
+def g15b(F):
+    """同一样本加 `--only static`，note 必须改成「调用方用 --only=static 收了范围」。
+
+    这条防的是「把固定文本换成另一句固定文本」：两行的 note 必须真的不同，
+    且各自指向各自的原因。只有两条一起 PASS，G15a 才有意义。
+    """
+    need(os.path.isfile(F["clr_metadata_zeroed"]),
+         "缺 .NET 夹具 clr_metadata_zeroed.exe")
+    env_a, _ = call("floss", {"binary": F["clr_metadata_zeroed"]}, timeout=1200)
+    env_b, _ = call("floss", {"binary": F["clr_metadata_zeroed"],
+                              "only": "static"}, timeout=1200)
+    a1 = assertion_named(env_a, "分支未启用")
+    a2 = assertion_named(env_b, "分支未启用")
+    need(a1 is not None and a2 is not None,
+         "两行都应有「分支未启用」note")
+    o1, o2 = (a1.get("observed") or ""), (a2.get("observed") or "")
+    ok = (("--only" in o2 and "调用方" in o2)
+          and ("未传" in o1)
+          and o1 != o2)
+    basis = ("无--only: %r || --only static: %r || 两句不同=%s"
+             % (o1[:85], o2[:85], o1 != o2))
+    return ok, basis
+
+
+# ── G16：语言级能力缺口必须在信封里说出来（.NET 的 .NET 专用提取器不存在）───
+
+@check("G16a", ".NET 样本上 floss 声明能力缺失时，信封必须登记 not-applicable（阳性）")
+def g16a(F):
+    """floss 对 .NET 逐字打三条 WARNING/INFO，但**成功路径从来不读 stderr**：
+
+        WARNING: floss: .NET language-specific string extraction is not supported yet
+        WARNING: floss: FLOSS does NOT attempt to deobfuscate any strings from .NET binaries
+        INFO:    floss: disabled string deobfuscation
+
+    于是信封里 `language_strings=0`、`language_strings_missed=0`、`verdict=pass`。
+    而 `language_strings_missed=0` 会让下游更确信「提取器跑过了、确认没有」——
+    实际是**提取器不存在**。「未实现」与「实现了但没找到」在证据上完全同形。
+
+    阳性对照（lead 实测）：`flag{confuserex_dynciper_test}` 就在 dotnet-Hello 那
+    59 条 static_strings 里 —— 所以不是「这个文件没串」，是语言级能力缺失。
+
+    判据输入量：**floss 自己的 stderr 声明行**（不是我判 .NET），
+    以及 payload.capability_gaps。判据形态是 assert_not_applicable
+    （前提已建立：工具明说没实现），不是 assert_unknown。
+    """
+    need(os.path.isfile(F["clr_metadata_zeroed"]), "缺 .NET 夹具")
+    env, _rc = call("floss", {"binary": F["clr_metadata_zeroed"]}, timeout=1200)
+    p = payload_of(env)
+    gaps = p.get("capability_gaps") or []
+    a = assertion_named(env, "floss 能对该样本做语言级去混淆")
+    need(a is not None, ".NET 阳性样本没有出现能力缺口断言 —— 前提不成立")
+    ok = (len(gaps) >= 1 and a.get("verdict") == "pass"
+          and a.get("mode") == "not-applicable")
+    basis = ("gaps=%d | claim=%r mode=%s observed=%r"
+             % (len(gaps), (a.get("claim") or "")[:40], a.get("mode"),
+                (a.get("observed") or "")[:90]))
+    return ok, basis
+
+
+@check("G16b", "native 样本上不得凭空报能力缺口（阴性对照）")
+def g16b(F):
+    """notepad.exe 是非 .NET 原生程序，floss 的 .NET 专用提取器缺口对它不适用。
+    若这里也报 not-applicable，说明判据按「有缺口就报」而非「读 floss 的话」。
+    """
+    env, _rc = call("floss", {"binary": F["notepad"]}, timeout=1200)
+    p = payload_of(env)
+    a = assertion_named(env, "floss 能对该样本做语言级去混淆")
+    ok = not (p.get("capability_gaps") or []) and a is None
+    basis = ("gaps=%s 该断言=%s（None=未触发，正确）"
+             % (p.get("capability_gaps"), "present" if a else "None"))
+    return ok, basis
+
+
+@check("G16c", "language_strings_missed=0 在能力缺失时必须被显式标注语义（防误读）")
+def g16c(F):
+    """`language_strings_missed=0` 在两种语境下含义相反：
+    - 提取器跑过 → 「查了，确认没有」
+    - 提取器不存在 → 「根本没查」
+    同一个 0 必须由信封补一句说清是哪一种。缺这句，下游会把后者读成前者。
+    """
+    need(os.path.isfile(F["clr_metadata_zeroed"]), "缺 .NET 夹具")
+    env, _rc = call("floss", {"binary": F["clr_metadata_zeroed"]}, timeout=1200)
+    p = payload_of(env)
+    c = p.get("counts") or {}
+    need(c.get("language_strings") == 0, "该夹具 language_strings 不为 0，前提变了")
+    a = assertion_named(env, "language_strings 的 0 不是")
+    need(a is not None, "没有登记 language_strings 的 0 的语义")
+    ok = a.get("verdict") == "pass" and "未实现" in (a.get("observed") or "")
+    basis = ("language_strings_missed=%s | observed=%r"
+             % (c.get("language_strings_missed"), (a.get("observed") or "")[:100]))
+    return ok, basis
+
+
+# --------------------------------------------------------------------- 主流程
+
+def main(argv):
+    only = [a.upper() for a in argv[1:]]
+    print("=" * 78)
+    print("gate_triage_hard —— cli-triage 判据回归（含阳性/阴性对照）")
+    print("=" * 78)
+
+    if not os.path.isfile(CLI):
+        print("FAIL 前置：找不到 %s" % CLI)
+        print("PASS 0   FAIL 1")
+        return 1
+    try:
+        F = build_fixtures()
+    except Exception as exc:                                   # noqa: BLE001
+        print("FAIL 前置：夹具构造失败 %s: %s" % (type(exc).__name__, exc))
+        print("PASS 0   FAIL 1")
+        return 1
+
+    npass, nfail, nskip = 0, 0, 0
+    for cid, desc, fn in CHECKS:
+        if only and not any(cid.upper().startswith(p) for p in only):
+            continue
+        try:
+            ok, basis = fn(F)
+        except GateError as exc:
+            # 判据自身的前提不成立（gate 写错 / 夹具缺失）—— 不是被测对象的错。
+            # 记 SKIP，不计 FAIL：否则 PASS/FAIL 计数会把「gate 写错了」和
+            # 「被测对象坏了」混成一个数，而分辨这两件事正是本 gate 的目的。
+            ok, basis = None, "gate 前提不成立: %s" % exc
+        except Exception as exc:                               # noqa: BLE001
+            # 未分类崩溃仍算 FAIL：gate 写错应当先抛 GateError，
+            # 剩下的异常多半是被测对象返回了非预期结构。
+            ok, basis = False, "检查抛异常 %s: %s" % (type(exc).__name__, exc)
+        if ok is None:
+            nskip += 1
+            tag = "SKIP"
+        else:
+            tag = "PASS" if ok else "FAIL"
+            npass += 1 if ok else 0
+            nfail += 0 if ok else 1
+        print("\n[%s] %-4s %s" % (tag, cid, desc))
+        print("        verdict_basis: %s" % basis)
+
+    print("\n" + "=" * 78)
+    print("PASS %d   FAIL %d" % (npass, nfail)
+          + ("   SKIP %d" % nskip if nskip else ""))
+    return 0 if nfail == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

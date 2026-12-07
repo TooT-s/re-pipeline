@@ -646,6 +646,46 @@ def cmd_floss(name, args, ev):
         if payload["floss_version"]:
             _VER_CACHE["floss"] = str(payload["floss_version"])
         ev.assert_count(total, 1, "floss 提取到字符串")
+
+        # ## 语言级能力缺口：floss 自己在 stderr 里声明「这一类能力还没实现」
+        #
+        # 2026-12-08 实测（lead 在 dotnet-Hello / dotnet-Confuser 上先发现，我复核）：
+        # .NET 样本上 floss 逐字打三条，但**成功路径从来不读 stderr**，于是信封里
+        # 一个字都没有：
+        #
+        #   WARNING: floss: .NET language-specific string extraction is not supported yet
+        #   WARNING: floss: FLOSS does NOT attempt to deobfuscate any strings from .NET binaries
+        #   INFO:    floss: disabled string deobfuscation
+        #
+        # 实测 clr_metadata_zeroed.exe：language=dotnet、
+        # `language_strings=0`、`language_strings_missed=0`、verdict=pass。
+        # 而 `language_strings_missed=0` 会让下游更确信「提取器跑过了、确认没有」——
+        # 实际是**提取器不存在**。「未实现」与「实现了但没找到」在证据上完全同形。
+        #
+        # 这与 VMP 那两簇（`discovered=2`）是同一族：**0 是没分析，不是不存在**。
+        # 已经修了 VMP 那一支（`_FLOSS_MIN_FUNCS`），.NET 这一支在这里补。
+        #
+        # 判据是 **floss 自己的声明**，不是我对 .NET 的判断：
+        #   —— 所以它是 `assert_not_applicable`（前提已建立：工具明说没实现），
+        #      不是 `assert_unknown`（前提没建立）。
+        #   —— `ops/recli.py:838-839` 的 `only_notes()` 只认 `mode=="note"`，
+        #      not-applicable 型**计入**证据强度，所以单这一条也能撑起 pass；
+        #      而 `assert_note` 恒 pass 且不算证据，会让它和「跑过了但没内容」
+        #      混在一起（`recli.py:821-824` 记的就是这个历史缺陷形态）。
+        gap_lines = [ln.strip() for ln in (run.stderr or "").splitlines()
+                     if re.search(r"\.NET\b.*not supported"
+                                  r"|does NOT attempt to deobfuscate"
+                                  r"|disabled string deobfuscation", ln)]
+        if gap_lines:
+            payload["capability_gaps"] = gap_lines
+            ev.assert_not_applicable("floss 能对该样本做语言级去混淆",
+                                     gap_lines[0])
+            # language_strings_missed 在能力缺失时是 0，而 0 会被读成「确认没有」。
+            # 必须显式说清它这个 0 的含义。
+            if counts.get("language_strings") == 0:
+                ev.assert_note("language_strings 的 0 不是「确认没有」",
+                               "语言级提取器对该样本类型**未实现**，"
+                               "language_strings_missed=0 不代表「查过且没有」")
         # ## 三个模拟分支的 0 有两种病因，floss 的 `functions.discovered` 是唯一的分离判据
         #
         # 2026-12-08 在 `corpus/hard-manifest.json` 上标定（`tmp/_calib_floss.py`）：
