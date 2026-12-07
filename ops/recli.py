@@ -641,8 +641,6 @@ class Evidence(object):
     # 把失败报成通过。revidence.ps1:194 是同源的同一个病。
     # 修法: 入口处归一化; 不认识的判定**不能**被当成通过, 一律降级为 unknown
     # (partial/exit 2), 让"看不懂"和"验过了"在数据上分开。
-    _LEGAL_VERDICT = ("pass", "fail", "partial", "unknown", "error")
-
     def record(self, claim, observed, expect, mode=None, verdict=None):
         """记一条断言。verdict 不给就按 mode 推。
 

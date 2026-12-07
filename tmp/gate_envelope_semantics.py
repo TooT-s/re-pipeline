@@ -1,0 +1,216 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""gate: recli 的断言原语与聚合语义 —— 48 个 gate 共同踩的那块地板
+
+为什么要有这个 gate：`ops/recli.py` 的 `record()` / `_compare()` / `verdict`
+不是一个普通模块，它是**全栈判据的原语**。所有 48 个 `tmp/gate_*.py` 的结论，
+最终都由 `a["verdict"] == "pass"` 这一行决定。原语错 → 上面每个 gate 的 "PASS"
+都失去依据，而且**看起来完全正常**（数字合理、无报错）。
+
+本 gate 用**已知真值的输入**直接打原语，不经过任何后端：
+输入与期望是我手算的，任何一条不成立都是原语错，不是环境错。
+
+分四组：
+  A 判定归一化   —— 不认识的 verdict 绝不能变成 pass
+  B 比较器       —— ge/match/contains 的边界；自由文本与数字混写
+  C 聚合         —— fail/unknown/空集/纯 note 的传播，以及互相覆盖
+  D 自相矛盾     —— 显式 pass 但比较结果为假，必须降级
+
+用法: python tmp/gate_envelope_semantics.py
+输出: 每条 PASS/FAIL/SKIP，最后一行汇总；任何 FAIL → exit 1。
+
+__doc__ 里这张表就是判据本身：
+  A1 verdict="error"            → fail    (不能落进 pass)
+  A2 verdict="PARTIAL"          → unknown (大小写无关；partial 归 partial)
+  A3 verdict="garbage_xyz"      → unknown (不认识降级，且 claim 里留痕)
+  A4 verdict="ok"               → pass
+  A5 verdict="False"            → fail
+  A6 verdict=<非字符串 1>       → unknown
+  B1 ge  ">=1 rules loaded", 812 → pass  (自由文本前缀数字)
+  B2 ge  ">=1", 0                → fail  (真下界)
+  B3 ge  ">=1", None             → fail  (比较器兜底 False；由 assert_count 转 unknown)
+  B4 match "a.c", "abc"          → pass
+  B5 match "z", "abc"            → fail
+  C1 空断言集                     → partial + exit 2
+  C2 只有 note                    → partial + exit 2
+  C3 一条 fail + 9 条 pass        → fail  (fail 不被多数的 pass 冲掉)
+  C4 一条 unknown + 9 条 pass     → partial
+  C5 一条 error + 一条 pass       → fail
+  C6 一条 not-applicable          → pass  (不适用是已建立的结论，不是没验)
+  C7 note + 一条真断言 pass       → pass  (note 不污染真断言)
+  D1 显式 pass + equal 比较为假   → fail  (自相矛盾不能通过)
+  D2 显式 pass + mode="recorded"  → pass  (中文说明不可比较，不算矛盾)
+  D3 显式 pass + mode="note"      → pass  (同上)
+  D4 显式 pass + not-applicable   → pass
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# RELCLI_DIR 让变异测试能把本 gate 指向一份**改坏了的** recli 副本，
+# 用来证明这些判据真的会红 —— 一个恒绿的 gate 和恒红的 gate 一样可疑。
+sys.path.insert(0, os.environ.get('RELCLI_DIR') or os.path.join(ROOT, 'ops'))
+
+from recli import Evidence, _compare          # noqa: E402
+
+RESULTS = []
+
+
+def check(tag, got, want, basis, detail=''):
+    ok = (got == want)
+    RESULTS.append((tag, ok, basis))
+    print('[%s] %-52s got=%-9r want=%r  %s'
+          % ('PASS' if ok else 'FAIL', tag, got, want, detail))
+    return ok
+
+
+def ev():
+    return Evidence(provider='gate', provider_version='0', operation='semantics')
+
+
+def run_all():
+    print('=== A 判定归一化：不认识的 verdict 绝不能变成 pass ===')
+    for tag, raw, want in (
+            ('A1 verdict="error" 不能当通过', 'error', 'fail'),
+            ('A2 verdict="PARTIAL" 大小写无关', 'PARTIAL', 'unknown'),
+            ('A3 不认识的判定降级 unknown', 'garbage_xyz', 'unknown'),
+            ('A4 verdict="ok" 是 pass 的同义词', 'ok', 'pass'),
+            ('A5 verdict="False" 是 fail', 'False', 'fail'),
+            ('A6 非字符串 verdict 不能当通过', 1, 'unknown')):
+        e = ev()
+        e.record('probe', 'x', 'x', verdict=raw)
+        # 读**单条断言**的判定，不是聚合结果 —— 聚合会把 unknown 再折成
+        # partial，拿聚合值比 'unknown' 永远不等。这是本 gate 自己第一版
+        # 犯的错（3 条假 FAIL），也正说明「生成判据的脚本本身也要被证伪」。
+        got = e._assertions[0]['verdict']
+        check(tag, got, want,
+              'Evidence.record(verdict=%r) -> 该断言的 verdict' % (raw,))
+    # A3 必须留痕，否则降级是静默的
+    e = ev()
+    e.record('probe', 'x', 'x', verdict='garbage_xyz')
+    claim = e._assertions[0]['claim']
+    check('A3b 降级必须在 claim 里留痕（不能静默）',
+          '未识别判定' in claim and 'unknown' in claim, True,
+          'claim 含「未识别判定 … 已降级为 unknown」')
+
+    print('\n=== B 比较器边界 ===')
+    check('B1 ge: 自由文本前缀数字（capa 812 条规则）',
+          _compare(812, '>=1 rules loaded', 'ge'), True,
+          '_compare(812, ">=1 rules loaded", "ge")')
+    check('B2 ge: 真下界 0 >= 1 为假',
+          _compare(0, '>=1', 'ge'), False, '_compare(0, ">=1", "ge")')
+    check('B3 ge: None 不抛异常、兜底 False',
+          _compare(None, '>=1', 'ge'), False, '_compare(None, ">=1", "ge")')
+    check('B3b ge: 严格 > 与 >=  区别（1 > 1 为假）',
+          _compare(1, '>1', 'ge'), False, '_compare(1, ">1", "ge")')
+    check('B3c ge: 严格 > （2 > 1 为真）',
+          _compare(2, '>1', 'ge'), True, '_compare(2, ">1", "ge")')
+    check('B4 match: 正则命中', _compare('abc', 'a.c', 'match'), True,
+          '_compare("abc", "a.c", "match")')
+    check('B5 match: 未命中', _compare('abc', 'z', 'match'), False,
+          '_compare("abc", "z", "match")')
+    check('B6 notequal: 不等为真', _compare(1, 2, 'notequal'), True,
+          '_compare(1, 2, "notequal")')
+    check('B7 未知 mode 不能当成立', _compare(1, 1, 'no_such_mode'), False,
+          '_compare(1, 1, "no_such_mode") 必须 False（宁可 fail 不可假 pass）')
+    check('B8 equal: 类型不同即不等（1 vs "1"）',
+          _compare(1, '1', 'equal'), False, '_compare(1, "1", "equal")')
+
+    print('\n=== C 聚合：fail/unknown/空集/纯 note 的传播 ===')
+    e = ev()
+    check('C1 空断言集不得判 pass', (e.verdict, e.exit_code), ('partial', 2),
+          '无任何断言 = 什么都没验')
+
+    e = ev()
+    e.assert_note('elapsed', '1.0s')
+    check('C2 只有 note 型断言不得判 pass', (e.verdict, e.exit_code), ('partial', 2),
+          'assert_note 恒 pass 但只记录，不计证据强度')
+
+    e = ev()
+    for _ in range(9):
+        e.assert_count(5, 1, 'bulk')
+    e.assert_count(0, 1, 'the only real failure')
+    check('C3 一条 fail 不被 9 条 pass 冲掉', (e.verdict, e.exit_code), ('fail', 1),
+          '9 pass + 1 fail')
+
+    e = ev()
+    for _ in range(9):
+        e.assert_count(5, 1, 'bulk')
+    e.assert_unknown('前提未建立', 'backend 没起来')
+    check('C4 一条 unknown 把整条拉成 partial',
+          (e.verdict, e.exit_code), ('partial', 2), '9 pass + 1 unknown')
+
+    e = ev()
+    e.record('boom', 'x', 'x', verdict='error')
+    e.assert_count(5, 1, 'fine')
+    check('C5 error 与 fail 同权', (e.verdict, e.exit_code), ('fail', 1),
+          '1 error + 1 pass')
+
+    e = ev()
+    e.assert_not_applicable('GoReSym 对非 Go 样本', 'no valid pclntab found')
+    check('C6 单独一条 not-applicable 判 pass（不适用是已建立的结论）',
+          (e.verdict, e.exit_code), ('pass', 0),
+          'assert_not_applicable -> 恒 pass, mode=not-applicable')
+
+    e = ev()
+    e.assert_note('elapsed', '1.0s')
+    e.assert_count(5, 1, 'real')
+    check('C7 note 不污染真断言（note + 1 真断言 = pass）',
+          (e.verdict, e.exit_code), ('pass', 0), 'note + pass')
+
+    # C8 必须**绕过 record() 的归一化**直接注入 —— record() 把 "error" 归一成
+    # "fail"，所以聚合里的 `or "error" in vs` 经公开 API 不可达。它现在确实是
+    # 防御性死代码，但聚合层必须能独立承受 "error"：一旦有人改掉归一化，
+    # 未识别的 error 会静默落进最后的 `return "pass"`。
+    # 变异测试 M7（删掉 `or "error" in vs`）就是被这条抓住的。
+    e = ev()
+    e._assertions.append({'claim': 'injected error', 'mode': 'recorded',
+                          'expect': 'x', 'observed': 'x', 'verdict': 'error'})
+    check('C8 聚合层独立承受裸 error（不经归一化）',
+          (e.verdict, e.exit_code), ('fail', 1),
+          '直接向 _assertions 注入 verdict="error"，绕过 record() 归一化')
+
+    print('\n=== D 自相矛盾：显式 pass 但比较结果为假 ===')
+    e = ev()
+    e.record('lie', 1, 2, mode='equal', verdict='pass')
+    check('D1 显式 pass 与 equal 比较矛盾 → fail', e.verdict, 'fail',
+          'record(observed=1, expect=2, mode=equal, verdict=pass)')
+    check('D1b 矛盾必须在 claim 里留痕',
+          '矛盾' in e._assertions[0]['claim'], True, 'claim 含「矛盾」')
+
+    e = ev()
+    e.record('说明文字', '产物已落盘', '期望落盘', mode='recorded', verdict='pass')
+    check('D2 mode=recorded（中文说明不可比较）不算矛盾', e.verdict, 'pass',
+          'mode=recorded 没有可比较的真值对')
+
+    e = ev()
+    e.assert_note('elapsed', '1.0s')
+    e.assert_count(1, 1, 'real')
+    check('D3 note + 真 pass 仍是 pass（note 不触发矛盾判定）',
+          e.verdict, 'pass', 'note 与 recorded 均无真值对')
+
+    e = ev()
+    e.assert_not_applicable('x', 'why')
+    check('D4 not-applicable 不触发矛盾判定', e.verdict, 'pass',
+          'mode=not-applicable 无真值对')
+
+
+def summarize():
+    npass = sum(1 for x in RESULTS if x[1] is True)
+    nfail = sum(1 for x in RESULTS if x[1] is False)
+    print('\n' + '=' * 84)
+    print('PASS %d   FAIL %d' % (npass, nfail))
+    print('=' * 84)
+    if nfail:
+        print('\n未通过的判据：')
+        for tag, ok, basis in RESULTS:
+            if ok is False:
+                print('  [FAIL] %s\n         basis: %s' % (tag, basis))
+    return 1 if nfail else 0
+
+
+if __name__ == '__main__':
+    run_all()
+    sys.exit(summarize())
