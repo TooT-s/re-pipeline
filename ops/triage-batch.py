@@ -284,6 +284,34 @@ def capa_failure_reason(rc, tail):
     """
     t = tail or ""
     low = t.lower()
+    # ## capa 的 stderr 是**按终端宽度折行**的富文本，整串字面永远不出现
+    #
+    # 2026-12-08 gate G13 实测（`--rules tmp/NO_SUCH_RULES_DIR`，capa 10.0.0）：
+    # capa 的真实 stderr 是
+    #   "ERROR    capa: rule path tmp\\NO_SUCH_RULES_DIR does not exist or    main.py:681\r\n"
+    #   "         cannot be accessed                                            \r\n"
+    #   "ERROR    capa: Make sure your file directory contains properly      main.py:682\r\n"
+    #   "         formatted capa rules. ..."
+    # —— 列宽填充把 `properly formatted capa rules` 拆成
+    # `properly      main.py:682\r\n         formatted capa rules`。
+    # 于是旧代码这条 `if "properly formatted capa rules" in low` **恒不命中**，
+    # 目录不存在的根因被判成 `failure_kind="unparsable"` → `verdict=fail` →
+    # exit=1：把「我规则目录配错了」报成「这个样本分析失败」。
+    # 判据必须按**单行子串**匹配，不能要求跨行整句。
+    if ("rule path" in low and ("does not exist" in low
+                                or "cannot be accessed" in low)):
+        return ("capa 规则目录不存在或无法访问（capa 报 'rule path ... does not "
+                "exist or cannot be accessed'）。--rules 指向的必须是已存在的 "
+                "capa 规则库目录。")
+    if ("formatted capa rules" in low
+            or ("properly" in low and "format" in low and "rule" in low)):
+        # 折行后的 `properly` / `formatted capa rules` 分处两行，但两段都在
+        # 同一份 stderr 里；判「formatted capa rules 整段」或
+        # 「properly + format + rule 三者同时出现」都已足以定位到规则格式。
+        # 不能只判 `format`+`rule`：`ERROR    capa:` 前缀让 `capa` 恒真，
+        # 那样会抢在下面「不支持的文件格式」之前吃掉它的根因。
+        return ("capa 规则集格式不合法或目录里没有标准 capa 规则库"
+                "（capa 提示需 properly formatted capa rules）。")
     if "invalid rule set" in low or "no rules selected" in low:
         return ("capa 规则目录里没有可用的 capa 规则集"
                 "（capa 报 'invalid rule set: no rules selected'）。"
@@ -292,7 +320,14 @@ def capa_failure_reason(rc, tail):
     if "properly formatted capa rules" in low:
         return ("capa 规则集格式不合法，需换成标准 capa 规则库"
                 "（capa-rules 仓库）。")
-    if "not a supported file format" in low or "unsupported" in low and "format" in low:
+    if ("does not appear to be a supported" in low
+            or "not a supported file format" in low):
+        # 同上折行问题：真实 stderr 是
+        #   "ERROR    capa:  Input file does not appear to be a supported     helpers.py:272\r\n"
+        #   "         file."
+        # —— `not a supported file format` 整串同样不存在。
+        return "capa 不支持该文件格式（仅 PE/ELF/.NET 等可执行映像）。"
+    if "unsupported" in low and "format" in low:
         return "capa 不支持该文件格式（仅 PE/ELF/.NET 等可执行映像）。"
     if "unsupported architecture" in low:
         return "capa 不支持该样本的架构。"
@@ -387,6 +422,19 @@ def cmd_capa(name, args, ev):
                 % payload["truncation_basis"])
     else:
         tail = (run.stderr or "")[-800:]
+        # ## 根因判据读**完整** stderr，尾部截断只用于展示
+        #
+        # 2026-12-08 gate G13 实测（`--rules tmp/NO_SUCH_RULES_DIR`）：
+        # capa 的 stderr 是 **891 字节**，而 `rule path ... does not exist or
+        # cannot be accessed` 正好落在**前 91 字节**里 —— 被 `[-800:]` 整个截掉。
+        # 于是 `capa_failure_reason(rc, tail)` 只能看到后半段的
+        # 「contains properly ... formatted capa rules」，根因被判成
+        # `unparsable` → `verdict=fail` → exit=1：把「我规则目录配错了」
+        # 报成「这个样本分析失败」。
+        #
+        # 尾部截断是**展示**需要（payload 里不该塞整份 stderr），不能拿它当
+        # 判据的输入量。两个量分开：`full` 判根因，`tail` 进 payload。
+        full = run.stderr or ""
         # capa 在语法/格式不支持时会写 traceback 到 stderr、stdout 空。
         if run.exit_code in _CRASH_CODES:
             payload["crashed"] = True
@@ -424,7 +472,9 @@ def cmd_capa(name, args, ev):
             # 动词）：规则集坏 / 工具缺 属于**我方前提**没建立，关于样本我们
             # 一无所知，只能报 unknown；其余形态（样本格式不支持、输出真坏）
             # 才是关于样本的结论，保留 fail。
-            reason = capa_failure_reason(run.exit_code, tail)
+            # 判据输入量是**完整** stderr（见上面 `full` 的注释）：根因常在首行，
+            # 而 `tail` 只有最后 800 字节。展示仍用 tail。
+            reason = capa_failure_reason(run.exit_code, full)
             # 「规则」出现在 reason 里 = 指向的是我方规则集的两条已知根因
             # （no rules selected / 规则文件找不到）。这两条的主语都是我方的
             # 前提，不是样本。
@@ -596,11 +646,63 @@ def cmd_floss(name, args, ev):
         if payload["floss_version"]:
             _VER_CACHE["floss"] = str(payload["floss_version"])
         ev.assert_count(total, 1, "floss 提取到字符串")
-        # 提不到栈/解码串，但静态串有 —— 是"分支没开"，必须与"样本没有"区分开
-        if total and not (counts.get("stack_strings") or counts.get("decoded_strings")):
+        # ## 三个模拟分支的 0 有两种病因，floss 的 `functions.discovered` 是唯一的分离判据
+        #
+        # 2026-12-08 在 `corpus/hard-manifest.json` 上标定（`tmp/_calib_floss.py`）：
+        #
+        #   样本              discovered  static  stack  decode  tight
+        #   notepad.exe              457    1099      1       0      0
+        #   putty.exe               2854    8013      1       0      4
+        #   7z2408-x64.exe           132    2921      0       8      1
+        #   hrkill(VMP)                2    6888      0       0      0
+        #   DiskGenius(VMProtect)      2   26759      0       0      0
+        #
+        # `stack_strings` / `decoded_strings` / `tight_strings` 三个分支**都建在
+        # vivisect 的函数发现之上**；只有 `static_strings` 是纯字节扫描、不需要函数表。
+        # 两个 VMP 样本上 floss 只 "发现" 2 个函数（stderr 自己打 `0/2 [00:00<?, ?
+        # functions/s]`、`decoding_function_scores` 只有 2 条），而该样本的可执行节
+        # 合计 9495552 字节（无名节 rsize=2535936 + .boot 6959616 + .vmp 0，
+        # 节名被 VMP 抹成 8 个空格）—— 2 个函数 = 4.75 MB/函数。
+        # 真实函数发现不会产出这种密度（x86-64 一个函数几十到几百字节）。
+        # 这个数是**读 PE 节表实测**的（gate G14c 现算），不是估的：
+        # 我第一版把 ACE-BASE.sys 的 3348/3545 当成这里的函数数、第二版又编了
+        # 一组节大小，两次都是「凭记忆写数字」，两次都被 gate 打红。
+        #
+        # 旧代码此时只看到 `total=26759`（全是 static）+ 三个模拟分支 0，且
+        # `enable_*` 全 true，于是两个分支都不进：**verdict=pass**。下游读到的形状是
+        # 「floss 完整跑完了，这个壳里没有栈串、没有解码串、没有紧致串」，
+        # 而事实是「那三个分支根本没跑起来」。这正是「阴性结论的价值上限 =
+        # 判据阳性验证强度」那条纪律：0 是**没分析**，不是**不存在**。
+        #
+        # 判据用 `discovered` 而不是比率：比率会给 7z（132/2921）这种真的跑了但没提
+        # 到栈串的样本判 unknown。标定分布里 ≥132 全都真有产出，≤2 全都全 0，
+        # 中间没有样本 —— 阈值取 10 落在两簇之间的空档，不是拍脑袋的百分比。
+        # 超过阈值仍全 0 → 就是「这个样本没有这类串」，那是合法结论，保持不动。
+        #
+        # ⚠ 这里**不能**说「别的引擎在同一样本上有几千个函数」。实测 DiskGenius
+        # 上 cli-ghidra 也只报 total=2（by_section={".boot":2,"SECTION.0":0,".vmp":0}），
+        # 只有 cli-bn 报 314 —— 加壳样本上各家函数发现都塌，ghidra 和 floss 在这点上
+        # 是一致的。能站住脚的只是「2 个函数不足以支撑关于整个二进制的阴性结论」：
+        # 该样本 .text 的 rsize 是 2535936 字节，2 个函数等于 1.2 MB/函数，
+        # 任何真实函数发现都不会产出这种比值。
+        _FLOSS_MIN_FUNCS = 10
+        n_funcs = (analysis.get("functions") or {}).get("discovered")
+        sim_total = sum(counts.get(k) or 0 for k in
+                        ("stack_strings", "decoded_strings", "tight_strings"))
+        if total and sim_total == 0:
             if not analysis.get("enable_stack_strings") and not analysis.get("enable_decoded_strings"):
                 ev.assert_note("栈/解码串分支未启用（--only 收了范围）",
                                "static-only")
+            elif n_funcs is not None and n_funcs < _FLOSS_MIN_FUNCS:
+                # 前提没建立 → unknown，不是 fail：floss 本身没崩、静态串也正常，
+                # 「这个样本有没有栈串/解码串」我们**还没有答案**。
+                ev.assert_unknown(
+                    "floss 的栈/解码/紧致串分支真的跑过",
+                    "只发现 %s 个函数（<%d），三个模拟分支全 0 —— 0 是「没分析」"
+                    "不是「不存在」。加壳样本上函数发现会整片塌掉（同一样本 "
+                    "cli-bn 报 314 个、也谈不上完整），2 个函数不足以支撑关于整个"
+                    "二进制的阴性结论。静态串 %s 条不受影响（纯字节扫描）。"
+                    % (n_funcs, _FLOSS_MIN_FUNCS, counts.get("static_strings")))
     else:
         tail = (run.stderr or "")[-800:]
         payload["stderr_tail"] = tail
