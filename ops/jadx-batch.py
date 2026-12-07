@@ -166,21 +166,36 @@ def find_jadx_jar():
 #
 # **类数本身不够用**：一个 class_defs=273 的 dex 解出 201 个顶层类是相称的
 # （jeb 数出 273 个全类，差的是内部类口径，不是工具丢类）。真正不相称的是
-# **体积**：dex 头自报的 header_size+data_size 才是合法内容，zip 条目大小
-# 减去它就是壳追加上去的载荷。两个量都只依赖 dex 头与 zip 中央目录，
-# 不依赖 jadx/jeb 任何一方，也不引入新依赖：
-#     rA  = (header_size + data_size) / zip 内该 dex 的 file_size
+# **体积**：dex 头自报的合法内容长度，zip 条目大小减去它就是壳追加上去的载荷。
+# 两个量都只依赖 dex 头与 zip 中央目录，不依赖 jadx/jeb 任何一方，也不引入新依赖：
+#     rA  = legal_bytes / zip 内该 dex 的 file_size
 #     bpm = zip 内该 dex 的 file_size / 该 dex 头的 method_ids
 #
-# 标定 2026-12-08：corpus/android 全 60 个无壳 APK 的**全部** 72 个 dex
-#     rA  ∈ [0.671, 0.875]      bpm ∈ [95.6, 465.3]
+# ── legal_bytes 的公式（2026-12-08 修，原式少算整个 ID 表区）───────────────
+# dex 布局：
+#     [header 112B][string_ids][type_ids][proto_ids][field_ids][method_ids]
+#     [class_defs][data section]
+# 所以「合法内容到此为止」是 **data_off + data_size**。
+# 原式写的是 header_size + data_size，漏掉 data_off - header_size 那一整段
+# ID 表，于是 appended_bytes = zip_size - legal 把**正常 APK 的 ID 表**
+# 当成壳载荷报出去。
+#     实测 72/72 个 corpus dex：naive != decl 且 true == decl（答案唯一）
+#     naive 把 48.8 MB 正常 ID 表报成「壳追加的载荷」，72/72 条目全部虚报
+# 判别力反而更好：正常样本 true rA 恰好 1.000，壳 0.068（分离度 14.8x，
+# 原式只有 10.9x）。见 tmp/gate_dex_legal.py。
+#
+# 标定 2026-12-08（**按修正后的 true rA 重标**）：corpus/android 全 60 个
+# 无壳 APK 的**全部** 72 个 dex
+#     rA  = 1.000（全部；无壳的 dex 合法内容就是整个条目）
+#     bpm ∈ [95.6, 465.3]
 # bpm 的高值全来自 m<50 的极小 dex（classes3.dex: m=3, bpm=465）——
 # 小 dex 的常量池占比天然高，拿全量上界卡它会把正常样本判成壳。
 # 所以 bpm 只对 m>=BPM_MIN_METHODS 的 dex 生效，该子集 bpm ∈ [95.6, 209.3]。
-#     壳样本 base..apk：rA = 0.061（合法 0.77MB / 条目 12.54MB）
+#     壳样本 base..apk：rA = 0.0676（合法 0.85MB / 条目 12.54MB）
 #                       bpm = 3749（m=3345）
-# 阈值取分离度最大处，两条都留 1.3x 以上余量。
-RA_MIN = 0.50            # corpus 最小 0.671 -> 1.34x 余量；壳 0.061
+# rA 阈值留在 0.50：无壳样本在 1.000，壳在 0.068，阈值处两侧各有
+# 2.0x / 7.4x 余量 —— 比原式「正常 0.671 -> 1.34x」宽得多。
+RA_MIN = 0.50            # 无壳 1.000 -> 2.0x 余量；壳 0.068 -> 7.4x 余量
 BPM_MAX = 500.0          # corpus(m>=1000) 最大 209.3 -> 2.39x 余量；壳 3749
 BPM_MIN_METHODS = 1000   # bpm 只在方法数够大时才可信（见上）
 
@@ -191,7 +206,13 @@ def _dex_headers(apk_path):
     只读 zip 中央目录 + 每个 dex 的前 112 字节，不解包、不落盘。
     偏移 32 起是 20 个 u32（file_size, header_size, endian, ... ,
     method_ids_size, ..., class_defs_size, ..., data_size, data_off），
-    所以要的第 16 个字段是 method_ids_size、第 20 个是 data_size。
+    所以要的第 16 个字段是 method_ids_size、第 19 个是 data_size、
+    第 20 个是 data_off。
+
+    `legal_bytes` 必须是 **data_off + data_size**（见上方标定注释）：
+    header_size + data_size 会漏掉整个 ID 表区，把正常 APK 的 ID 表
+    当成壳载荷。`_ids_bytes` 与 `_header_gap` 一起把这段单独暴露出来，
+    便于在证据里区分「ID 表」与「真的追加数据」。
     """
     rows = []
     with zipfile.ZipFile(apk_path) as z:
@@ -205,15 +226,23 @@ def _dex_headers(apk_path):
                 continue
             (decl_size, hsize, _endian, _lsz, _loff, _map, _sids, _soff,
              _tids, _toff, _pids, _poff, _fids, _foff, m_ids, _moff,
-             c_defs, _coff, d_size, _doff) = struct.unpack_from('<20I', b, 32)
-            legal = hsize + d_size
+             c_defs, _coff, d_size, d_off) = struct.unpack_from('<20I', b, 32)
+            # 布局：[header 112B][string_ids][type_ids][proto_ids][field_ids]
+            #       [method_ids][class_defs][data] -> 合法内容止于 data_off+d_size
+            legal = d_off + d_size
+            # ID 表区 = data_off - header_size；这是原式漏掉的字节
+            ids_bytes = max(0, d_off - hsize)
+            # 声明长度与两种算法的一致性，用于在证据里自证（不一致才需要人看）
+            consistent = (legal == decl_size)
             zip_size = info.file_size
             rows.append({
                 'entry': name,
                 'zip_file_size': zip_size,
                 'decl_file_size': decl_size,
                 'legal_bytes': legal,
+                'ids_bytes': ids_bytes,
                 'appended_bytes': max(0, zip_size - legal),
+                'legal_consistent': consistent,
                 'method_ids': m_ids,
                 'class_defs': c_defs,
                 'ratio_legal': (legal / zip_size) if zip_size else 0.0,
@@ -337,6 +366,41 @@ def _assert_dex_integrity(apk_path, payload, ev):
         ev.assert_unknown("dex 完整性", "zip 里没有顶层 classes*.dex")
         return integ
     w = integ["worst"]
+    # dex 头的不变量：data_off + data_size <= file_size。
+    #
+    # 三个方向要分开，**不能一律判 unknown**（2026-12-08 自己修自己）：
+    #   legal == decl  → 正常 dex（corpus 72/72 全部如此）
+    #   legal <  decl  → 文件被追加了数据。**壳的签名就是这一条**
+    #                    （base..apk: legal=0.85MB < decl=12.54MB = zip_size）
+    #                    它正是 rA 要量的东西，这里只记录，不单独判 unknown
+    #   legal >  decl  → 头部自相矛盾（声称的长度装不下自己的 data 段，
+    #                    截断/篡改头）。此时 rA 的分子不可信 → unknown
+    over = [r["entry"] for r in integ["rows"]
+            if r["legal_bytes"] > r["decl_file_size"]]
+    if over:
+        ev.assert_unknown(
+            "dex legal_bytes 不得超过头部声明的 file_size",
+            "%d/%d 个 dex 的 data_off+data_size > file_size：%s"
+            % (len(over), integ["dex_count"], ", ".join(over[:4])))
+    else:
+        padded = [r for r in integ["rows"]
+                  if r["legal_bytes"] < r["decl_file_size"]]
+        if padded:
+            ev.assert_note(
+                "dex 头部声明长度 vs 合法内容（差值=追加/填充）",
+                "%d/%d 个 dex 有追加：%s"
+                % (len(padded), integ["dex_count"],
+                   ", ".join("%s 多 %.2f MB" % (r["entry"],
+                             (r["decl_file_size"] - r["legal_bytes"]) / 1e6)
+                             for r in padded[:3])))
+        else:
+            # mode 必须写 "equal"（不是 "eq"）：_compare 只认
+            # equal/notequal/contains/ge/... 这套名字，写错会落到兜底 False，
+            # 被 record() 的「显式 pass 与比较矛盾即 fail」守卫抓成 fail。
+            # 实测 2026-12-08：写成 "eq" 时干净的 org.stingle.photos 直接判 fail。
+            ev.record("dex legal_bytes 与头部声明一致",
+                      len(integ["rows"]), len(integ["rows"]),
+                      mode="equal", verdict="pass")
     ev.record("dex 合法内容占比 rA(%s)" % w["entry"],
               round(w["ratio_legal"], 4), str(RA_MIN), mode="ge",
               verdict="pass" if w["ratio_legal"] >= RA_MIN else "fail")
