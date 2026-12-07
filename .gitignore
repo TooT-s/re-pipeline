@@ -16,6 +16,28 @@
 !/ops/_abandoned/
 /ops/_abandoned/*
 !/ops/_abandoned/README.md
+# 标定期的一次性脚本：让「阈值/分母是这么定出来的」可复核，而不是只留一句注释。
+!/ops/_abandoned/gate-probes/
+/ops/_abandoned/gate-probes/*
+!/ops/_abandoned/gate-probes/*.py
+!/ops/_abandoned/gate-probes/README.md
+
+# Marvis → Codex bridge：源码入库，派生物不入库。
+# 同 _abandoned 的顺序问题：`/ops/*` 会整目录排除，必须先把目录放回来再逐项包含。
+!/ops/marvis-codex-bridge/
+/ops/marvis-codex-bridge/*
+!/ops/marvis-codex-bridge/*.mjs
+!/ops/marvis-codex-bridge/*.md
+!/ops/marvis-codex-bridge/vendor/
+/ops/marvis-codex-bridge/vendor/*
+!/ops/marvis-codex-bridge/vendor/*.js
+# original-catalog.json 是 `codex debug models` 的 745KB 快照，model-catalog.json 是它的
+# 合并产物（1.3MB）——都能一条命令重生成（见 README「Bootstrap from a clean checkout」），
+# 和 corpus 二进制同理，不入库。bridge.log 是运行时日志。
+/ops/marvis-codex-bridge/*.json
+/ops/marvis-codex-bridge/*.log
+# package.json 是手写的清单，不是派生物 —— 必须放在 *.json 排除之后才能生效。
+!/ops/marvis-codex-bridge/package.json
 
 !/reports/
 /reports/*
