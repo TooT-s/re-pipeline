@@ -249,6 +249,140 @@ def _read_out(out_path):
         return None
 
 
+# ── APK zip 里的 dex 条目（dex 数量类断言的数据源）──────────────────
+# 背景（审计 4.2 / 4.3 / 3.9）：JEB 把所有 dex 合并进**一个** ICodeUnit，
+# 所以 `dex_units` 在 4-dex 的 APK 上只能给出 1 条，而 `apk` 动词只有
+# `multi_dex` 布尔 —— 两者都表达不了 dex 个数。zip 中央目录是真相，
+# JEB 侧只是它的一种投影，两者不一致本身就是结论。
+DEX_ENTRY_RX = re.compile(r"^classes(\d*)\.dex$", re.I)
+
+# ── 壳判据阈值（与 ops/jadx-batch.py 同源，不引 import 以免两文件耦合）──
+# 标定基准（corpus 60 APK / 72 dex，2026-12-08）:
+#   逐 dex 全部 72 条      rA 最小 0.6708   bpm 最大 465.3
+#   m_ids>=1000 子集 69 条  rA 最小 0.7825   bpm 最大 209.3
+# 三个极值全来自极小的副 dex（固定 112 B 头 + zip 最低开销主导比值）:
+#   rA 0.6708 = org.stingle.photos_58::classes2.dex   (4472 B / m=30)
+#   rA 0.7640 = com.github.rahul_gill.attendance_2::classes2.dex (1288 B / m=5)
+#   bpm 465.3 = dev.dimension.flare_1810::classes3.dex (1396 B / m=3)
+# 所以 bpm 只看 m_ids >= BPM_MIN_METHODS 的 dex —— 小分母上的比值不可信。
+# 壳实测: rA=0.0614 / bpm=3749.4 (m=3345)。
+RA_MIN = 0.50
+BPM_MAX = 500.0
+BPM_MIN_METHODS = 1000
+
+
+def _dex_ratio_legal(row):
+    """合法 dex 内容占比 = (header_size + data_size) / zip 条目 size。
+
+    **必须与 ops/jadx-batch.py 的 dex_integrity() 同口径**：那边用的也是
+    header_size + data_size（不是头部声明的 file_size）。壳会把真实字节
+    追在 data 段之后，所以 data_size 才是“合法内容”的上界。
+    > 1 的怪情况（头部声称比实际大）夹到 1.0。
+    """
+    size = row.get("zip_size") or 0
+    hsize = row.get("header_size")
+    dsize = row.get("data_size")
+    if not size or hsize is None or dsize is None:
+        return None
+    return min(1.0, (hsize + dsize) / float(size))
+
+
+def _dex_looks_encrypted(dex):
+    """返回 (最低 rA, 对应 entry) —— 仅当它低于 RA_MIN 时；否则 None。"""
+    worst = None
+    for row in dex or []:
+        ratio = _dex_ratio_legal(row)
+        if ratio is None:
+            continue
+        if worst is None or ratio < worst[0]:
+            worst = (ratio, row.get("entry_name"))
+    if worst and worst[0] < RA_MIN:
+        return worst
+    return None
+
+
+def _dex_min_ratio(dex):
+    vals = [r for r in (_dex_ratio_legal(x) for x in (dex or [])) if r is not None]
+    return min(vals) if vals else 0.0
+
+
+def _dex_worst_bpm(dex):
+    """返回 (bpm, entry, method_ids) —— 只看 m_ids >= BPM_MIN_METHODS 的 dex。"""
+    worst = None
+    for row in dex or []:
+        m = row.get("method_ids") or 0
+        size = row.get("zip_size") or 0
+        if m < BPM_MIN_METHODS or not size:
+            continue
+        bpm = size / float(m)
+        if worst is None or bpm > worst[0]:
+            worst = (bpm, row.get("entry_name"), m)
+    return worst
+
+
+def apk_dex_entries(path):
+    """从 APK 的 zip 中央目录读顶层 classes*.dex。
+
+    返回 [{"entry_name", "zip_size", "zip_csize", "decl_file_size",
+            "method_ids", "class_defs", "header_valid"}]；
+    不是 zip / 读不了时返回 None。
+
+    只读中央目录 + 每个条目前 112 字节（dex header），不解包任何东西。
+    header_valid 依 dex\n magic + 头部 file_size == 中央目录的 file_size。
+    """
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        import struct
+        import zipfile
+    except ImportError:                                   # pragma: no cover
+        return None
+    try:
+        zf = zipfile.ZipFile(path, "r")
+    except (zipfile.BadZipFile, OSError):
+        return None
+    out = []
+    try:
+        for info in zf.infolist():
+            name = info.filename.replace("\\", "/")
+            if "/" in name:
+                continue                 # 只看顶层（assets/ 里的 dex 另算）
+            base = name
+            if not DEX_ENTRY_RX.match(base):
+                continue                 # baseline.prof / profm 等自然被排除
+            row = {"entry_name": name, "zip_size": info.file_size,
+                   "zip_csize": info.compress_size, "decl_file_size": None,
+                   "header_size": None, "data_size": None,
+                   "method_ids": None, "class_defs": None,
+                   "header_valid": False}
+            try:
+                with zf.open(info) as fh:
+                    head = fh.read(112)
+                if len(head) >= 112 and head[:4] == b"dex\n":
+                    # dex header 的前 20 个 u32（从 0x20 开始）：
+                    #   words[0]=file_size  words[1]=header_size  words[18]=data_size
+                    # “合法内容”与 ops/jadx-batch.py 同口径: header_size + data_size
+                    # （不是 file_size —— 壳会把真实字节追在 data 段之后）。
+                    words = struct.unpack_from("<20I", head, 32)
+                    row["decl_file_size"] = words[0]
+                    row["header_size"] = words[1]
+                    row["data_size"] = words[18]
+                    row["method_ids"] = words[14]
+                    row["class_defs"] = words[16]
+                    row["header_valid"] = (words[0] == info.file_size)
+            except (OSError, struct.error, zipfile.BadZipFile):
+                pass
+            out.append(row)
+    finally:
+        zf.close()
+    # classes.dex, classes2.dex, ... classes10.dex（字符串序会让 10 排到 2 前面）
+    def _ord(r):
+        m = DEX_ENTRY_RX.match(r["entry_name"])
+        return int(m.group(1)) if (m and m.group(1)) else 1
+    out.sort(key=_ord)
+    return out
+
+
 # ── 主流程 ──────────────────────────────────────────────────────────────
 
 def _same_file(a, b):
@@ -285,6 +419,208 @@ def unsafe_output(out, inputs, work_dirs=()):
         except (ValueError, OSError):
             pass
     return None
+
+
+def _enrich_dex_units(payload, binary_abs):
+    """把 `dex_units` 重建成 **zip 侧真相**（审计 4.2）。
+
+    JEB 把所有 dex 合并进一个 ICodeUnit（实测 MULTI: zip 4 个 dex，
+    JebProbe 只回 1 条 dex_unit），于是 `len(dex_units)` 永远答不了
+    “这个 APK 有几个 dex”。驱动层的职责就是把投影换成真相、并把
+    JEB 的原始投影保留为 `jeb_dex_units` 供对照：
+
+      dex_units      一行一个 zip dex 条目，带 entry_name / zip_size /
+                     header_valid / class_defs / method_ids / unit
+      jeb_dex_units  JebProbe 原样返回的 unit 列表（不可丢 —— 它是
+                     “JEB 合并了” 的证据）
+      dex_units_are_merged  多 dex 时为 true
+    """
+    dex = apk_dex_entries(binary_abs)
+    units = payload.get("dex_units")
+    if not dex or not isinstance(units, list):
+        return
+    payload["jeb_dex_units"] = [dict(r) for r in units if isinstance(r, dict)]
+    unit_name = None
+    if payload["jeb_dex_units"]:
+        unit_name = payload["jeb_dex_units"][0].get("unit")
+    method_total = None
+    if len(units) == 1 and isinstance(units[0], dict):
+        method_total = units[0].get("method_count")
+
+    rows = []
+    for d in dex:
+        rows.append({
+            "unit": unit_name,
+            "method_count": method_total if len(dex) == 1 else None,
+            "entry_name": d["entry_name"],
+            "zip_size": d["zip_size"],
+            "decl_file_size": d["decl_file_size"],
+            "header_size": d["header_size"],
+            "data_size": d["data_size"],
+            "header_valid": d["header_valid"],
+            "class_defs": d["class_defs"],
+            "method_ids": d["method_ids"],
+            "ratio_legal": _dex_ratio_legal(d),
+        })
+    payload["dex_units"] = rows
+    payload["dex_units_are_merged"] = bool(len(dex) > 1)
+    payload["zip_dex_count"] = len(dex)
+    payload["zip_dex_class_defs"] = sum(d["class_defs"] or 0 for d in dex)
+    if len(dex) > 1 and method_total is not None:
+        payload["dex_units_note"] = (
+            "JEB 将 %d 个 dex 合并进单个 ICodeUnit（%s），method_count 是"
+            "跨 dex 去重后的合计，不能按 dex 拆分" % (len(dex), unit_name))
+
+
+def _assert_classes_business(payload, ev, binary_abs):
+    """`classes` 的业务类判据（审计 3.8）。
+
+    壳的 273 个类里业务类 0 个（其中 201 个是壳 loader，其余是 fastjson
+    之类第三方库），而旧断言只有 `class_count >= 1` —— 壳恒真。
+
+    但反过来“业务类=0”不能单独判壳：corpus 60 个无壳 APK 里有 7 个也是
+    0（包名被改名或纯 native）。三档：
+      biz>0            → pass（业务代码确实在里面）
+      biz=0, dex 干净   → not_applicable（0 的成因不是壳）
+      biz=0, dex 坏/未知 → unknown（求不出答案）
+
+    包名取 `dex_units[0].unit`（实测 60/60 == manifest 包名；`classes` 动词
+    不返回 `units` 键，只有 `dex_units`）。取不到包名时不能用 0 当总数——
+    那会把“拿不到包名”误报成“业务类为 0”。
+    """
+    units = payload.get("jeb_dex_units") or payload.get("dex_units") \
+        or payload.get("units") or []
+    pkg = ""
+    for row in units:
+        if isinstance(row, dict) and row.get("unit"):
+            pkg = str(row["unit"]).strip()
+            break
+        if isinstance(row, dict) and row.get("name"):
+            pkg = str(row["name"]).strip()
+            break
+    if not pkg:
+        payload["business_package"] = None
+        ev.assert_unknown("JEB 的 code unit 名（当包名用）",
+                          "payload 里没有 dex_units/units")
+        return
+    classes = payload.get("classes") or []
+    if isinstance(classes, str):
+        classes = []                     # --limit 1 时脚本可能只回总数
+    names = []
+    for entry in classes:
+        if isinstance(entry, str):
+            names.append(entry)
+        elif isinstance(entry, dict):
+            names.append(str(entry.get("name") or entry.get("class") or ""))
+    biz = []
+    for name in names:
+        if not name.startswith(pkg + "."):
+            continue
+        tail = name[len(pkg) + 1:]
+        if tail == "R" or tail == "BuildConfig" or tail.startswith(("R$", "R.")):
+            continue
+        biz.append(name)
+    payload["business_package"] = pkg or None
+    payload["business_classes"] = len(biz)
+    payload["business_class_names"] = biz[:20]
+
+    dex = apk_dex_entries(binary_abs)
+    bad = bool(dex) and bool(_dex_looks_encrypted(dex))
+
+    if biz:
+        ev.record("unit 包 %s 下的业务类(除 R/R$/BuildConfig)" % pkg,
+                  len(biz), "1", mode="ge", verdict="pass")
+    elif bad:
+        ev.assert_unknown(
+            "unit 包下的业务代码是否解出",
+            "业务类 0 个(共 %s 个类)，且 dex 完整性已判不合法"
+            "(rA=%.3f < %.2f)：真实业务 dex 很可能被加密"
+            % (payload.get("class_count"), _dex_looks_encrypted(dex)[0], RA_MIN))
+    elif dex:
+        ev.assert_not_applicable(
+            "unit 包下的业务类计数",
+            "0 个(共 %s 个类)，但 dex 完整性正常(rA=%.3f)："
+            "这个 0 来自包名被改名或纯 native 应用，不是壳"
+            % (payload.get("class_count"), _dex_min_ratio(dex)))
+    else:
+        ev.assert_unknown(
+            "unit 包下的业务类计数",
+            "0 个(共 %s 个类)；zip 不可读，无法区分壳与包名改名"
+            % payload.get("class_count"))
+
+
+def _assert_apk_dex_binding(payload, ev, binary_abs):
+    """`apk` 动词的 dex 绑定断言（审计 3.9）。
+
+    旧版 7 条 claim 里没有一条与 dex/类数有关，所以壳恒 pass。
+    这里用 zip 中央目录作真相，JEB 的 ICodeUnit 当投影，两边对齐。
+    """
+    dex = apk_dex_entries(binary_abs)
+    if not dex:
+        ev.assert_unknown("zip 里的 classes*.dex",
+                          "%s 不是可读 zip/apk" % os.path.basename(binary_abs))
+        return
+    payload["zip_dex_entries"] = [
+        {k: r[k] for k in ("entry_name", "zip_size", "decl_file_size",
+                           "header_size", "data_size", "method_ids",
+                           "class_defs", "header_valid")}
+        for r in dex]
+    payload["zip_dex_count"] = len(dex)
+    payload["zip_dex_class_defs"] = sum(r["class_defs"] or 0 for r in dex)
+    payload["zip_dex_method_ids"] = sum(r["method_ids"] or 0 for r in dex)
+
+    ev.assert_count(len(dex), 1, "zip 里 dex 条目数 >= 1")
+    invalid = [r["entry_name"] for r in dex if not r["header_valid"]]
+    ev.record("zip dex 条目头部合法",
+              "%d/%d" % (len(dex) - len(invalid), len(dex)), "%d/%d" % (len(dex), len(dex)),
+              mode="equal",
+              verdict="pass" if not invalid else "fail")
+    if invalid:
+        ev.limit("dex 头部 file_size 与中央目录不符: %s" % ", ".join(invalid[:5]))
+
+    # JEB 侧自己的 dex 申明（multi_dex）必须与 zip 真相一致。
+    # 注意：不要用 class_count 去对 zip class_defs 之和 —— apk 动词不返回
+    # 类数；classes 动词的 class_count 是**截断后的返回数**（limit=3 时为 3，
+    # 而 zip 里 class_defs=273），拿它对总数只会得到一条无意义的断言。
+    observed = payload.get("zip_dex_count")
+    payload["dex_count_matches"] = bool(observed == len(dex))
+    ev.record("dex 条目数与 zip 一致", observed, len(dex), mode="equal",
+              verdict="pass" if payload["dex_count_matches"] else "fail")
+
+    jeb_multi = payload.get("multi_dex")
+    zip_multi = len(dex) > 1
+    if jeb_multi is None:
+        ev.assert_unknown("JEB 自报的 multi_dex 与 zip 一致", "apk 未返回 multi_dex")
+    else:
+        payload["multi_dex_matches"] = bool(bool(jeb_multi) == zip_multi)
+        ev.record("JEB 自报的 multi_dex 与 zip %d 个 dex 一致" % len(dex),
+                  jeb_multi, zip_multi, mode="equal",
+                  verdict="pass" if payload["multi_dex_matches"] else "fail")
+    ev.assert_note("zip 全部 dex 的 class_defs 之和", payload["zip_dex_class_defs"])
+
+    # 壳判据：合法内容占比 rA / 单位方法字节数 bpm
+    enc = _dex_looks_encrypted(dex)
+    if enc:
+        ratio, entry = enc[0], enc[1]
+        ev.record("dex 合法内容占比 rA(%s)" % entry, round(ratio, 4),
+                  str(RA_MIN), mode="ge",
+                  verdict="pass" if ratio >= RA_MIN else "fail")
+        if ratio < RA_MIN:
+            ev.limit("rA=%.3f 低于 %.2f：%s 里大部分是壳追加上去的内容"
+                     "—— 真实业务 dex 很可能被加密" % (ratio, RA_MIN, entry))
+    best = _dex_worst_bpm(dex)
+    if best is None:
+        ev.assert_not_applicable("bytes-per-method",
+                                 "全部 dex 的 method_ids 都 < %d" % BPM_MIN_METHODS)
+    else:
+        bpm, entry, m = best
+        ev.record("bytes-per-method bpm(%s, m=%d)" % (entry, m), round(bpm, 1),
+                  "<= %.0f" % BPM_MAX,
+                  verdict="pass" if bpm <= BPM_MAX else "fail")
+        if bpm > BPM_MAX:
+            ev.limit("bpm=%.0f 超过 %.0f：该 dex 平均每个方法占 %.0f 字节"
+                     "（正常 100-200），典型是壳 loader + 加密载荷"
+                     % (bpm, BPM_MAX, bpm))
 
 
 def build_parser():
@@ -600,8 +936,31 @@ def main(argv=None):
                                   mode="equal", verdict="fail")
         if args.verb in ("info", "units") and payload.get("ok"):
             ev.assert_count(payload.get("unit_count"), 1, "至少 1 个 unit")
+
+        # ── dex 条目数（审计 4.2 / 4.3）──────────────────────────────
+        # JEB 把所有 dex 合并进一个 ICodeUnit（实测 MULTI: zip 4 个 dex，
+        # dex_units 只 1 条），所以“unit 数”永远答不了“这个 APK 有几个 dex”。
+        # zip 中央目录是真相，逐条叠进 payload。
+        bundle = apk_dex_entries(binary_abs)
+        if bundle:
+            payload["zip_dex_entries"] = [
+                {k: r[k] for k in ("entry_name", "zip_size", "decl_file_size",
+                                   "header_size", "data_size", "method_ids",
+                                   "class_defs", "header_valid")}
+                for r in bundle]
+            payload["zip_dex_count"] = len(bundle)
+            payload["zip_dex_class_defs"] = sum(r["class_defs"] or 0
+                                                for r in bundle)
+
         if args.verb == "classes" and payload.get("ok"):
             ev.assert_count(payload.get("class_count"), 1, "至少 1 个类")
+            # 业务类判据只有对 APK 才有意义；ELF/.class 等输入结构上就没有 dex，
+            # 跑它只会往证据里塞一条无意义的 unknown。
+            if str(binary_abs).lower().endswith((".apk", ".zip")):
+                _enrich_dex_units(payload, binary_abs)
+                _assert_classes_business(payload, ev, binary_abs)
+        if args.verb == "apk" and payload.get("ok"):
+            _assert_apk_dex_binding(payload, ev, binary_abs)
         if args.verb == "strings" and payload.get("ok"):
             ev.assert_count(payload.get("count"), 1, "至少 1 条字符串")
 

@@ -52,8 +52,10 @@ import json
 import os
 import re
 import shutil
+import struct
 import sys
 import time
+import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from recli import (  # noqa: E402
@@ -156,6 +158,94 @@ def find_jadx_jar():
     return None
 
 
+# ── dex 完整性判据(2026-12-08 标定) ──────────────────────────────────
+# 壳(梆梆/Bangcle 一类)的形态：manifest 里的 classes.dex 是个 loader，
+# 真实业务 dex 被加密进 assets/ 或 .so。此时 jadx 仍然“成功”——它能把
+# loader 解出 201 个类、error_count=0，于是 class_count>=1 的三条断言全
+# pass，而应用包下的业务类数是 0。
+#
+# **类数本身不够用**：一个 class_defs=273 的 dex 解出 201 个顶层类是相称的
+# （jeb 数出 273 个全类，差的是内部类口径，不是工具丢类）。真正不相称的是
+# **体积**：dex 头自报的 header_size+data_size 才是合法内容，zip 条目大小
+# 减去它就是壳追加上去的载荷。两个量都只依赖 dex 头与 zip 中央目录，
+# 不依赖 jadx/jeb 任何一方，也不引入新依赖：
+#     rA  = (header_size + data_size) / zip 内该 dex 的 file_size
+#     bpm = zip 内该 dex 的 file_size / 该 dex 头的 method_ids
+#
+# 标定 2026-12-08：corpus/android 全 60 个无壳 APK 的**全部** 72 个 dex
+#     rA  ∈ [0.671, 0.875]      bpm ∈ [95.6, 465.3]
+# bpm 的高值全来自 m<50 的极小 dex（classes3.dex: m=3, bpm=465）——
+# 小 dex 的常量池占比天然高，拿全量上界卡它会把正常样本判成壳。
+# 所以 bpm 只对 m>=BPM_MIN_METHODS 的 dex 生效，该子集 bpm ∈ [95.6, 209.3]。
+#     壳样本 base..apk：rA = 0.061（合法 0.77MB / 条目 12.54MB）
+#                       bpm = 3749（m=3345）
+# 阈值取分离度最大处，两条都留 1.3x 以上余量。
+RA_MIN = 0.50            # corpus 最小 0.671 -> 1.34x 余量；壳 0.061
+BPM_MAX = 500.0          # corpus(m>=1000) 最大 209.3 -> 2.39x 余量；壳 3749
+BPM_MIN_METHODS = 1000   # bpm 只在方法数够大时才可信（见上）
+
+
+def _dex_headers(apk_path):
+    """读 APK 里所有 classes*.dex 的头。返回 row 列表，失败抛异常。
+
+    只读 zip 中央目录 + 每个 dex 的前 112 字节，不解包、不落盘。
+    偏移 32 起是 20 个 u32（file_size, header_size, endian, ... ,
+    method_ids_size, ..., class_defs_size, ..., data_size, data_off），
+    所以要的第 16 个字段是 method_ids_size、第 20 个是 data_size。
+    """
+    rows = []
+    with zipfile.ZipFile(apk_path) as z:
+        ents = [n for n in z.namelist() if n.endswith('.dex') and n.count('/') == 0]
+        ents.sort(key=lambda n: (len(n), n))
+        for name in ents:
+            info = z.getinfo(name)
+            with z.open(name) as fh:
+                b = fh.read(112)
+            if len(b) < 112 or b[:4] != b'dex\n':
+                continue
+            (decl_size, hsize, _endian, _lsz, _loff, _map, _sids, _soff,
+             _tids, _toff, _pids, _poff, _fids, _foff, m_ids, _moff,
+             c_defs, _coff, d_size, _doff) = struct.unpack_from('<20I', b, 32)
+            legal = hsize + d_size
+            zip_size = info.file_size
+            rows.append({
+                'entry': name,
+                'zip_file_size': zip_size,
+                'decl_file_size': decl_size,
+                'legal_bytes': legal,
+                'appended_bytes': max(0, zip_size - legal),
+                'method_ids': m_ids,
+                'class_defs': c_defs,
+                'ratio_legal': (legal / zip_size) if zip_size else 0.0,
+                'bytes_per_method': (zip_size / m_ids) if m_ids else 0.0,
+            })
+    return rows
+
+
+def dex_integrity(apk_path):
+    """把 _dex_headers 折成一份可判定的摘要；读不到不抛死，交给调用方判 unknown。
+
+    `worst` 是逐条目里最像壳的那一个 —— 判据要能定位到“哪一条 dex 有问题”，
+    只说“这包像壳”对修复没有用。
+    """
+    rows = _dex_headers(apk_path)
+    if not rows:
+        return {'dex_count': 0, 'rows': [], 'worst': None,
+                'min_ratio_legal': None, 'max_bpm_checked': None}
+    ra_list = [r['ratio_legal'] for r in rows]
+    bpm_rows = [r for r in rows if r['method_ids'] >= BPM_MIN_METHODS]
+    worst = min(rows, key=lambda r: (r['ratio_legal'], -r['bytes_per_method']))
+    return {
+        'dex_count': len(rows),
+        'rows': rows,
+        'worst': worst,
+        'min_ratio_legal': min(ra_list),
+        'max_bpm_checked': (max(r['bytes_per_method'] for r in bpm_rows)
+                            if bpm_rows else None),
+        'bpm_checked_count': len(bpm_rows),
+    }
+
+
 def run_semantic(jadx_path, query, target, args):
     """跑一次 JadxProbe。返回 (payload, run) 或 (None, 错误字符串)。"""
     java = find_java()
@@ -229,6 +319,134 @@ def run_semantic(jadx_path, query, target, args):
     return payload, None
 
 
+# ── dex 完整性判据（jadx 侧，三个动词共用） ──────────────────────────
+def _assert_dex_integrity(apk_path, payload, ev):
+    """把 dex 完整性作为真断言落进证据。返回 integ（失败为 None）。
+
+    semantics / decompile / app-classes / app-code 四个动词共用：它们的旧断言
+    全部只能证明“解出了东西”（`class_count>=1` / `source_files>=1` /
+    `matched>=1`），而壳 APK 的 loader 恰好每一条都能满足。
+    """
+    try:
+        integ = dex_integrity(apk_path)
+    except Exception as exc:
+        ev.assert_unknown("dex 完整性可读", "%s: %s" % (type(exc).__name__, exc))
+        return None
+    payload["dex_integrity"] = integ
+    if not integ["dex_count"]:
+        ev.assert_unknown("dex 完整性", "zip 里没有顶层 classes*.dex")
+        return integ
+    w = integ["worst"]
+    ev.record("dex 合法内容占比 rA(%s)" % w["entry"],
+              round(w["ratio_legal"], 4), str(RA_MIN), mode="ge",
+              verdict="pass" if w["ratio_legal"] >= RA_MIN else "fail")
+    if w["ratio_legal"] < RA_MIN:
+        ev.limit(
+            "rA=%.3f 低于 %.2f：%s 里只有 %.2f MB 是合法 dex 内容，"
+            "另外 %.2f MB 是壳追加上去的——真实业务 dex 很可能被加密"
+            % (w["ratio_legal"], RA_MIN, w["entry"],
+               w["legal_bytes"] / 1e6, w["appended_bytes"] / 1e6))
+    if integ["max_bpm_checked"] is None:
+        # 方法数都 < BPM_MIN_METHODS：bpm 在这个尺度上不可信，不假装验过。
+        ev.assert_not_applicable(
+            "bytes-per-method",
+            "全部 %d 个 dex 的 method_ids 都 < %d，该尺度下 bpm 不可判"
+            % (integ["dex_count"], BPM_MIN_METHODS))
+    else:
+        bw = max((r for r in integ["rows"]
+                  if r["method_ids"] >= BPM_MIN_METHODS),
+                 key=lambda r: r["bytes_per_method"])
+        # _compare 没有 "le" 口径，所以 bpm 用显式 verdict
+        # （mode=recorded 是真断言，不会被 only_notes() 降级）。
+        ok_bpm = bw["bytes_per_method"] <= BPM_MAX
+        ev.record("bytes-per-method bpm(%s, m=%d)"
+                  % (bw["entry"], bw["method_ids"]),
+                  round(bw["bytes_per_method"], 1),
+                  "<= %.0f" % BPM_MAX, verdict="pass" if ok_bpm else "fail")
+        if not ok_bpm:
+            ev.limit(
+                "bpm=%.0f 超过 %.0f：该 dex 平均每个方法占 %.0f 字节"
+                "（正常 100-200），整个条目 %d 字节 —— 典型是壳 loader + 加密载荷"
+                % (bw["bytes_per_method"], BPM_MAX, bw["bytes_per_method"],
+                   bw["zip_file_size"]))
+    return integ
+
+
+def _business_classes(payload):
+    """manifest 包下、除 R / R$* / BuildConfig 之外的类名。
+
+    60/60 实测：这 7/60 个无壳 APK 也是 biz=0（包名被改名或纯 native），
+    所以**不能单独用它判壳** —— 必须与 dex 完整性一起判（见调用处）。
+    """
+    pkg = str(payload.get("package") or "").strip()
+    if not pkg:
+        return []
+    keep = []
+    for entry in (payload.get("classes") or []):
+        name = str(entry.get("name") or "")
+        if not name.startswith(pkg + "."):
+            continue
+        tail = name[len(pkg) + 1:]
+        if tail == "R" or tail == "BuildConfig" or tail.startswith("R$") \
+                or tail.startswith("R."):
+            continue
+        keep.append(name)
+    return keep
+
+
+def _assert_business_classes(payload, input_path, ev):
+    """业务类计数作为壳的**旁证**，不作为主判据。
+
+    主判据是 dex 完整性（`_assert_dex_integrity`）：壳 APK 的 manifest 包下
+    只剩一个 `com.<pkg>.R`，上面那些 `matched>=1` / `len(classes)>=1` 的断言
+    全部能被它满足 —— 这正是审计 3.6。
+
+    但反过来“业务类 = 0”也不能直接判壳：corpus 60 个无壳 APK 里有 7 个
+    也是 0（包名被改名或纯 native），而它们的 dex 完整性全部干净
+    （rA 0.806-0.848 / bpm 114-167）。所以分三档：
+      biz>0                        → pass（业务代码确实解出来了）
+      biz=0 但 dex 完整性干净      → not_applicable（0 的成因不是壳）
+      biz=0 且 dex 完整性坏/未知   → unknown（求不出答案）
+    """
+    biz = _business_classes(payload)
+    total = payload.get("matched")
+    payload["business_classes"] = len(biz)
+    payload["business_class_names"] = biz[:20]
+
+    integ = payload.get("dex_integrity")
+    if integ is None and str(input_path).lower().endswith(".apk") \
+            and os.path.exists(input_path):
+        integ = _assert_dex_integrity(input_path, payload, ev)
+    bad = bool(integ) and (
+        (integ.get("min_ratio_legal") is not None
+         and integ["min_ratio_legal"] < RA_MIN)
+        or (integ.get("max_bpm_checked") is not None
+            and integ["max_bpm_checked"] > BPM_MAX))
+
+    if biz:
+        ev.record("manifest 包 %s 下的业务类(除 R/R$/BuildConfig)"
+                  % payload.get("package"),
+                  len(biz), "1", mode="ge",
+                  verdict="pass")
+    elif bad:
+        ev.assert_unknown(
+            "manifest 包下的业务代码是否解出",
+            "业务类 0 个(共 %s 个类，其余是第三方库+壳自身)，且 dex 完整性已判"
+            "不合法(rA=%.3f < %.2f)：真实业务 dex 很可能被加密"
+            % (total, (integ or {}).get("min_ratio_legal") or 0.0, RA_MIN))
+    elif integ:
+        ev.assert_not_applicable(
+            "manifest 包下的业务类计数",
+            "0 个(共 %s 个类)，但 dex 完整性正常(rA=%.3f / bpm=%s)："
+            "这个 0 来自包名被改名或纯 native 应用，不是壳"
+            % (total, integ.get("min_ratio_legal") or 0.0,
+               integ.get("max_bpm_checked")))
+    else:
+        ev.assert_unknown(
+            "manifest 包下的业务类计数",
+            "0 个(共 %s 个类)；dex 完整性不可读，无法区分壳与包名改名" % total)
+
+
 def cmd_semantic(jadx, jadx_path, args, ev):
     """五个语义动词的共同入口。"""
     query = SEMANTIC_QUERIES[args.mode]
@@ -248,6 +466,10 @@ def cmd_semantic(jadx, jadx_path, args, ev):
         # 0 错误是这份输入的正常态; 有错要显式记录, 不能吞。
         ev.record("jadx 加载错误数", payload.get("error_count"), "0",
                   verdict="pass" if not payload.get("error_count") else "fail")
+        # ── 壳判据: 类数与 dex 体积是否相称 ────────────────────────────
+        # 上面三条下界只证明“解出了东西”，对壳 APK 恒真（loader 也能解出
+        # 200+ 个类）。dex 完整性才是壳的区分位。
+        _assert_dex_integrity(args.input, payload, ev)
     elif args.mode == "xrefs":
         if payload.get("error"):
             ev.assert_unknown("引用图可查", payload["error"])
@@ -275,11 +497,11 @@ def cmd_semantic(jadx, jadx_path, args, ev):
                         1, "包数 >= 1")
         ev.cap(payload.get("package_total"), payload.get("returned"))
     else:
-        _judge_gap_mode(args.mode, payload, ev)
+        _judge_gap_mode(args.mode, payload, ev, args.input)
     return payload
 
 
-def _judge_gap_mode(mode, payload, ev):
+def _judge_gap_mode(mode, payload, ev, input_path=""):
     """13 个缺口动词各自"拿到了什么"的判据。
 
     统一纪律：
@@ -288,8 +510,12 @@ def _judge_gap_mode(mode, payload, ev):
       - 改名类只认 **read-back**，reload 不抛异常不算改名成功。
     """
     if payload.get("error"):
-        ev.assert_unknown("%s 可完成" % mode, payload["error"])
-        return
+        # main-activity 的“manifest 无 MAIN/LAUNCHER”是结论、不是失败：
+        # 它在下面自己分档（not_applicable），不能被这条通用 unknown 抢走。
+        if not (mode == "main-activity"
+                and "MAIN" in str(payload["error"]).upper()):
+            ev.assert_unknown("%s 可完成" % mode, payload["error"])
+            return
 
     if mode == "manifest":
         ev.assert_count(payload.get("chars"), 40, "manifest 文本 >= 40 字符")
@@ -328,6 +554,9 @@ def _judge_gap_mode(mode, payload, ev):
         ev.assert_nonempty(payload.get("package"), "manifest 里有 package")
         ev.cap(payload.get("matched"), payload.get("returned"))
         ev.assert_count(payload.get("matched"), 1, "包下类数 >= 1")
+        # 壳的 manifest 包下只剩一个 com.<pkg>.R —— 上一条断言也被满足。
+        # 业务类计数才是区分位（审计 3.6）：R/R$/BuildConfig 全部排除。
+        _assert_business_classes(payload, input_path, ev)
     elif mode == "app-code":
         ev.assert_nonempty(payload.get("package"), "manifest 里有 package")
         ev.cap(payload.get("matched"), payload.get("returned"))
@@ -336,13 +565,30 @@ def _judge_gap_mode(mode, payload, ev):
         if classes:
             body = classes[0].get("content") or ""
             ev.assert_count(len(body), 20, "首个类源码 >= 20 字符")
+        # 壳上 app-code 只返回一个 com.squids.live.R（matched=1），上面全部
+        # 断言照样满足。与 app-classes 同用业务类判据。
+        _assert_business_classes(payload, input_path, ev)
     elif mode == "main-activity":
-        ev.assert_nonempty(payload.get("main_activity"), "找到启动 Activity")
-        if payload.get("class"):
+        # 两档不能混用（审计 3.7）：
+        #  (a) manifest 根本没有 MAIN/LAUNCHER  → not_applicable（结构上不适用）
+        #  (b) 拿到了 main，但类不在已解析清单里 → unknown（求不出答案）
+        #      壳的占位类（base..apk: com.example.app.MainActivity，真实实现在
+        #      加密 dex 里）与合法的框架类（实测 corpus 里 pixelflood 的
+        #      android.app.NativeActivity）在这一层完全同形 —— 只能诚实说
+        #      不知道，不能判 fail，也不能像旧版那样拿 assert_note 蒙成 pass。
+        main = payload.get("main_activity")
+        if not main:
+            ev.assert_not_applicable(
+                "启动 Activity", payload.get("error") or "manifest 无 MAIN/LAUNCHER")
+        elif payload.get("class"):
+            ev.assert_nonempty(main, "找到启动 Activity")
             ev.assert_count(len(payload.get("code") or ""), 20,
                             "启动 Activity 源码 >= 20 字符")
         else:
-            ev.assert_note("note", payload.get("note"))
+            ev.assert_nonempty(main, "找到启动 Activity")
+            ev.assert_unknown(
+                "启动 Activity 的类在已解析清单里",
+                "%s %s" % (main, payload.get("note") or "不在已解析的类里"))
     elif mode == "usages":
         # usage_count 是 {偏移->节点} 的条数; in_count 是"谁引用了本类"。
         # 两者都为 0 是**合法结论**（叶子类/死代码），不是失败 ——
@@ -693,6 +939,15 @@ def cmd_decompile(jadx, jadx_path, args, ev):
     else:
         ev.record("退出码", run.exit_code, "0 或 1(部分失败)", mode="contains",
                   verdict="fail")
+    # ── 壳判据: 上面四条对壳 APK 恒真 ─────────────────────────────
+    # 壳的 dex 只是个几 KB loader, 照样能产出上千个 .java(实测壳 APK
+    # source_files=1152 / java_bytes=26.9 MB), 所以“产物数”分不开壳与
+    # 无壳。真正的区分位是 dex 完整性: 真实业务 dex 被加密进 assets/*.so
+    # 后, manifest 里那个 classes.dex 只剩 loader —— 合法内容占比 rA 骤降,
+    # 单位方法字节数 bpm 暴涨。
+    if str(args.input).lower().endswith(".apk") and os.path.exists(args.input):
+        _assert_dex_integrity(args.input, payload, ev)
+
     # 退出码只作记录: jadx 有产物时分失败也返回 1(实测 84 错 / 5169 文件仍 exit 1),
     # 所以判据是上面那条错误率断言, 这里记下真实值供人核对。
     ev.assert_note("退出码(仅记录,不是判据)", run.exit_code)

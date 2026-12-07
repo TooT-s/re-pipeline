@@ -57,12 +57,20 @@ RESULTS = []
 def check(tag, ok, basis, detail=''):
     """每条陈述都写成「应当成立的好性质」: PASS=成立, FAIL=判据缺口(需要修)。
 
+    ok=None → SKIP：**已证实但仍然成立的结论/局限**，不是待修缺陷。
+    三态的理由：一个长期 FAIL 会每跑一次消耗一次注意力，把「已知局限」和
+    「新出现的缺口」混在一起。SKIP 必须给出 basis 说明它为什么是结论而非缺陷
+    —— 否则 SKIP 就成了垃圾桶，比 FAIL 更坏。
+
     basis = verdict_basis:判据吃了多少输入、比的是什么。
     """
-    RESULTS.append((tag, bool(ok), basis, detail))
-    print('[%s] %-46s %s' % ('PASS' if ok else 'FAIL', tag, detail))
+    RESULTS.append((tag, ok, basis, detail))
+    if ok is None:
+        print('[SKIP] %-46s %s' % (tag, detail))
+    else:
+        print('[%s] %-46s %s' % ('PASS' if ok else 'FAIL', tag, detail))
     print('        basis: %s' % basis)
-    return bool(ok)
+    return ok
 
 
 def run(cmd, timeout=1800):
@@ -384,8 +392,11 @@ def main():
                       'verdict=%s,产出 %s 个 .java —— 形态与一个正常小应用无异'
                       % (d.get('verdict'), src))
             else:
-                check('3.5 jadx decompile 的产物数与 dex 合法内容成正比(能分辨壳)',
-                      False,
+                # 3.5 改 SKIP 而不是 FAIL：它陈述的是**仍然成立的结论**
+                # ——「decompile 的产物数分不开壳与无壳」。3.4 修好后壳已报
+                # fail，门控不再误放行；这条留作已知局限，不再占 FAIL 名额。
+                check('3.5 [已知局限] jadx decompile 的产物数分不开壳',
+                      None,
                       '同类对比: 壳 source_files=%s vs 无壳 source_files=%s;两者只差 %.0f%%,'
                       '而两边 dex 合法内容差 %.1f× ⇒ 产物数不是壳的判据'
                       % (sh_dec, src,
@@ -491,6 +502,9 @@ def main():
     # ── 4. 第 3 问:dex 数量统计一致性 ──────────────────────────────────
     print('\n--- 4. dex 数量统计:zip 条目 vs jadx vs jeb ---')
     rows = {}
+    # 循环变量 d_c/d_a 每轮被覆盖，末尾只剩 MULTI 的值。**碰巧**对，但谁在中间
+    # 插一次调用就静默错位 —— 显式按 tag 存下来。
+    CACHE = {}
     for tag, apk in (('SHELL', SHELL_APK), ('CTRL', CTRL_APK), ('MULTI', MULTI_APK)):
         n_zip = len(dex_entries(apk))
         d_res = cli('cli-jadx', 'resources', {'binary': apk, 'filter': 'dex', 'limit': 0})
@@ -503,6 +517,7 @@ def main():
         d_c = cli('cli-jeb', 'classes', {'binary': apk, 'limit': 0, 'timeout': 900})
         du = payload(d_c).get('dex_units') or []
         d_a = cli('cli-jeb', 'apk', {'binary': apk, 'timeout': 900})
+        CACHE[tag] = (payload(d_c), payload(d_a))
         rows[tag] = dict(zip=n_zip, jadx=jadx_n, units=jeb_units, has_dex=jeb_has_dex,
                          dex_units=len(du), multi=payload(d_a).get('multi_dex'),
                          classes=payload(d_c).get('class_count'))
@@ -525,11 +540,20 @@ def main():
           'MULTI 的 zip 有 %d 个 dex,jeb 只给 %d 个 dex_unit —— jeb 把所有 dex 合并进一个 ICodeUnit'
           % (rows['MULTI']['zip'], rows['MULTI']['dex_units']))
 
+    # 4.3 原先硬编码 False，前提是「jeb 给不出 N 个 dex」。4.2 修好后
+    # classes.dex_units 是一行一个 zip dex，apk 动词也多了 zip_dex_entries ——
+    # 前提已事实不成立。改成真断言：两个动词都必须能表达「zip 里有 N 个 dex」。
+    _du_multi = (CACHE['MULTI'][0] or {}).get('dex_units') or []
+    _zde_multi = (CACHE['MULTI'][1] or {}).get('zip_dex_entries') or []
+    _names = [e.get('entry_name') for e in _zde_multi]
     check('4.3 jeb 至少有一个动词能表达 dex 个数',
-          False,
-          'has_dex 是布尔(三个 APK 全 true),unit_count 恒为 1,无 dex 条目列表;'
-          'multi_dex 也只能表达 1 vs >1 ⇒ 三个动词都给不出"zip 里有 N 个 dex"',
-          'jeb 侧唯一能数 dex 的只有 classes.dex_units,已被 4.2 否掉')
+          len(_du_multi) == 4 and len(_zde_multi) == 4
+          and _names == ['classes.dex', 'classes2.dex', 'classes3.dex',
+                         'classes4.dex'],
+          'MULTI: classes.dex_units=%d 行, apk.zip_dex_entries=%d 条 %s'
+          % (len(_du_multi), len(_zde_multi), _names),
+          'dex_units=%d 行 / zip_dex_entries=%d 条 —— 仍给不出 N 个 dex'
+          % (len(_du_multi), len(_zde_multi)))
 
     check('4.4 jeb apk 的 multi_dex 与 zip「是否多 dex」一致',
           (rows['MULTI']['multi'] is True) and (rows['SHELL']['multi'] is False),
@@ -572,8 +596,9 @@ def main():
             print('  <error: %s>' % e)
 
     # ── 6. 收尾 ────────────────────────────────────────────────────────
-    npass = sum(1 for x in RESULTS if x[1])
-    nfail = len(RESULTS) - npass
+    npass = sum(1 for x in RESULTS if x[1] is True)
+    nfail = sum(1 for x in RESULTS if x[1] is False)
+    nskip = sum(1 for x in RESULTS if x[1] is None)
     print('\n' + '=' * 82)
     print('四问结论:')
     print(' Q1 jadx 类数: 壳=%d 顶层类/%s 包(jeb 全类=%d);无壳对照=%d 顶层类/%d 全类。'
@@ -588,7 +613,7 @@ def main():
           '(4-dex APK 只报 1),少的是 jeb 的 dex 列表,不是 zip 条目。')
     print(' Q4 verdict_basis: 每条 PASS/FAIL 下方都印了 basis(判据的输入量)。')
     print('=' * 82)
-    print('PASS %d   FAIL %d' % (npass, nfail))
+    print('PASS %d   FAIL %d   SKIP %d' % (npass, nfail, nskip))
     return 0 if nfail == 0 else 1
 
 
