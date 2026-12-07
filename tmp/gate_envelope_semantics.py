@@ -59,6 +59,11 @@ __doc__ 里这张表就是判据本身：
   G1  usage 路径带 verdict=fail
   G2/G3 spawn(FileNotFound / OSError) 带 verdict=fail
   G4  timeout 路径带 verdict=fail 且保留 partial 证据
+  H1  没有 run 时 timed_out=False
+  H2  run_backend 登记的超时被自动认领
+  H3  认领取走语义（一次 run 只归一个信封，防假超时）
+  H4  正常结束的 run 也进 limitations
+  H5  手工 note_run(runs=[...]) 仍有效
 """
 from __future__ import annotations
 
@@ -358,6 +363,49 @@ def run_all():
               'partial_json 来自超时前的 stdout，不能冒充完整结果')
     finally:
         cb.subprocess.run = orig_run
+
+    print('\n=== H 信封自动认领 run（timed_out 不再依赖手工 note_run） ===')
+    # 病理: `timing.timed_out` 的唯一来源是 note_run()，而它是**手动的** ——
+    # 全仓 11 个驱动里 7 个从没调用过（2026-12-08 实测 count=0）。
+    # 后果不是"少一条 note"，而是 timed_out 恒 False，「跑了但超时」与
+    # 「跑完了、结果为空」在证据上完全等价。
+    # 修法: run_backend 自己登记，Evidence 构造时自动认领。
+    from recli import BackendRun, _register_run, take_last_run
+
+    take_last_run()          # 清掉可能残留的
+    e = ev()
+    check('H1 没有 run 时 timed_out=False（不能凭空说超时）',
+          e._timed_out, False, '未登记任何 run')
+
+    take_last_run()
+    _register_run(BackendRun(['x'], -1, '', '', 1000.0, timed_out=True))
+    e = ev()
+    check('H2 run_backend 登记的超时被自动认领',
+          (e._timed_out, len(e._limitations)), (True, 1),
+          'timed_out=True 必须自动进信封，不需要驱动手工 note_run')
+
+    e2 = ev()
+    check('H3 认领是取走语义（一次 run 只归一个信封）',
+          e2._timed_out, False,
+          '否则上一次的 timed_out=True 会渗进下一个无关信封 = 假超时，比漏记更坏')
+
+    take_last_run()
+    _register_run(BackendRun(['x'], 0, 'ok', '', 500.0, timed_out=False))
+    e = ev()
+    check('H4 正常结束的 run 也进 limitations（供对账）',
+          (e._timed_out, len(e._limitations)), (False, 1),
+          'exit=0 duration=0.5s timed_out=False')
+
+    # 手工 note_run 仍然优先，且能带重试序列
+    take_last_run()
+    _register_run(BackendRun(['x'], -1, '', '', 1000.0, timed_out=True))
+    e = ev()
+    r1 = BackendRun(['x'], 0xC0000005, '', '', 194000.0, timed_out=False)
+    r2 = BackendRun(['x'], -2, '', '', 600000.0, timed_out=True)
+    e.note_run(r2, runs=[r1, r2])
+    check('H5 手工 note_run(runs=[...]) 仍有效（重试序列不被自动认领覆盖）',
+          ('共 2 次尝试' in ' '.join(e._limitations), e._timed_out),
+          (True, True), '两次尝试合计 794s —— 194s+600s 那次对账')
 
     print('\n=== D 自相矛盾：显式 pass 但比较结果为假 ===')
     e = ev()
