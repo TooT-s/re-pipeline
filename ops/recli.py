@@ -564,7 +564,17 @@ class Evidence(object):
         self._limitations = list(limitations or [])
         self._total = None          # 上游一共有几条记录；None = 未知
         self._returned = None       # 本次实际返回几条记录；None = 驱动未报
-        self._truncated = None      # 是否截断；None = 未知（**不是** False）
+        # 截断的两个来源必须分开存：`_truncated_explicit` 是驱动明确告知的
+        # （`ev.truncated(flag)`），`_truncated_derived` 是从 total/returned
+        # 算出来的。原先只有一个字段 —— 一旦被写过就永久锁死：
+        #   cap(3,3) → False；再 cap(3348,3) → 仍是 False
+        # 因为 _derive_truncated() 开头 `if self._truncated is not None: return`。
+        # 实测复现：cap(3,3) 后 cap(3348,3)，信封报 truncated=False，而
+        # returned=3 / total=3348 —— 「没截断」是一句确定但错误的话，比
+        # null（未知）更坏：null 会让人去查，false 不会。
+        # 现在：显式值优先，没有显式值就每次按当前的 total/returned 重算。
+        self._truncated_explicit = None   # None = 驱动没说过
+        self._truncated_derived = None    # None = 两个数不齐，推导不出
         # 计时与阶段标记：没有它们，「后端跑了 300 s 才超时」和「后端立刻崩了」
         # 在信封里长得一模一样（2026-12-06 实测 capa 超时被报成 duration 0）。
         self._t0 = time.time()
@@ -895,19 +905,34 @@ class Evidence(object):
         self._derive_truncated()
 
     def _derive_truncated(self):
-        """能确定就确定，不能确定就留 None —— 绝不默认 False。"""
-        if self._truncated is not None:
-            return
+        """能确定就确定，不能确定就留 None —— 绝不默认 False。
+
+        **每次都重算**，不早退：total/returned 可能在一次 build 里被更新
+        （同名动词既报全量又报分页数），用第一次的结果锁死会让后来的真值失效。
+        """
+        self._truncated_derived = None
         if self._total is None or self._returned is None:
             return
         try:
-            self._truncated = int(self._returned) < int(self._total)
+            self._truncated_derived = int(self._returned) < int(self._total)
         except (TypeError, ValueError):
             return
 
+    @property
+    def _truncated(self):
+        """显式告知优先；否则用当前 total/returned 推导；都不成立则是 None。"""
+        if self._truncated_explicit is not None:
+            return self._truncated_explicit
+        return self._truncated_derived
+
     def truncated(self, flag=True):
-        """显式登记截断；不给参数即 True。"""
-        self._truncated = bool(flag)
+        """显式登记截断；不给参数即 True。
+
+        驱动明确知道「我在 lim 处断了」时用它 —— 这比从 total/returned
+        推导更可信，因为 count < total 也可能是过滤的结果（筛掉了不是截断）。
+        显式值一旦给出就压过推导值。
+        """
+        self._truncated_explicit = bool(flag)
 
 
     def limit(self, text):

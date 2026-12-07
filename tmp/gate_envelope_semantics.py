@@ -42,6 +42,12 @@ __doc__ 里这张表就是判据本身：
   D2 显式 pass + mode="recorded"  → pass  (中文说明不可比较，不算矛盾)
   D3 显式 pass + mode="note"      → pass  (同上)
   D4 显式 pass + not-applicable   → pass
+  E1 cap(3,3) 再 cap(3348,3)      → truncated 必须变 True（不锁死首值）
+  E2 cap(5,5) 再 cap(7,7)         → truncated 仍 False
+  E3 truncated(True) 后 cap(5,5)   → True（显式压过推导）
+  E4 cap(5,5) 后 truncated(False)  → False
+  E5 cap(None,3)                  → None（未知，不是 False）
+  E6 envelope.caps.truncated 与属性一致
 """
 from __future__ import annotations
 
@@ -171,6 +177,50 @@ def run_all():
     check('C8 聚合层独立承受裸 error（不经归一化）',
           (e.verdict, e.exit_code), ('fail', 1),
           '直接向 _assertions 注入 verdict="error"，绕过 record() 归一化')
+
+    # ── E caps.truncated 的时序：一经设置不得锁死 ──────────────────────
+    # 实测缺陷：_truncated 只有一个字段且 _derive_truncated() 开头
+    # `if self._truncated is not None: return`，于是 cap(3,3) 把它写成 False
+    # 之后，cap(3348,3) 完全失效 —— 信封报 returned=3/total=3348/truncated=False，
+    # 一句**确定但错误**的话。false 比 null 更坏：null 会让人去查，false 不会。
+    print('\n=== E caps.truncated 时序（一经设置不得锁死） ===')
+    e = ev()
+    e.cap(3, 3)
+    first = e._truncated
+    e.cap(3348, 3)
+    check('E1 total 变大后 truncated 必须重算（不能锁死首值）',
+          (first, e._truncated), (False, True),
+          'cap(3,3) 再 cap(3348,3) —— 第二次 returned=3 < total=3348')
+
+    e = ev()
+    e.cap(5, 5)
+    e.cap(7, 7)
+    check('E2 反向也不锁死（两次都不截断时仍是 False）',
+          e._truncated, False, 'cap(5,5) 再 cap(7,7)')
+
+    e = ev()
+    e.truncated(True)
+    e.cap(5, 5)
+    check('E3 显式 truncated(True) 压过推导（过滤不是截断）',
+          e._truncated, True,
+          '驱动明知在 limit 处断了，count<total 也可能是 name/kind 过滤')
+
+    e = ev()
+    e.cap(5, 5)
+    e.truncated(False)
+    check('E4 显式 truncated(False) 也压过推导',
+          e._truncated, False, 'cap(5,5) 本身也不截断，显式 False 应保持')
+
+    e = ev()
+    e.cap(None, 3)
+    check('E5 两数不齐时必须是 None（未知），不能默认 False',
+          e._truncated, None, 'cap(None, 3) —— total 未知')
+
+    e = ev()
+    e.cap(3348, 3)
+    check('E6 信封里 caps.truncated 与属性一致',
+          e.envelope()['caps']['truncated'], True,
+          'envelope()[caps][truncated] 必须反映真实值')
 
     print('\n=== D 自相矛盾：显式 pass 但比较结果为假 ===')
     e = ev()

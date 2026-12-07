@@ -71,6 +71,57 @@ MUTANTS = [
 ]
 
 
+def derive_truncation_mutants(orig):
+    """E1-E3 的变异体：把 _derive_truncated 改回「一经设置就锁死」的旧形态。
+
+    旧形态的原文是：
+        if self._truncated is not None:
+            return
+    在修复后已不存在，所以这里的 anchor **从当前源码构造**，不硬编码历史文本。
+    """
+    out = []
+    # E1/E2：去掉「每次重算」，改回早退 —— 一个可以覆盖的 total 就锁死
+    a = orig.find('        self._truncated_derived = None\n')
+    if a > 0:
+        # 在 _derive_truncated 内部插入一个「已设置就早退」的总闸
+        marker = '        self._truncated_derived = None\n        if self._total is None'
+        if marker in orig:
+            out.append((
+                'E1 推导锁死首值（旧形态）', 'E1',
+                marker,
+                '        if getattr(self, "_locked", False):\n'
+                '            return\n'
+                '        self._locked = True\n'
+                '        self._truncated_derived = None\n        if self._total is None'))
+    # E3/E4：显式槽位失效（显式值被推导值覆盖）
+    prop = ('        if self._truncated_explicit is not None:\n'
+            '            return self._truncated_explicit\n'
+            '        return self._truncated_derived')
+    if prop in orig:
+        out.append((
+            'E3 显式 truncated 失效', 'E3',
+            prop,
+            '        return self._truncated_derived'))
+    # E5：两数不齐时默认 False
+    # 源码实际顺序是「先清空、再判缺、直接 return」：
+    #     self._truncated_derived = None
+    #     if self._total is None or self._returned is None:
+    #         return
+    # 第一版把这个顺序写反了（把赋值放进 if 体内），anchor 因此不匹配，
+    # E5 变异体被静默跳过 —— 变异测试自己也会静默漏项。
+    guard = ('        self._truncated_derived = None\n'
+             '        if self._total is None or self._returned is None:\n'
+             '            return')
+    if guard in orig:
+        out.append((
+            'E5 未知默认成 False', 'E5',
+            guard,
+            '        self._truncated_derived = None\n'
+            '        if self._total is None or self._returned is None:\n'
+            '            self._truncated_derived = False\n            return'))
+    return out
+
+
 def derive_m6(orig):
     """M6 的 anchor 从 recli.py 本体切出来 —— 正则字面量里 backslash 的层数
     在「源码 → 字符串 → 正则」三段里各变一次，硬编码必然出错（第一版就错了：
@@ -91,8 +142,11 @@ def main():
     rows = []
     try:
         m6 = derive_m6(orig)
-        for label, caught_by, old, new in (MUTANTS + ([m6] if m6 else [])):
+        extra = ([m6] if m6 else []) + derive_truncation_mutants(orig)
+        for label, caught_by, old, new in (MUTANTS + extra):
             if old not in orig:
+                # ANCHOR-MISS 必须算失败：静默跳过等于"这个缺陷不再被检验"，
+                # 与存活同罪。第一版就是这样漏掉了 E5。
                 rows.append((label, caught_by, 'ANCHOR-MISS', None))
                 continue
             open(mut, 'w', encoding='utf-8').write(orig.replace(old, new, 1))
@@ -127,7 +181,7 @@ def main():
             if res != 'KILLED':
                 print('   %s (期望被 %s 抓住)' % (label, by))
         return 1
-    print('\n对照重跑 gate_envelope_semantics（未变异）应当仍然 PASS 30 FAIL 0：')
+    print('\n对照重跑 gate_envelope_semantics（未变异）应当仍然全 PASS：')
     p = subprocess.run([sys.executable, '-u', GATE], capture_output=True,
                        env={**os.environ, 'PYTHONIOENCODING': 'utf-8'}, timeout=600)
     tail = [l for l in p.stdout.decode('utf-8', 'replace').splitlines()
