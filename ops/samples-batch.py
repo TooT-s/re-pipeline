@@ -578,22 +578,71 @@ def cmd_so(e, args, ev):
                   "items": rows[:args.show]}, args, ev)
 
 
+def _magic_kind(path):
+    """按真实 magic 判类型，不信扩展名、不信 manifest 的 `kind`。
+
+    2026-12-08 发现：`cmd_exe` 把 5 个 PE_SAMPLES 一律写 `"kind": "pe"`，
+    但其中 3 个是**分发包**（notepad++-portable.zip / SysinternalsSuite.zip /
+    PowerShell-7.4.6-win-x64.zip），`stat` 又完全信这个字段 —— 于是报
+    `pe n=5 / 497.1 MB`，真相是 2 个真 PE / 3.3 MB：计数虚高 2.5x，
+    体积虚高约 150x。这就是「报的量不是要报的量」的同一形态。
+
+    返回 'pe' / 'apk' / 'zip' / 'so' / 'other'。
+    """
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return "other"
+    if head[:4] == b"PK\x03\x04":
+        # APK 也是 zip：看有没有 AndroidManifest.xml 才能定，但解压太贵。
+        # 这里只区分「压缩包」与「可执行」，扩展名只用来在 zip 内细分。
+        return "apk" if str(path).lower().endswith(".apk") else "zip"
+    if head[:2] == b"\x7fE":
+        return "so"
+    if head[:2] == b"MZ":
+        # MZ 之后 PE 头偏移在 0x3C，读到 'PE\0\0' 才是真 PE；
+        # 16-bit DOS stub 只有 MZ 没有 PE 签名，单独标出来。
+        try:
+            with open(path, "rb") as f:
+                f.seek(0x3C)
+                off = int.from_bytes(f.read(4), "little")
+                f.seek(off)
+                if f.read(4) == b"PE\x00\x00":
+                    return "pe"
+        except OSError:
+            pass
+        return "mz-stub"
+    return "other"
+
+
 def cmd_stat(e, args, ev):
-    """纯离线盘点：不需要重算哈希，只读 manifest + 磁盘。"""
+    """纯离线盘点：不需要重算哈希，只读磁盘（按 magic 判类型）。
+
+    **不读 manifest 的 `kind`**：那个字段是入库时的声明，可能写错
+    （见 `_magic_kind` 的注释）。断言用真实 magic，而不是声明 —— 否则
+    「库里有多少 PE」这个问题会得到一个虚高 150 倍的答案。
+    """
     mpath = os.path.join(CORPUS, "manifest.json")
     manifest = _load_json(mpath, {"items": {}}) or {"items": {}}
     items = manifest.get("items") or {}
 
     buckets = {}
+    declared_wrong = []
     missing = []
     for name, meta in items.items():
         full = os.path.join(ROOT, meta.get("path") or "")
-        kind = meta.get("kind") or ("apk" if name.lower().endswith(".apk") else "other")
-        b = buckets.setdefault(kind, {"n": 0, "bytes": 0, "missing": 0})
+        declared = meta.get("kind") or ("apk" if name.lower().endswith(".apk") else "other")
         if not os.path.exists(full):
+            b = buckets.setdefault(declared, {"n": 0, "bytes": 0, "missing": 0})
             b["missing"] += 1
             missing.append(name)
             continue
+        real = _magic_kind(full)
+        if real != declared:
+            declared_wrong.append({"name": name, "declared": declared, "real": real,
+                                   "bytes": os.path.getsize(full)})
+        b = buckets.setdefault(real, {"n": 0, "bytes": 0, "missing": 0})
         b["n"] += 1
         b["bytes"] += os.path.getsize(full)
 
@@ -615,10 +664,18 @@ def cmd_stat(e, args, ev):
     if missing:
         ev.assert_note("manifest 有但磁盘缺失", "%d 个: %s"
                        % (len(missing), ", ".join(missing[:5])))
+    if declared_wrong:
+        # 声明与真实不符是**必须报出来**的：它是上一次统计失真的根因。
+        ev.assert_note(
+            "manifest 的 kind 与真实 magic 不符",
+            "%d 个: %s" % (len(declared_wrong),
+                           ", ".join("%s(声明 %s/实为 %s)"
+                                     % (w["name"], w["declared"], w["real"])
+                                     for w in declared_wrong[:5])))
 
     return _emit({"verb": "stat", "corpus": os.path.relpath(CORPUS, ROOT),
-                  "buckets": buckets, "native": nat, "missing": missing[:20]},
-                 args, ev)
+                  "buckets": buckets, "native": nat, "missing": missing[:20],
+                  "declared_wrong": declared_wrong}, args, ev)
 
 
 def cmd_verify(e, args, ev):
