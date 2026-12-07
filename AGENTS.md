@@ -124,10 +124,25 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 | 桶 | 数量 | 体积 | 校验 |
 |---|---|---|---|
 | `corpus/android/` APK | 60 | 490.5 MB | sha256 全通过 |
-| `corpus/windows/` PE | 5 | 497.1 MB | sha256 全通过 |
+| `corpus/windows/` 真 PE | **2** | **3.3 MB** | sha256 全通过 |
+| `corpus/windows/` 分发包 ZIP | 3 | 493.7 MB | sha256 全通过 |
 | `corpus/native/arm64-v8a/` .so | 138 | 81.0 MB | 138/138 是 aarch64 |
 
-- 来源：F-Droid（清华 TUNA 镜像，5094 应用 / 2996 含 native code）+ 5 个公开 PE。
+- 来源：F-Droid（清华 TUNA 镜像，5094 应用 / 2996 含 native code）+ 5 个公开
+  下载条目（其中 2 个是真 PE：7z2408-x64.exe / putty.exe；另 3 个是**分发包
+  ZIP**：notepad++-portable.zip / SysinternalsSuite.zip / PowerShell-7.4.6-win-x64.zip）。
+- **`stat` 于 2026-12-08 改为按真实 magic 分桶（commit `9271b12`）**：原实现完全
+  信任 `manifest.items[*].kind`，而 `cmd_exe` 对 PE_SAMPLES 5 条一律写
+  `"kind": "pe"` —— 于是报 `pe n=5 / 497.1 MB`，真相是 **2 / 3.3 MB**：计数虚高
+  2.5x、体积虚高 **149.3x**。现在新增 `_magic_kind()`（magic 优先，扩展名只在
+  zip 内区分 apk；`MZ` 必须叠 `PE\0\0`@e_lfanew 才算 pe，否则 `mz-stub`），并把
+  「声明与真实不符」作为 `declared_wrong` 字段 + `assert_note` **持续报出来**。
+  gate `tmp/gate_magic_kind.py` **PASS 31 / FAIL 0**，六分支各有人造阳性对照
+  （库里只覆盖 pe/zip 两支，apk/so/mz-stub/other 零样本 —— 不造对照，
+  「它认得 apk」就是未验证的声明）。
+- **`cmd_exe` 仍写 `"kind": "pe"`**（历史 manifest 已按此归档，改它会让 `verify`
+  的 65 条对不上）；分发包的 `kind` 留到下次重跑 `fetch` 时修，`declared_wrong`
+  会一直把这件事报出来。
   `corpus/manifest.json` 是真账（65 条），已纳入 git；二进制不入 git，靠它复现。
 - **压测结论见 [reports/sample-stress-findings.md](reports/sample-stress-findings.md)**：
   138 个真实 .so 翻出 1 个真缺陷（空符号表被当成 error，已修 → `fix/hunt-empty-candidates`），
