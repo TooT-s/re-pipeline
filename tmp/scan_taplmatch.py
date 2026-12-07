@@ -16,6 +16,9 @@ floss 判据会误伤 3/5 个样本 —— 真代码里那个前提检查明明�
   3. triage-hard 把动词名塞进 args（`{"mode":"funcs"}`）
   4. triage-hard 的 `call()` 返回元组，他写了 `env = call(...)` 再 `env.get()`
   5. 我拿虚构代码去告真代码
+  6. 我把 stderr 混进 stdout 流解析 JSON（`2>&1 |`），同时查错了嵌套层级
+     （真实是 strings.static_strings，我查了顶层 static_strings），
+     两个错误叠起来差点报出「floss 完全没提取字符串」这个不存在的严重缺陷
 
 所以这个脚本自己的有效性也靠 P1/P2：
   P1 阳性对照 tmp/probe_taplmatch_positive.py 的 2 处必须被抓到
