@@ -691,8 +691,38 @@ def cmd_floss(name, args, ev):
                         ("stack_strings", "decoded_strings", "tight_strings"))
         if total and sim_total == 0:
             if not analysis.get("enable_stack_strings") and not analysis.get("enable_decoded_strings"):
-                ev.assert_note("栈/解码串分支未启用（--only 收了范围）",
-                               "static-only")
+                # ## 「未启用」有两个病因，旧代码一律归给 `--only`
+                #
+                # 2026-12-08 阳性对照（`tmp/probe_floss_attribution.py` 形态）：
+                #
+                #   sample              有 --only  enable_stack  enable_decoded  旧 note
+                #   .NET(BSJB)            无          False         False        --only 收了范围  ← 错
+                #   .NET + --only static  有          False         False        --only 收了范围  ← 对
+                #   putty(native)         无          True          True         (不进分支)      ← 对
+                #
+                # 第一行 argv 里根本没有 `--only`，但 note 说「--only 收了范围」。
+                # 真相：**floss 对 .NET 样本自己关掉这三个分支**（走 `language_strings`
+                # 路径），与调用方传没传 `--only` 无关。下游读到那句会去查自己的
+                # 命令行，而原因在样本的 `language` 上。
+                #
+                # 错误方向是固定的：它永远指向「你限制了范围」，永不指向
+                # 「这个样本类型不适用」—— 与 floss 三分支那条缺陷同一个形态
+                # （「空」被表达成「不存在」），只是这一处表达的是「谁的错」。
+                #
+                # 判据输入量：`args.only`（调用方真的传了吗）+ `meta.language`
+                # （floss 自己判的样本语言）。**注意 language 在 `metadata` 里，
+                # 不在 `analysis` 里** —— 我第一版读了 `analysis.get("language")`，
+                # 输出 `language=?`，又是一次「读到的是我以为的结构」。
+                # 这里复用上面已经解出的 payload 字段，别再猜路径。
+                _floss_lang = payload.get("language")
+                if args.only:
+                    _why = ("调用方用 --only=%s 收了范围，栈/解码分支未跑"
+                            % args.only)
+                else:
+                    _why = ("未传 --only；是 floss 对 language=%s 这类样本自己关掉了"
+                            "栈/解码分支（.NET 走 language_strings 路径），"
+                            "与调用方参数无关" % (_floss_lang or "?"))
+                ev.assert_note("栈/解码串分支未启用", _why)
             elif n_funcs is not None and n_funcs < _FLOSS_MIN_FUNCS:
                 # 前提没建立 → unknown，不是 fail：floss 本身没崩、静态串也正常，
                 # 「这个样本有没有栈串/解码串」我们**还没有答案**。
