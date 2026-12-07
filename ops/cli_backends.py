@@ -660,8 +660,11 @@ BACKEND_FLAGS = {
     "cli-ida":    ("--out", "--limit", "--filter", "--min-len", "--min-size",
                    "--timeout", "--envelope", "--raw", "--keep", "--idat",
                    "--decl", "--rename", "--bytes", "--patch", "--script-arg"),
+    # --timeout **故意不在列**: ghidra-batch 走 `import pyghidra`（jpype 内嵌
+    # JVM），Python 侧打不断 JVM 方法 —— 驱动已删掉那个虚设 add_argument。
+    # 超时只能由 cli_call(timeout=) kill 进程树。见 2026-12-08 C1-b。
     "cli-ghidra": ("--out", "--limit", "--filter", "--min-size",
-                   "--timeout", "--envelope", "--raw", "--keep", "--decompiler",
+                   "--envelope", "--raw", "--keep", "--decompiler",
                    "--script-arg",
                    # 29 动词扩容新增(全部对齐 ghidra-batch.py 的 add_argument)
                    "--text", "--comment-kind", "--name", "--var", "--var-type",
@@ -721,7 +724,10 @@ BACKEND_FLAGS = {
                     "--envelope", "--raw", "--no-src", "--force"),
     # uc-batch.py 的三个子命令共用: --max-insn/--budget/--max-hits/--trace
     # 是模拟器专属, --args/--map/--seed 用来喂输入缓冲区
-    "cli-uc": ("--out", "--limit", "--filter", "--timeout",
+    # --timeout **故意不在列**: unicorn 是进程内库，emu_start 在单个 C 调用里
+    # 跑到预算耗尽，Python 侧无位置检查 deadline。真实执行边界是
+    # --max-insn / --budget，真实超时守门人是 cli_call(timeout=)。
+    "cli-uc": ("--out", "--limit", "--filter",
                "--envelope", "--raw",
                "--max-insn", "--budget", "--max-hits", "--trace",
                "--args", "--map", "--seed",

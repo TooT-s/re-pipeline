@@ -347,6 +347,43 @@ def _reap_orphans(parent_pid, since=0.0, settle=0.25):
     return victims
 
 
+# ── 最近一次 run_backend 的登记簿 ─────────────────────────────────────
+# 为什么需要它：`note_run(run)` 要求**每个调用点**手工把 run 交给 Evidence，
+# 而全仓 11 个驱动里 7 个从没调用过它（jeb/jadx/uc/angr/kuna/android/samples，
+# 2026-12-08 实测 count=0）。后果不是"少一条 note"，而是
+# `timing.timed_out` 恒为 False —— 信封**永远无法表达"这次跑了但超时"**，
+# 与"跑完了，结果为空"在证据上完全等价。这正是本栈要治的病。
+#
+# 逐点补 note_run 治不了根：新加的调用点还是会漏。所以让 run_backend 自己
+# 登记，Evidence 在构造时**自动认领**同一线程最近的那次 run。
+# 手工调用 note_run(run) 仍然有效并优先（它可能带 runs= 重试序列）。
+_LAST_RUN = threading.local()
+
+
+def _register_run(run):
+    """记下本次 run，供同线程随后构造的 Evidence 认领。"""
+    try:
+        _LAST_RUN.value = run
+    except Exception:                                            # noqa: BLE001
+        pass
+    return run
+
+
+def take_last_run():
+    """取走并清空本线程最近一次 run（Evidence 构造时用）。
+
+    取走而不是只读：一次 run 只该被一个信封认领。否则重试序列里
+    "上一次的 timed_out=True" 会渗进下一个无关信封，制造假超时 ——
+    比漏记更坏，因为它是一句确定的错话。
+    """
+    run = getattr(_LAST_RUN, "value", None)
+    try:
+        _LAST_RUN.value = None
+    except Exception:                                            # noqa: BLE001
+        pass
+    return run
+
+
 def run_backend(argv, timeout=1800, cwd=None, env=None, extra_stdin=None,
                 reap=True):
     """
@@ -400,14 +437,16 @@ def run_backend(argv, timeout=1800, cwd=None, env=None, extra_stdin=None,
         # 不需要 EOF、不需要 communicate()、不需要等待任何孙进程。
         out = _read_bytes(out_path)
         err = _read_bytes(err_path)
-        return BackendRun(argv, -1 if timed_out else proc.returncode,
-                          _decode(out), _decode(err),
-                          (time.time() - t0) * 1000.0, timed_out=timed_out,
-                          killed_pids=killed)
+        return _register_run(BackendRun(
+            argv, -1 if timed_out else proc.returncode,
+            _decode(out), _decode(err),
+            (time.time() - t0) * 1000.0, timed_out=timed_out,
+            killed_pids=killed))
     except FileNotFoundError as exc:
-        return BackendRun(argv, -2, "", str(exc), (time.time() - t0) * 1000.0,
-                          spawn_error="not found: %s" % (argv[0] if argv else "?")
-                          if not str(exc) else str(exc))
+        return _register_run(BackendRun(
+            argv, -2, "", str(exc), (time.time() - t0) * 1000.0,
+            spawn_error="not found: %s" % (argv[0] if argv else "?")
+            if not str(exc) else str(exc)))
     except OSError as exc:
         return BackendRun(argv, -3, "", str(exc), (time.time() - t0) * 1000.0,
                           spawn_error=str(exc))
@@ -579,7 +618,22 @@ class Evidence(object):
         # 在信封里长得一模一样（2026-12-06 实测 capa 超时被报成 duration 0）。
         self._t0 = time.time()
         self._stage = None
+        # timed_out 的唯一来源是 note_run()。但 note_run 是**手动的** ——
+        # 全仓 11 个驱动里 7 个从没调用过（jeb/jadx/uc/angr/kuna/android/
+        # samples，2026-12-08 实测 count=0）。于是 `timing.timed_out` 恒为
+        # False，「跑了但超时」与「跑完了、结果为空」在证据上完全等价。
+        #
+        # 现在 run_backend 自己把 run 登记进线程局部（见 _register_run），
+        # Evidence 构造时自动认领：没人手工调 note_run 也能拿到 timed_out。
+        # 手工 note_run(run) 仍然有效（它可能带 runs= 重试序列），且会覆盖这里。
         self._timed_out = False
+
+        # 自动认领本线程最近一次 run：take_last_run() 会**取走**它，
+        # 保证一次 run 只归属一个信封（否则上一次的 timed_out 会渗进
+        # 下一个无关信封，制造假超时 —— 比漏记更坏）。
+        _auto = take_last_run()
+        if _auto is not None:
+            self.note_run(_auto)
 
     # ── 计时 ───────────────────────────────────────────────────────────
 

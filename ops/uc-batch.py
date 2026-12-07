@@ -658,7 +658,11 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--limit", type=int, default=80)
     ap.add_argument("--filter", default="")
-    ap.add_argument("--timeout", type=int, default=900)
+    # 这里**没有** --timeout：unicorn 是进程内库（emu_start 在一个 C 调用里
+    # 跑到预算耗尽），Python 侧没有任何位置能检查 deadline。真正的执行边界
+    # 是 --max-insn / --budget；真正的超时守门人是外层 cli_call(timeout=)。
+    # 2026-12-08 前本文件声明了 --timeout（默认 900）而全文无一处读取它，
+    # 等于对外承诺一个不存在的保护。
     ap.add_argument("--max-insn", type=int, default=200000)
     ap.add_argument("--budget", type=int, default=0)
     ap.add_argument("--max-hits", type=int, default=40)

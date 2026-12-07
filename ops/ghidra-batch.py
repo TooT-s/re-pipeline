@@ -226,6 +226,21 @@ def build_payload(mode, target, program, args):
         rows = []
         rx = _rx(args)
         lim = _limit(args)
+        # ── total / matched / count 三个数必须分开（2026-12-08）────────────
+        # `total` 曾在这里的 `payload["total"] = len(rows)` 处取值，而 rows 是
+        # **filter 之后**的行 —— 于是 filter 不匹配时 total=0。ACE-BASE.sys 实测：
+        #     funcs 无 filter            total=3348  truncated=True
+        #     funcs filter=ZZZ_NO_SUCH   total=0     truncated=False  verdict=fail
+        # 同一个二进制有 3348 个函数，而这句话向消费者宣布「这里没有函数」。
+        # 这是「报的量不是要报的量」的第三个实例（前两个：by_section 只列有函数
+        # 的段；rA/bpm 在极小分母上的比值）。与它们同形：**空**被表达成**不存在**。
+        #
+        # 现在三个数的语义：
+        #   scanned  扫描面 —— filter **之前**的函数总数，即这个二进制里有多少函数
+        #   matched  filter 之后的匹配数（无 filter 时 == scanned）
+        #   count    本次返回数（= min(matched, limit)，再受 rows[:lim] 约束）
+        # caps.total 取 scanned（消费者问的是「还有多少没看到」），不是 matched。
+        scanned = 0
         # 先数全、再截断：2026-12-06 之前这里是「凑够 lim 就 break」，
         # 于是驱动**根本不知道总数**，而 evaluate 又把 payload["count"]
         # （= limit 之后的数）当成上游总量喂给 ev.cap()，信封就写
@@ -235,6 +250,7 @@ def build_payload(mode, target, program, args):
         mem = program.getMemory()
         for f in fm.getFunctions(True):
             name = f.getName()
+            scanned += 1                  # 扫描面：filter 之前就数，不受 continue 影响
             if rx and not rx.search(name or ""):
                 continue
             entry = f.getEntryPoint()
@@ -250,9 +266,34 @@ def build_payload(mode, target, program, args):
                          # ida 认出 417 个、交集仅 236，而两边都报 truncated=false。
                          # 下游只读 total 会以为拿到了完整函数表。
                          "section": (block.getName() if block is not None else None)})
-        payload["total"] = len(rows)
-        bs, skipped, unresolved = _section_inventory(program, rows, "section")
+        matched = len(rows)               # filter 之后的匹配数
+        payload["total"] = scanned        # 扫描面（caps.total 也取这个）
+        payload["matched"] = matched
+        payload["filter"] = args.get("filter") or None
+        # by_section 按**未过滤**的扫描面统计，否则 filter 不匹配时整张表塌成
+        # 全 0 —— 那正是「某个段是 0」与「整个程序是 0」不可区分的复现。
+        # 代价是要再走一遍 fm.getFunctions()（不反编译，很便宜：ACE-BASE.sys
+        # 3348 个函数几十毫秒），换来 by_section 与 total 同口径。
+        try:
+            scan_rows = []
+            for f in fm.getFunctions(True):
+                try:
+                    b = mem.getBlock(f.getEntryPoint())
+                    nm = b.getName() if b is not None else None
+                except Exception:
+                    nm = None
+                scan_rows.append({"section": nm})
+        except Exception:
+            scan_rows = rows               # 兜底：退回过滤后的行
+        bs, skipped, unresolved = _section_inventory(program, scan_rows, "section")
         payload["by_section"] = bs
+        # by_section_matched：本次返回里各段多少（与上面全量口径并存）。
+        # 两个都报，消费者才不会把「扫描面分布」读成「这次返回的分布」。
+        # 显式按计数降序：本文件里 `_count_by` 有两个定义（580 / 1104），
+        # 后定义的会遮蔽前者且不排序 —— 调用处自己排，不依赖哪个生效。
+        _m = _count_by(rows, "section")
+        payload["by_section_matched"] = dict(
+            sorted(_m.items(), key=lambda x: -x[1]))
         # 只在**真有段被跳过/量不到**时给键：没有这些情形的样本不该多出恒空
         # 数组，那会让下游「有空数组 = 有盲区」的判据退化。
         #
@@ -345,7 +386,9 @@ def build_payload(mode, target, program, args):
         lim = _limit(args)
         min_size = int(args.get("min_size") or 0)
         candidates = []
+        scanned = 0
         for f in fm.getFunctions(True):
+            scanned += 1                  # 扫描面：filter/min_size 之前
             name = f.getName()
             if rx and not rx.search(name or ""):
                 continue
@@ -374,6 +417,12 @@ def build_payload(mode, target, program, args):
                 rows.append({"ea": f.getEntryPoint().getOffset(), "name": name,
                              "size": size, "ok": False, "error": text})
         payload.update({"candidates": total_candidates, "requested": len(candidates),
+                        # scanned = filter/min_size **之前**的函数总数。
+                        # 没有它，`min_size=999999999` 把所有函数过滤掉时
+                        # candidates=requested=0，消费者无法区分「这个二进制没有
+                        # 函数」与「我的过滤条件太严」。三个数各司其职：
+                        # scanned 扫描面 / candidates 匹配数 / requested 本次处理数。
+                        "scanned": scanned,
                         "decompiled": len(rows) - errors, "errors": errors,
                         "chars": chars, "functions": rows})
         return payload
@@ -1893,10 +1942,30 @@ def evaluate(ev, mode, payload, out_dir=None):
         ev.assert_unknown("脚本产出结论", payload["fatal"])
 
     if mode == "funcs":
-        ev.assert_nonempty(payload.get("functions"), "函数表非空")
-        ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
-        # total=上游总量、count=本次返回 —— 两个数分开喂，caps.truncated
-        # 才能被推导出来。之前只传 count，等于声称「上游就只有这么多」。
+        # ── filter 未匹配 ≠ 二进制没有函数（2026-12-08）───────────────────
+        # 判据分三档，因为三种"空"的病因完全不同：
+        #   matched > 0            → 正常判定（非空 / count>=1 / cap）
+        #   matched == 0 且有 filter → **合法结论**：过滤条件没匹配到东西。
+        #                            报 not_applicable 并写明扫描面有多大 ——
+        #                            用 unknown 会掉进 partial 把"不适用"错报成
+        #                            "没验完"；用 fail 则是把用户输入的选择错误
+        #                            报成工具失败（这正是本缺陷）。
+        #   matched == 0 且无 filter → 真结论：这个二进制里没有可识别的函数。
+        #                            保持 fail —— 那是工具无从下手，不是过滤问题。
+        scanned = payload.get("total")
+        matched = payload.get("matched")
+        flt = payload.get("filter")
+        if matched == 0 and flt:
+            ev.assert_not_applicable(
+                "filter 匹配到函数",
+                "filter=%r 在 %s 个函数里匹配到 0 个 —— 是过滤条件没命中, "
+                "不是这个二进制没有函数" % (flt, scanned))
+        else:
+            ev.assert_nonempty(payload.get("functions"), "函数表非空")
+            ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
+        # total=扫描面(已含 filter 前的全量)、count=本次返回 —— 两个数分开喂，
+        # caps.truncated 才能被推导出来。此前 total 在 filter 之后重算，于是
+        # filter 不匹配时 caps.total=0 / truncated=False，等于宣布「这里没有函数」。
         ev.cap(payload.get("total"), payload.get("count"))
         # 段分解：单靠 total 会掩盖「某个可执行段基本没扫」。
         # ACE-BASE.sys 的 .tvm0（3 MB 虚拟化保护段）实测只认出 279 个函数，
@@ -2231,7 +2300,19 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.assert_note("书签类别", payload.get("category") or "removed")
 
     elif mode == "batch":
-        ev.assert_count(payload.get("decompiled"), 1, "至少反编译成功 1 个")
+        # 候选数 0 有两种病因，原来一律静默跳过比率断言（`if req:` 为假），
+        # 于是 `min_size=999999999` 过滤掉全部函数时，信封里只剩
+        # assert_count(0,1) 判 fail → 消费者读到「反编译这个二进制失败」，
+        # 而事实是「过滤条件没匹配到任何函数」。空分母必须显式登记（2026-12-08）。
+        cands = payload.get("candidates")
+        scanned = payload.get("scanned")
+        if not payload.get("requested"):
+            ev.assert_not_applicable(
+                "反编译错误率",
+                "候选数 0（扫描面 %s 个函数，全部被 filter/min_size 过滤掉）"
+                % (scanned if scanned is not None else "?"))
+        else:
+            ev.assert_count(payload.get("decompiled"), 1, "至少反编译成功 1 个")
         req = payload.get("requested") or 0
         errs = payload.get("errors") or 0
         if req:
@@ -2241,7 +2322,11 @@ def evaluate(ev, mode, payload, out_dir=None):
         ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
         # candidates = 截断前的真实候选总数, requested = 本次实际处理数。
         # 原来只传 candidates -> caps.returned 缺失 -> truncated 恒 None。
-        ev.cap(payload.get("candidates"), payload.get("requested"))
+        # 第一个参数改喂 scanned（扫描面）：candidates 在过滤后可能是 0，
+        # 那会让 caps.total=0 再次宣布「二进制里没有函数」。scanned 缺省
+        # （老版本）时退回 candidates，保持向后可读。
+        ev.cap(scanned if scanned is not None else cands,
+               payload.get("requested"))
 
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
@@ -2314,7 +2399,13 @@ def main(argv=None):
                     help="输出证据信封(改证据契约退出码 0/1/2/3)")
     ap.add_argument("--raw", action="store_true", help="只输出 payload(退出码仍由 verdict 决定)")
     ap.add_argument("--keep", action="store_true", help="保留临时项目目录")
-    ap.add_argument("--timeout", type=int, default=1800, help="整体超时秒数")
+    # 这里**没有** --timeout，是有意的：本驱动走 `import pyghidra`（jpype 在
+    # 本进程内起 JVM），Python 侧的 timeout 无法打断正在执行的 JVM 方法。
+    # 实测 2026-12-08：曾声明 `--timeout 5`，实际墙钟 55.9 s 且 verdict=pass
+    # timed_out=False —— 一个「接受了但永不生效」的开关比不提供更坏：
+    # 不提供时调用方知道要自己管控，提供了却静默忽略会让人以为有保护。
+    # 真正的超时守门人是外层 `cli_backends.cli_call(timeout=)`：它到点
+    # kill 整棵进程树（见 run_backend），那才打得断 JVM。
     ap.add_argument("--limit", type=int, default=0, help="funcs/batch 的结果上限")
     ap.add_argument("--filter", default="", help="按函数名正则过滤")
     ap.add_argument("--min-size", type=int, default=0, help="batch 只反编译不小于该字节数的函数")
