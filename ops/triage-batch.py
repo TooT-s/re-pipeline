@@ -1480,6 +1480,26 @@ def cmd_de4dot(name, args, ev):
     # 消费方看到的是「工具跑完了、只是没输出」。
     ev.note_run(run, label="de4dot")
 
+    # ## CLR 头是**文件的事实**，不是 de4dot 的结论 —— 必须无条件读一次
+    #
+    # 旧代码只在 `rc != 0` 的三条失败分支里调 `pe_clr_header()`，于是
+    # （2026-12-08 gate G19 实测，同一个真 .NET 样本 Test.Rename.exe）：
+    #
+    #   成功路径 `de4dot -d` rc=0（Unknown Obfuscator）：
+    #       verdict=partial  applicable=None   clr_header=**MISSING**
+    #   失败路径（元数据抹零）rc=0xE0434352：
+    #       verdict=partial  applicable=True   clr_header={'bsjb':640,'clr_dir':[8200,72],...}
+    #
+    # 也就是「**越成功的分析，.NET 证据越少**」。`applicable` 只在失败时被填，
+    # 消费方按 `if payload["applicable"] is not True: skip` 门控时会把**所有
+    # 成功分析过的 .NET 样本全部跳过** —— 一个安静的漏做。
+    #
+    # CLR 头与 de4dot 跑成什么样无关：它只取决于文件字节。所以移到分支之前，
+    # 让三条路径共用同一份读法（也顺带消掉了原来 3 处重复调用）。
+    clr = pe_clr_header(args.binary)
+    payload_common = {"clr_header": clr,
+                      "dotnet_confirmed": bool(clr.get("dotnet"))}
+
     raw = ((run.stdout or "") + (run.stderr or ""))
     usage_shown = bool(re.search(r"^\s*(Usage|Options):", raw, re.M))
 
@@ -1489,6 +1509,7 @@ def cmd_de4dot(name, args, ev):
                "outdir": None if args.detect else os.path.dirname(outfile),
                "usage_shown": usage_shown,
                "argv": argv[1:], "log_tail": raw[-700:]}
+    payload.update(payload_common)
 
     if usage_shown:
         # 参数被拒：de4dot 只打印 usage，**从未加载样本**。
@@ -1534,6 +1555,24 @@ def cmd_de4dot(name, args, ev):
                 found.append(nm)
         payload["obfuscators"] = sorted(set(found))
         payload["unknown_obfuscator"] = unknown
+        # ## 成功路径也必须填 `applicable` —— 否则「越成功的分析证据越少」
+        #
+        # 旧代码只在下面 `elif run.exit_code != 0:` 那条失败分支里写
+        # `payload["applicable"]`。于是三条成功路径（`found` / `unknown` /
+        # `not obfuscated`）全部留下 `applicable` 缺失，而三条失败路径都有值。
+        #
+        # 这个方向恰好与「证据越多越可信」相反：消费方按
+        # `if payload.get("applicable") is not True: skip` 门控时，会把**所有
+        # 成功分析过的 .NET 样本全部跳过**，只留下失败的 —— 静默漏做。
+        #
+        # `applicable` 的语义是「de4dot 对这份输入是否适用」，它由 CLR 头决定，
+        # 与 de4dot 这次跑成什么样无关。所以三条成功路径都按 CLR 头填。
+        payload["applicable"] = bool(clr.get("dotnet"))
+        if clr.get("dotnet"):
+            payload["reason"] = (".NET 程序集（已验：%s）" % clr["why"])
+        elif clr.get("is_pe"):
+            payload["reason"] = ("非 .NET 程序集（已验：无 CLR 头，%s）"
+                                 % clr["why"])
         # de4dot 对非 .NET 输入会抛异常并返回**非 0（Windows 上是无符号的 4e9 级）**，
         # 而 --help 里没写这个语义。不把 rc 当判据，但也不能装作成功。
         if found:
@@ -1555,8 +1594,13 @@ def cmd_de4dot(name, args, ev):
             #   有 CLR 头 + rc≠0 → .NET 但分析失败（unknown，可能是加壳/损坏）
             #   无 CLR 头 + rc≠0 → 真的非 .NET（not-applicable，结论成立）
             #   头都读不出      → 文件异常（unknown，别下结论）
-            clr = pe_clr_header(args.binary)
-            payload["clr_header"] = clr
+            #
+            # `clr` 与 `payload["clr_header"]` 已在函数开头无条件填过
+            # （见 L1499 上方的注释），这里**不再重读**。重复调用是下一个
+            # 不同步点：改一处忘另一处，两条路径就开始报不同的 CLR 头。
+            # gate G19c 用**源码静态计数**守这件事（`pe_clr_header(` 在
+            # cmd_de4dot 内必须恰好 1 处调用），而不是比两个动态值 ——
+            # 同一个文件字节读两遍必然相等，动态判据在坏代码上也会通过。
             if clr["dotnet"]:
                 ev.assert_unknown(
                     "de4dot 能处理这个 .NET 程序集",
@@ -1597,8 +1641,7 @@ def cmd_de4dot(name, args, ev):
         payload["artifact_count"] = len(made)
         if not made and run.exit_code != 0:
             # 与 -d 分支同一个判据：CLR 头决定「是不是 .NET」，rc 只决定「成不成」。
-            clr = pe_clr_header(args.binary)
-            payload["clr_header"] = clr
+            # `clr` 已在函数开头无条件读过（见那里的注释），这里不再重读。
             if clr["dotnet"]:
                 ev.assert_unknown(
                     "de4dot 能变换这个 .NET 程序集",
@@ -1624,6 +1667,14 @@ def cmd_de4dot(name, args, ev):
                                                      _rc_str(run.exit_code)))
                 payload["applicable"] = None
         else:
+            # 变换成功路径同样要填 `applicable`（与 -d 分支同一个理由：
+            # 证据不能只出现在失败路径上）。
+            payload["applicable"] = bool(clr.get("dotnet"))
+            if clr.get("dotnet"):
+                payload["reason"] = ".NET 程序集（已验：%s），变换成功" % clr["why"]
+            elif clr.get("is_pe"):
+                payload["reason"] = ("非 .NET 程序集（已验：无 CLR 头，%s），"
+                                     "de4dot 仍产出了文件" % clr["why"])
             ev.assert_count(len(made), 1, "de4dot 产出了文件")
             if made:
                 ev.assert_file(made[0], "产物非空")

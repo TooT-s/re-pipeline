@@ -41,6 +41,7 @@ de4dot 的 CLR 头判据。**判据改过了，但没人证明改对了** ——
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -178,6 +179,10 @@ def build_fixtures():
     d[lo:hi] = b"\x00" * (hi - lo)
     open(p_zero, "wb").write(bytes(d))
     made["clr_metadata_zeroed"] = p_zero
+    # 真 .NET 原件（G19 的阳性侧：de4dot 在它上面 **成功** rc=0）。
+    # 与 clr_metadata_zeroed 是同一个文件的两种状态，所以「同一 .NET 样本
+    # 在成功/失败两条路径上证据必须一样多」这个论断有唯一对照物。
+    made["dotnet"] = TEST_RENAME if os.path.isfile(TEST_RENAME) else ""
 
     # (2) 真非 .NET 阴性对照（PE32 / PE32+，无 CLR 头）
     made["wannacry"] = os.path.join(ROOT, WANNACRY)
@@ -286,6 +291,17 @@ def build_fixtures():
         if _apks:
             made["termux_apk"] = max(_apks, key=os.path.getsize)
     made.setdefault("termux_apk", "")
+
+    # (10) capa 的「真 0 命中」阳性对照：手工构造的最小 PE32+。
+    #      G1a 原用 `--tag discovery` 造 0，但那个 tag 是空过滤器（实测
+    #      notepad 无 tag 36 条 / -t discovery 恒 0），0 来自过滤器而非样本。
+    #      这里用 struct 手拼一个单 `ret`、无导入、无字符串的合法 PE。
+    minpe = os.path.join(FIX, "min_pe_ret.exe")
+    mk = os.path.join(ROOT, "tmp", "_make_min_pe.py")
+    if os.path.isfile(mk):
+        subprocess.run([PY, mk, minpe], capture_output=True, timeout=120,
+                       cwd=ROOT)
+    made["min_pe"] = minpe if os.path.isfile(minpe) else ""
 
     return made
 
@@ -1518,6 +1534,163 @@ def g18b(F):
     return ok, basis
 
 
+@check("G1c", "capa 的真 0 命中必须来自样本本身，不是来自空的 --tag 过滤器（阳性）")
+def g1c(F):
+    """## G1a 的阳性对照曾经是假的 —— 这条 gate 是它的替代品
+
+    G1a 用 `--tag discovery` 在 `clr_truncated_tail.exe` 上造「真 0 命中」。
+    但 2026-12-08 实测这个 tag 是个**空过滤器**：
+
+        sample                  (none)  discovery  host-interaction  anti-analysis  nursery
+        notepad.exe             pass/36  pass/0    pass/27           pass/10        pass/13
+        putty.exe               pass/69  pass/0    pass/37           partial/None   partial/None
+        notepad.exe (System32)  pass/36  pass/0    pass/27           pass/10        pass/13
+
+    `discovery` 在三个**已知有能力**的样本上恒 0（notepad 无 tag 时 36 条）。
+    也就是说 G1a 那个 0 来自「过滤器选不到规则」，不是「样本没有能力」——
+    它证明的是 capa 不把空过滤器判失败，**不是**「0 命中是合法结论」。
+    两条不同的事实被同一个 0 冒充了。
+
+    真阳性对照必须是**没有 tag 也 0 命中**的样本。这里用手工构造的
+    `min_pe_ret.exe`（一个 `ret` 指令、无导入、无字符串、PE32+ 合法头，
+    `tmp/_make_min_pe.py` 用 struct 手拼，不依赖任何工具链）：
+
+        无 tag       -> verdict=pass rule_count=0 rules_loaded=True
+        -t discovery -> verdict=pass rule_count=0 rules_loaded=True
+
+    判据输入量：无 tag 时 `rule_count == 0` **且** `rules_loaded` 非空
+    **且** verdict=pass。三个条件缺一，这个 0 就不能当结论用。
+    """
+    need(os.path.isfile(F.get("min_pe", "")), "缺 min_pe_ret.exe 夹具")
+    # 阳性侧：最小 PE，无 tag 真 0
+    env, _rc = call("capa", {"binary": F["min_pe"], "retries": 1, "timeout": 300})
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    zero_is_real = (verdict_of(env) == "pass" and p.get("rule_count") == 0
+                    and bool(p.get("rules_loaded")))
+    # 阴性侧：同一批样本上，已知有能力的 notepad 无 tag 必须 >0，
+    # 否则「capa 在这台机器上根本没工作」与「样本没能力」同形。
+    env2, _rc2 = call("capa", {"binary": F["notepad"], "retries": 1, "timeout": 600})
+    if env2.get("_gate_error"):
+        return False, env2["_gate_error"]
+    p2 = payload_of(env2)
+    positive_works = bool(p2.get("rule_count"))
+    # 空过滤器证据：notepad + -t discovery 恒 0（记进 basis，不参与判定 ——
+    # 它是个已知的工具行为，不是本 gate 要守的东西）
+    env3, _rc3 = call("capa", {"binary": F["notepad"], "tag": "discovery",
+                               "retries": 1, "timeout": 600})
+    d0 = payload_of(env3).get("rule_count") if not env3.get("_gate_error") else "ERR"
+    basis = ("min_pe 无tag: verdict=%s rule_count=%s loaded=%s | "
+             "notepad 无tag: rule_count=%s（阴性对照，必须 >0）| "
+             "notepad -t discovery: rule_count=%s（空过滤器证据）"
+             % (verdict_of(env), p.get("rule_count"), bool(p.get("rules_loaded")),
+                p2.get("rule_count"), d0))
+    return (zero_is_real and positive_works), basis
+
+
+
+
+# ── G19：de4dot 的 CLR 证据不能只出现在失败路径 ────────────────────────────
+
+@check("G19a", "de4dot **成功**路径也必须带 clr_header/applicable（证据不得比失败路径更少）")
+def g19a(F):
+    """## 「越成功的分析，证据越少」是一种失败形态
+
+    `cmd_de4dot` 原只在 `rc != 0` 的三条失败分支里调 `pe_clr_header()`。实测同一个
+    真 .NET 样本（`Test.Rename.exe`）：
+
+        成功路径 `de4dot -d` rc=0（Unknown Obfuscator）:
+            verdict=partial  applicable=None   clr_header=**MISSING**
+        失败路径（元数据抹零）rc=0xE0434352:
+            verdict=partial  applicable=True   clr_header={'bsjb':640,'clr_dir':[8200,72]}
+
+    消费方按 `if payload.get("applicable") is not True: skip` 门控时，
+    **所有成功分析过的 .NET 样本会被全部跳过**，只留下失败的 —— 一个安静的漏做。
+    `applicable` 的语义是「de4dot 对这份输入是否适用」，它由 CLR 头（文件事实）
+    决定，与 de4dot 这次跑成什么样（运行结果）无关。两者必须分开写。
+
+    判据输入量：成功路径与失败路径各自的 `clr_header`（存在性 + bsjb/clr_dir 值）
+    与 `applicable`（True/False/None）。只比 `verdict` 不够 —— 两条路径都是 partial。
+    """
+    need(os.path.isfile(F["dotnet"]), "缺真 .NET 样本 Test.Rename.exe")
+    need(os.path.isfile(F["clr_metadata_zeroed"]), "缺 clr_metadata_zeroed.exe 夹具")
+    env_ok, _ = call("de4dot", {"binary": F["dotnet"], "detect": True}, timeout=600)
+    env_bad, _ = call("de4dot", {"binary": F["clr_metadata_zeroed"], "detect": True}, timeout=600)
+    for e, nm in ((env_ok, "dotnet"), (env_bad, "clr_metadata_zeroed")):
+        if e.get("_gate_error"):
+            return False, e["_gate_error"]
+    p_ok, p_bad = payload_of(env_ok), payload_of(env_bad)
+    c_ok, c_bad = p_ok.get("clr_header"), p_bad.get("clr_header")
+    ok = (isinstance(c_ok, dict) and c_ok.get("dotnet") is True
+          and p_ok.get("applicable") is True
+          and p_ok.get("dotnet_confirmed") is True
+          and isinstance(c_bad, dict) and c_bad.get("dotnet") is True
+          and p_bad.get("applicable") is True)
+    basis = ("成功路径(rc=%s): applicable=%s clr=%s | 失败路径(rc=%s): applicable=%s clr=%s"
+             % (p_ok.get("exit_code"), p_ok.get("applicable"),
+                ("bsjb=%s clr_dir=%s" % (c_ok.get("bsjb"), c_ok.get("clr_dir")))
+                if isinstance(c_ok, dict) else c_ok,
+                p_bad.get("exit_code"), p_bad.get("applicable"),
+                ("bsjb=%s clr_dir=%s" % (c_bad.get("bsjb"), c_bad.get("clr_dir")))
+                if isinstance(c_bad, dict) else c_bad))
+    return ok, basis
+
+
+@check("G19b", "非 .NET 上 de4dot 三条路径的 applicable 必须一致为 False（阴性对照）")
+def g19b(F):
+    """非 .NET（notepad）走的是 `rc != 0` 分支，修前就有 applicable=False。
+    这条守的是「修 A 不破 B」：加了成功路径的赋值后，失败路径不得被覆盖成 True。
+    判据输入量：`applicable` 的值本身 + `clr_header.dotnet`。
+    """
+    need(os.path.isfile(F["notepad"]), "缺 notepad.exe")
+    env, _ = call("de4dot", {"binary": F["notepad"], "detect": True}, timeout=600)
+    if env.get("_gate_error"):
+        return False, env["_gate_error"]
+    p = payload_of(env)
+    c = p.get("clr_header") or {}
+    ok = (p.get("applicable") is False and p.get("dotnet_confirmed") is False
+          and verdict_of(env) == "pass" and c.get("dotnet") is False
+          and c.get("bsjb") == -1 and c.get("clr_dir") == [0, 0])
+    return ok, ("verdict=%s applicable=%s dotnet_confirmed=%s clr=%s"
+                % (verdict_of(env), p.get("applicable"),
+                   p.get("dotnet_confirmed"),
+                   ("bsjb=%s clr_dir=%s dotnet=%s"
+                    % (c.get("bsjb"), c.get("clr_dir"), c.get("dotnet")))))
+
+
+@check("G19c", "pe_clr_header 在 cmd_de4dot 内只能有 1 处调用（静态计数，防不同步）")
+def g19c(F):
+    """## 这条判据原来写的是**动态相等**，而动态相等在坏代码上也通过
+
+    第一版判据：「同一 .NET 样本在 `--detect` 与变换两条路径上的 clr_header
+    必须逐字段相等」。但两处 `pe_clr_header(args.binary)` 读的是**同一个文件
+    字节**，`why`/`bsjb`/`clr_dir` 必然相等 —— 无论调 1 次还是 3 次。
+    那个判据测的是「文件有没有变」，不是「有几份读法」。
+
+    它要防的是**不同步点**：同一个事实存在 2+ 份读法，改一处忘另一处。
+    唯一能测这件事的是**源码静态计数**：
+        `cmd_de4dot` 函数体内 `pe_clr_header(` 的调用次数必须 == 1。
+
+    实测：HEAD 上是 **2 次调用**（+1 处注释里的名字），修后 **1 次**。
+    注释里的 `pe_clr_header()` 不算调用（按 `(` 前面的 `=` 与缩进过滤，
+    这里用更稳的办法：数 `clr = pe_clr_header(` / `= pe_clr_header(` 形态
+    以及裸 `pe_clr_header(args.binary)` 的赋值形态）。
+    """
+    src_path = os.path.join(ROOT, "ops", "triage-batch.py")
+    need(os.path.isfile(src_path), "找不到 ops/triage-batch.py")
+    src = open(src_path, encoding="utf-8").read()
+    i = src.find("def cmd_de4dot")
+    need(i > 0, "找不到 cmd_de4dot")
+    j = src.find("\ndef cmd_apk", i)
+    body = src[i:j if j > 0 else len(src)]
+    # 只数**赋值形态的调用**：注释里的 `pe_clr_header()` 不匹配 `= pe_clr_header(`
+    calls = len(re.findall(r"=\s*pe_clr_header\(", body))
+    ok = calls == 1
+    return ok, ("cmd_de4dot 内 `= pe_clr_header(` 赋值调用 %d 处（必须恰好 1）"
+                " | HEAD 旧值=2，修后=1" % calls)
+
+
 # --------------------------------------------------------------------- 主流程
 
 def main(argv):
@@ -1570,3 +1743,4 @@ def main(argv):
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
+
