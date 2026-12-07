@@ -1955,7 +1955,14 @@ def evaluate(ev, mode, payload, out_dir=None):
         scanned = payload.get("total")
         matched = payload.get("matched")
         flt = payload.get("filter")
-        if matched == 0 and flt:
+        # `scanned > 0` 这个额外条件是必需的（2026-12-08 用 tmp/pe_zero_funcs_noentry.exe
+        # ——手拼的合法 PE64、AddressOfEntryPoint=0、.text 全 0 实测 total=0 证实）：
+        # 一个**本身就没有函数**的二进制带上 filter 时，matched==0 的病因不是 filter
+        # —— 用 filter 去解释它，就是拿一个次要原因盖住真结论，与我正在修的
+        # 「空被表达成不存在」完全同形，只是方向反过来。所以：
+        #   scanned>0 且 matched==0 且有 filter → not_applicable（filter 没命中）
+        #   scanned==0                          → fail（二进制里确实没有函数，与 filter 无关）
+        if matched == 0 and flt and (scanned or 0) > 0:
             ev.assert_not_applicable(
                 "filter 匹配到函数",
                 "filter=%r 在 %s 个函数里匹配到 0 个 —— 是过滤条件没命中, "
@@ -2300,17 +2307,22 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.assert_note("书签类别", payload.get("category") or "removed")
 
     elif mode == "batch":
-        # 候选数 0 有两种病因，原来一律静默跳过比率断言（`if req:` 为假），
-        # 于是 `min_size=999999999` 过滤掉全部函数时，信封里只剩
-        # assert_count(0,1) 判 fail → 消费者读到「反编译这个二进制失败」，
-        # 而事实是「过滤条件没匹配到任何函数」。空分母必须显式登记（2026-12-08）。
         cands = payload.get("candidates")
         scanned = payload.get("scanned")
         if not payload.get("requested"):
-            ev.assert_not_applicable(
-                "反编译错误率",
-                "候选数 0（扫描面 %s 个函数，全部被 filter/min_size 过滤掉）"
-                % (scanned if scanned is not None else "?"))
+            # 候选数 0 有两种病因，必须分开：
+            #   (a) scanned>0 且全被 filter/min_size 过滤 → 过滤条件没命中
+            #   (b) scanned==0                            → 二进制里确实没有函数
+            # (b) 是失败，(a) 不是。原来一律不动，靠下面的
+            # assert_count(0,1) 判 fail → 两种都被读成「反编译失败」。
+            why = ("扫描面 %s 个函数，全部被 filter/min_size 过滤掉"
+                   % (scanned if scanned is not None else "?"))
+            if (scanned or 0) > 0:
+                ev.assert_not_applicable("反编译错误率", "候选数 0（%s）" % why)
+            else:
+                ev.assert_unknown("反编译错误率",
+                                  "候选数 0 且扫描面为 0（%s）—— 二进制里没有函数"
+                                  % why)
         else:
             ev.assert_count(payload.get("decompiled"), 1, "至少反编译成功 1 个")
         req = payload.get("requested") or 0
@@ -2319,7 +2331,12 @@ def evaluate(ev, mode, payload, out_dir=None):
             ratio = errs / float(req)
             ev.record("反编译错误率", "%.1f%% (%d/%d)" % (ratio * 100, errs, req),
                       "<=20%", verdict="pass" if ratio <= 0.20 else "fail")
-        ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
+        # 「总字符数 >= 1」只在**真的处理过候选**时才是判据：requested=0 时
+        # chars 必然 0，再拿它判 fail 就等于把「没有候选」重复计一次失败
+        # （实测 ghidra batch min_size=999999999 修完前一轮后仍 fail，
+        # 病因就是这条）。候选数 0 的病因已由上面那条断言表达，这里不重复。
+        if payload.get("requested"):
+            ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
         # candidates = 截断前的真实候选总数, requested = 本次实际处理数。
         # 原来只传 candidates -> caps.returned 缺失 -> truncated 恒 None。
         # 第一个参数改喂 scanned（扫描面）：candidates 在过滤后可能是 0，

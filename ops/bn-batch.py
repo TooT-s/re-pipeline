@@ -508,6 +508,14 @@ def build_payload(bn, bv, mode, target, args):
     if mode == "funcs":
         rows = []
         rx, lim = _rx(args), _limit(args)
+        # ── total / matched / count 三个数必须分开（2026-12-08）────────────
+        # 与 ghidra-batch.py 同形缺陷：`total = len(rows)` 取的是 filter **之后**
+        # 的行数，于是 filter 不匹配时 total=0。ACE-BASE.sys 实测：
+        #     funcs 无 filter            total=3348
+        #     funcs filter=ZZZ_NO_SUCH   total=0   verdict=fail
+        # 扫描面（scanned）与匹配数（matched）被混成一个数，消费者读到的
+        # 「这里没有函数」实际上是「我的 filter 没命中」。
+        scanned = 0
         # 先数全、再截断（同 ghidra-batch.py 的理由）：凑够 lim 就 break 会让
         # 驱动不知道总数，而信封仍会声称一个 total —— 那是假信息，不是 unknown。
         #
@@ -539,13 +547,14 @@ def build_payload(bn, bv, mode, target, args):
             return nm if lo <= int(ea) < hi else None
 
         for f in bv.functions:
+            scanned += 1                  # 扫描面：filter 之前就数
             if rx and not rx.search(f.name or ""):
                 continue
             rows.append({"ea": f.start, "name": f.name,
                          "size": (f.total_bytes if hasattr(f, "total_bytes") else None),
                          "basic_blocks": len(list(f.basic_blocks)),
                          "section": _sect_of(f.start)})
-        total = len(rows)
+        total = len(rows)                 # filter 之后的匹配数
         by_section = {}
         for r in rows:
             k = str(r.get("section"))
@@ -553,8 +562,18 @@ def build_payload(bn, bv, mode, target, args):
         by_section = dict(sorted(by_section.items(), key=lambda x: -x[1]))
         if lim:
             rows = rows[:lim]
-        payload["total"] = total
-        payload["by_section"] = by_section
+        payload["total"] = scanned         # 扫描面（caps.total 也取这个）
+        payload["matched"] = total
+        payload["filter"] = args.get("filter") or None
+        # by_section 按扫描面统计（不是 filter 之后的 rows）—— 否则 filter
+        # 不匹配时整张表塌成空/全 0，与「整个程序没有函数」不可区分。
+        # BN 的段索引 _sect_of 已在上面建好，重走一遍 bv.functions 很便宜。
+        scan_bs = {}
+        for f in bv.functions:
+            k = str(_sect_of(f.start))
+            scan_bs[k] = scan_bs.get(k, 0) + 1
+        payload["by_section"] = dict(sorted(scan_bs.items(), key=lambda x: -x[1]))
+        payload["by_section_matched"] = by_section
         payload["count"] = len(rows)
         payload["functions"] = rows
         return payload
@@ -623,7 +642,9 @@ def build_payload(bn, bv, mode, target, args):
         rx, lim = _rx(args), _limit(args)
         min_size = int(args.get("min_size") or 0)
         candidates = []
+        scanned = 0
         for f in bv.functions:
+            scanned += 1                  # 扫描面：filter/min_size 之前
             if rx and not rx.search(f.name or ""):
                 continue
             size = f.total_bytes if hasattr(f, "total_bytes") else 0
@@ -648,6 +669,8 @@ def build_payload(bn, bv, mode, target, args):
                 rows.append({"ea": f.start, "name": f.name, "size": size, "ok": False,
                              "error": text})
         payload.update({"candidates": total_candidates, "requested": len(candidates),
+                        # scanned = filter/min_size **之前**的函数总数（同 ghidra）。
+                        "scanned": scanned,
                         "decompiled": len(rows) - errors, "errors": errors,
                         "chars": chars, "functions": rows})
         return payload
@@ -2565,9 +2588,24 @@ def evaluate(ev, mode, payload, out_dir=None):
         ev.cap(payload.get("function_count"), payload.get("function_count"))
 
     elif mode == "funcs":
-        ev.assert_nonempty(payload.get("functions"), "函数表非空")
-        ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
-        # total=上游总量、count=本次返回 —— 两个数分开喂，caps.truncated
+        # filter 未匹配 ≠ 二进制没有函数（2026-12-08）：三档见 ghidra-batch.py
+        # 同处注释。matched==0 且有 filter 是**合法结论**，报 not_applicable。
+        scanned = payload.get("total")
+        matched = payload.get("matched")
+        flt = payload.get("filter")
+        # 必须同时要求 scanned>0：一个本身就没有函数的二进制带上 filter 时，
+        # matched==0 的病因不是 filter。用 filter 去解释它，就是拿次要原因
+        # 盖住真结论（与本次修的「空被表达成不存在」同形、方向相反）。
+        # 阴性对照见 tmp/pe_zero_funcs_noentry.exe（手拼 PE64，entry=0，.text 全 0）。
+        if matched == 0 and flt and (scanned or 0) > 0:
+            ev.assert_not_applicable(
+                "filter 匹配到函数",
+                "filter=%r 在 %s 个函数里匹配到 0 个 —— 是过滤条件没命中, "
+                "不是这个二进制没有函数" % (flt, scanned))
+        else:
+            ev.assert_nonempty(payload.get("functions"), "函数表非空")
+            ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
+        # total=扫描面、count=本次返回 —— 两个数分开喂，caps.truncated
         # 才能被推导出来。之前只传 count，等于声称「上游就只有这么多」。
         ev.cap(payload.get("total"), payload.get("count"))
         # 段分解：单靠 total 会掩盖「某个可执行段基本没扫」(2026-12-07)。
@@ -2703,17 +2741,40 @@ def evaluate(ev, mode, payload, out_dir=None):
             ev.assert_nonempty(payload.get("report_markdown"), "报告正文非空")
 
     elif mode == "batch":
-        ev.assert_count(payload.get("decompiled"), 1, "至少拿到 1 份 HLIL")
+        # 与 ghidra 同形（2026-12-08）：候选数 0 原来静默跳过比率断言，
+        # 剩下 assert_count(0,1) 判 fail → 消费者读成「反编译失败」，
+        # 而事实是「过滤条件没匹配到」。两种病因必须分开：
+        #   scanned>0 且全被过滤 → not_applicable（过滤没命中，合法结论）
+        #   scanned==0           → unknown（二进制里确实没有函数，前提未建立）
+        cands = payload.get("candidates")
+        scanned = payload.get("scanned")
+        if not payload.get("requested"):
+            why = ("扫描面 %s 个函数，全部被 filter/min_size 过滤掉"
+                   % (scanned if scanned is not None else "?"))
+            if (scanned or 0) > 0:
+                ev.assert_not_applicable("HLIL 错误率", "候选数 0（%s）" % why)
+            else:
+                ev.assert_unknown("HLIL 错误率",
+                                  "候选数 0 且扫描面为 0（%s）—— 二进制里没有函数"
+                                  % why)
+        else:
+            ev.assert_count(payload.get("decompiled"), 1, "至少拿到 1 份 HLIL")
         req = payload.get("requested") or 0
         errs = payload.get("errors") or 0
         if req:
             ratio = errs / float(req)
             ev.record("HLIL 错误率", "%.1f%% (%d/%d)" % (ratio * 100, errs, req),
                       "<=20%", verdict="pass" if ratio <= 0.20 else "fail")
-        ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
+        # 只在真处理过候选时才是判据：requested=0 时 chars 必然 0，
+        # 再判 fail 就是把「没有候选」重复计一次失败（同 ghidra）。
+        if payload.get("requested"):
+            ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
         # candidates = 截断前的真实候选总数, requested = 本次实际处理数。
         # 原来只传 candidates -> caps.returned 缺失 -> truncated 恒 None。
-        ev.cap(payload.get("candidates"), payload.get("requested"))
+        # 第一个参数改喂 scanned（扫描面）：candidates 在过滤后可能是 0，
+        # 那会让 caps.total=0 再次宣布「二进制里没有函数」。
+        ev.cap(scanned if scanned is not None else cands,
+               payload.get("requested"))
 
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)

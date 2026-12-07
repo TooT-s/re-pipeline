@@ -308,6 +308,19 @@ else:
     "funcs": r'''
 rows = []
 rx, lim = _rx(), _limit()
+# ── total / matched / count 三个数必须分开（2026-12-08）──────────────────
+# 与 ghidra-batch.py / bn-batch.py 同形缺陷：`total = len(rows)` 取的是
+# filter **之后**的行数，于是 filter 不匹配时 total=0。ACE-BASE.sys 实测：
+#     funcs 无 filter            total=3348
+#     funcs filter=ZZZ_NO_SUCH   total=0   truncated=False   verdict=fail
+# 同一二进制有 3348 个函数，这句话却向消费者宣布「这里没有函数」。
+# 这是「报的量不是要报的量」的第三个实例（前两个：by_section 只列有函数的段；
+# rA/bpm 在极小分母上的比值）。三者的共同形态：「空」被表达成「不存在」。
+#
+#   scanned  扫描面 —— filter **之前**的函数总数
+#   matched  filter 之后的匹配数（无 filter 时 == scanned）
+#   count    本次返回数（受 lim 约束）
+scanned = 0
 # 先数全、再截断：凑够 lim 就 break 会让驱动不知道总数, 而 evaluate 又会把
 # payload["count"](limit 之后的数)喂给 ev.cap() —— 信封于是声称
 # caps.total=<本次返回数>, 把 unknown 伪装成 known (2026-12-06)。
@@ -319,21 +332,33 @@ def _sect_of(ea):
     except Exception:
         return None
 for ea, name, size in iter_funcs():
+    scanned += 1                     # 扫描面：filter 之前就数
     if rx and not rx.search(name or ""):
         continue
     rows.append({"ea": ea, "name": name, "size": size, "section": _sect_of(ea)})
-total = len(rows)
+matched = len(rows)                  # filter 之后的匹配数
 # 段分解：单靠 total 会掩盖「某个可执行段基本没扫」。
 # ACE-BASE.sys 的 .tvm0（3 MB 虚拟化保护段）实测 ghidra 279 / ida 417 / 交集 236，
 # 而两边都报 truncated=false —— 一个总数字让消费者以为函数表是完整的 (2026-12-07)。
+#
+# by_section 按**扫描面**统计（不是 filter 之后的 rows）：否则 filter 不匹配时
+# 整张表塌成 {}，与「整个程序没有函数」不可区分 —— 这正是 total 那条缺陷
+# 在第二个量上复发。by_section_matched 保留「本次返回里的分布」。
 by_section = {}
-for r in rows:
-    k = str(r.get("section"))
+for ea, name, size in iter_funcs():
+    k = str(_sect_of(ea))
     by_section[k] = by_section.get(k, 0) + 1
 by_section = dict(sorted(by_section.items(), key=lambda x: -x[1]))
+by_section_matched = {}
+for r in rows:
+    k = str(r.get("section"))
+    by_section_matched[k] = by_section_matched.get(k, 0) + 1
+by_section_matched = dict(sorted(by_section_matched.items(), key=lambda x: -x[1]))
 if lim:
     rows = rows[:lim]
-payload = {"count": len(rows), "total": total, "by_section": by_section,
+payload = {"count": len(rows), "total": scanned, "matched": matched,
+           "filter": ARGS.get("filter") or None,
+           "by_section": by_section, "by_section_matched": by_section_matched,
            "functions": rows, "hexrays": _HEXRAYS}
 ''',
 
@@ -502,7 +527,12 @@ rx = _rx()
 lim = _limit()
 min_size = int(ARGS.get("min_size") or 0)
 candidates = []
+# scanned = filter/min_size **之前**的函数总数（扫描面）。没有它，
+# `min_size=999999999` 把所有函数过滤掉时 candidates=requested=0，
+# 消费者无法区分「这个二进制没有函数」与「我的过滤条件太严」(2026-12-08)。
+scanned = 0
 for ea, name, size in iter_funcs():
+    scanned += 1
     if rx and not rx.search(name or ""):
         continue
     if min_size and (size or 0) < min_size:
@@ -527,6 +557,7 @@ for ea, name, size in candidates:
 
 payload = {"hexrays": _HEXRAYS,
            "candidates": total_candidates,
+           "scanned": scanned,
            "requested": len(candidates),
            "decompiled": len(rows) - errors,
            "errors": errors,
@@ -1334,8 +1365,25 @@ def evaluate(ev, mode, payload, run, out_file=None):
                 ev.limit("%s: %s" % (key, str(payload[key])[-300:]))
 
     if mode == "funcs":
-        ev.assert_nonempty(payload.get("functions"), "函数表非空")
-        ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
+        # filter 未匹配 ≠ 二进制没有函数（2026-12-08）：三档见
+        # ghidra-batch.py 同处注释。matched==0 且有 filter 是**合法结论**，
+        # 报 not_applicable —— 用 unknown 会把「不适用」错报成「没验完」，
+        # 用 fail 则是把用户输入的选择错误报成工具失败（本缺陷）。
+        scanned = payload.get("total")
+        matched = payload.get("matched")
+        flt = payload.get("filter")
+        # 必须同时要求 scanned>0：一个本身就没有函数的二进制带上 filter 时，
+        # matched==0 的病因不是 filter。用 filter 去解释它，就是拿次要原因
+        # 盖住真结论（与本次修的「空被表达成不存在」同形、方向相反）。
+        # 阴性对照见 tmp/pe_zero_funcs_noentry.exe（手拼 PE64，entry=0，.text 全 0）。
+        if matched == 0 and flt and (scanned or 0) > 0:
+            ev.assert_not_applicable(
+                "filter 匹配到函数",
+                "filter=%r 在 %s 个函数里匹配到 0 个 —— 是过滤条件没命中, "
+                "不是这个二进制没有函数" % (flt, scanned))
+        else:
+            ev.assert_nonempty(payload.get("functions"), "函数表非空")
+            ev.assert_count(payload.get("count"), 1, "函数数 >= 1")
         ev.cap(payload.get("total"), payload.get("count"))
         # 段分解：单靠 total 会掩盖「某个可执行段基本没扫」。
         # ACE-BASE.sys 的 .tvm0（3 MB 虚拟化保护段）实测 ghidra 279 / ida 417 /
@@ -1395,7 +1443,19 @@ def evaluate(ev, mode, payload, run, out_file=None):
 
     elif mode == "batch":
         ev.assert_eq(payload.get("hexrays"), True, "Hex-Rays 可用")
-        ev.assert_count(payload.get("decompiled"), 1, "至少反编译成功 1 个")
+        # 候选数 0 有两种病因，原来一律静默跳过比率断言（`if req:` 为假），
+        # 于是 min_size=999999999 过滤掉全部函数时，信封里只剩
+        # assert_count(0,1) 判 fail → 消费者读到「反编译这个二进制失败」，
+        # 事实却是「过滤条件没匹配到任何函数」。空分母必须显式登记（2026-12-08）。
+        cands = payload.get("candidates")
+        scanned = payload.get("scanned")
+        if not payload.get("requested"):
+            ev.assert_not_applicable(
+                "反编译错误率",
+                "候选数 0（扫描面 %s 个函数，全部被 filter/min_size 过滤掉）"
+                % (scanned if scanned is not None else "?"))
+        else:
+            ev.assert_count(payload.get("decompiled"), 1, "至少反编译成功 1 个")
         # 错误率:超过 20% 就不是"部分失败"，是"没跑通"
         req = payload.get("requested") or 0
         errs = payload.get("errors") or 0
@@ -1406,7 +1466,10 @@ def evaluate(ev, mode, payload, run, out_file=None):
         ev.assert_count(payload.get("chars"), 1, "总字符数 >= 1")
         # candidates = 截断前的真实候选总数, requested = 本次实际处理数。
         # 原来只传 candidates -> caps.returned 缺失 -> truncated 恒 None。
-        ev.cap(payload.get("candidates"), payload.get("requested"))
+        # 第一个参数改喂 scanned（扫描面）：candidates 在过滤后可能是 0，
+        # 那会让 caps.total=0 再次宣布「二进制里没有函数」。
+        ev.cap(scanned if scanned is not None else cands,
+               payload.get("requested"))
 
         # 落盘每个函数的 .c —— 产物自证的实物
         if out_file:
