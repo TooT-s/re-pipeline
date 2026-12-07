@@ -164,8 +164,22 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 - `ops/` 49 个已注册 .py；`uc-batch` 实测：`sweep --budget 40` **26.89 s → 0.77 s**，
   `build_uc` **635 ms → 3.4 ms**。已放弃的审计脚本收在 `ops/_abandoned/`（只入库 README）。
 - 已知未做：`sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默返回 `funcs=0/n=0`
-  （本库 138 个里 0 例，是理论情形而非已观测缺陷）；60 个 APK 的 dex/Java 侧未压测；
-  5 个 PE 只跑了 `die`。（`hunt` 的命中判据已于 2026-12-07 修好，见上。）
+  （本库 138 个里 0 例，是理论情形而非已观测缺陷）；5 个 PE 只跑了 `die`。
+  （`hunt` 的命中判据已于 2026-12-07 修好，见上。）
+- **60 个 APK 的 dex/Java 侧已于 2026-12-08 压测并修好一个真缺陷**（commit `2f43474`，
+  分支 `fix/dex-legal-bytes`）。`_dex_headers` 原写 `legal = hsize + d_size`，漏掉
+  `data_off - hsize` 那一整段 ID 表，于是 `appended_bytes = zip_size - legal` 把
+  **正常 APK 的 ID 表**当成「壳追加上去的加密载荷」：
+  - 72/72 个 corpus dex 同时满足 `naive != decl` **且** `true == decl`（答案唯一）
+  - 修前 60/60 无壳 APK 都印「另外 N MB 是壳追加上去的」，虚报合计 **48.8 MB**
+  - 判别力反而变好：正常样本 `rA` 从 0.671–0.875 变成**恰好 1.000**，壳 0.0676
+    → 分离度 10.9x → **14.8x**；壳样本改后仍 `fail`（没漏判）
+  - gate `tmp/gate_dex_legal.py` **PASS 20 FAIL 0**；全量回归 60/60 `rA=1.000`、
+    `appended=0`，`biz=0` 恰好 7 个（与驱动注释逐字吻合）
+  - 新增 `ids_bytes` 字段把 ID 表单独暴露，证据里能区分「ID 表」与「真追加」
+  - 修这个缺陷时我自己又犯了两个错，都留档在 commit message 里：语义方向判反
+    （把壳的签名 `legal < decl` 判成 unknown）、`mode="eq"` 该写 `"equal"`
+    （`_compare` 落到兜底 False，被 record 的矛盾守卫抓成 fail）
 
 ## 1. Code & documentation search: route it, never dump it
 
