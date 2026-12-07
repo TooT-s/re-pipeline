@@ -102,6 +102,29 @@ except Exception:                                              # pragma: no cove
         return raw.decode("latin-1", "backslashreplace")
 
 
+def _json_default(obj):
+    """把非 JSON 类型降级成**可读**字符串，而不是让 json.dumps 抛异常。
+
+    动机（2026-12-08）：`cli_backends.py` 是聚合器，它的 stdout 就是调用方
+    的**唯一**输入。旧代码没有 default，任何一个 bytes/set/Path 都会让
+    `json.dumps` 抛 TypeError → 整个 stdout 变成 Python traceback →
+    调用方拿到非法 JSON，连已经算好的 verdict 和 argv 都一起丢了。
+    实测触发点：576 MB 的 GameAssembly.dll 上 `cli-ghidra funcs`。
+
+    降级必须**可见**：`"<bytes 37>"` 能让人一眼看出"这里有个没序列化的值"，
+    而 `None` 或 `""` 会被误读成"这个字段本来就是空的"。
+    """
+    if isinstance(obj, (bytes, bytearray)):
+        return "<%s %d bytes>" % (type(obj).__name__, len(obj))
+    if isinstance(obj, (set, frozenset)):
+        return sorted(str(x) for x in obj)
+    if isinstance(obj, (tuple,)):
+        return list(obj)
+    if isinstance(obj, os.PathLike):
+        return os.fspath(obj)
+    return "<%s %r>" % (type(obj).__name__, obj)
+
+
 GHIDRA_PY = os.environ.get(
     "GHIDRA_PY", r"C:\Users\20484\tools\re-venv\Scripts\python.exe")
 
@@ -962,8 +985,19 @@ def cli_call(name, verb, args=None, timeout=None):
         "verdict": verdict,
         "exit": p.returncode,
         "json": parsed,
-        "stdout": (p.stdout or "") if parsed is None else None,
-        "stdout_bytes": len(p.stdout or ""),
+        # `p.stdout` 是 **bytes**（subprocess.run 未传 text/encoding）。
+        # 旧代码把它原样放进 out["stdout"]，于是只要驱动输出不是 JSON
+        # （parsed is None —— 恰好是**最需要看原文**的那条路径），
+        # main() 的 json.dumps 就抛
+        #   TypeError: Object of type bytes is not JSON serializable
+        # 整条 stdout 变成 Python traceback，调用方拿到非法 JSON。
+        # 2026-12-08 实测触发点：cli-ghidra funcs 在 576 MB 的
+        # GameAssembly.dll 上（tmp/gh_gam_funcs.json 里就是那段 traceback），
+        # 导致 gate_ghidra_hard.py:436 在 json.loads 处中断，
+        # G9–G12 一整段判据全没跑成。
+        # 这里必须走 out_text（已经过 _decode 的 str），不是 raw bytes。
+        "stdout": out_text if parsed is None else None,
+        "stdout_bytes": len(p.stdout or b""),
         "stderr_tail": "\n".join(err_lines[-8:]),
         "argv": argv,
     }
@@ -1287,7 +1321,14 @@ if __name__ == "__main__":
             if i + 1 < len(argv):
                 to = int(argv[i + 1])
         res = cli_call(name, verb, args, timeout=to)
-        print(json.dumps(res, ensure_ascii=False, indent=2))
+        # default=_json_default: 兜底的是**形状**问题，不是这一次的 bytes。
+        # 2026-12-08 那次崩溃的直接修法是 out["stdout"] 改走 out_text，
+        # 但驱动 payload 是任意 JSON，任何一个新动词都可能塞进 set / bytes /
+        # Path 之类的非 JSON 类型 —— 而失败代价是**整条输出变成 traceback**，
+        # 连已经算好的 verdict/argv 都一起丢掉。宁可把那个值降级成
+        # "<bytes 37>" 这种可读字符串让上层看得见，也不能让聚合器自己死。
+        print(json.dumps(res, ensure_ascii=False, indent=2,
+                         default=_json_default))
         # 退出码跟 verdict，不跟子进程 rc —— 这是本栈的核心约定。
         sys.exit(0 if res.get("ok") else 1)
 
