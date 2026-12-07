@@ -124,13 +124,63 @@ def main():
             per_file.setdefault(cur, 0)
         elif "DECIDE" in ln or "CROSS" in ln:
             per_file[cur] = per_file.get(cur, 0) + 1
-    live = {f: n for f, n in per_file.items()
-            if n and "_abandoned" not in f.replace("\\", "/")}
-    # _abandoned 是已放弃脚本；它的命中是「用解压产物前 80 字节判 text/binary」，
-    # head 就是全部被判对象 → 不是证据截断。
-    check("P3 ops/ 无证据截断当判据（排除 _abandoned）",
+    # 排除判据是「**不产生判定**」，不是「在 _abandoned/ 里」（triage-hard 2026-12-08 指出）。
+    # 一旦 _abandoned/ 里出现 def reason(rc, tail) 那种产出 verdict 的字，
+    # 它与活跃代码的缺陷等价，只是没人调用 —— 路径豁免会把它静默放过。
+    VERDICT_TOKENS = ("assert_", "verdict", "ev.record", "assert_unknown",
+                      "assert_not_applicable", "assert_count", "assert_note")
+    live = {}
+    for f, n in per_file.items():
+        if not n:
+            continue
+        try:
+            body = io.open(f, encoding="utf-8", errors="replace").read()
+        except OSError:
+            live[f] = n
+            continue
+        produces_verdict = any(t in body for t in VERDICT_TOKENS)
+        if produces_verdict:
+            live[f] = n
+    abandoned_only = {f: n for f, n in per_file.items()
+                      if n and f not in live and "_abandoned" in f.replace("\\", "/")}
+    check("P3 ops/ 无证据截断当判据（排除不产生判定的文件）",
           len(live) == 0,
-          "活跃文件命中 %d 个：%s" % (len(live), sorted(live)[:3]))
+          "产生判定且命中的文件 %d 个：%s；另 %d 个不产生判定（%s）" % (
+              len(live), sorted(os.path.basename(x) for x in live)[:3],
+              len(abandoned_only),
+              sorted(os.path.basename(x) for x in abandoned_only)[:3]))
+
+    print("\n=== P6. _abandoned 豁免的边界：加了判定就必须变红 ===")
+    mut = os.path.join(ROOT, "ops", "_abandoned", "_mutant_verdict.py")
+    io.open(mut, "w", encoding="utf-8", newline="\n").write(
+        "def reason_of(rc, tail):\n"
+        "    low = (tail or '').lower()\n"
+        "    if 'invalid rule set' in low:\n"
+        "        return 'rules'\n"
+        "    return ''\n"
+        "\n"
+        "def run(proc, ev):\n"
+        "    tail = (proc.stderr or '')[-800:]\n"
+        "    r = reason_of(proc.exit_code, tail)\n"
+        "    ev.assert_note('reason', r or 'none')\n"
+        "    return r\n")
+    try:
+        out6 = run_scan(os.path.join(ROOT, "ops"))
+        per6, cur6 = {}, None
+        for ln in out6.splitlines():
+            st = ln.strip()
+            if st and not st.startswith(("[", "共", "未发现")) \
+                    and ("DECIDE" not in ln and "CROSS" not in ln):
+                cur6 = st
+                per6.setdefault(cur6, 0)
+            elif "DECIDE" in ln or "CROSS" in ln:
+                per6[cur6] = per6.get(cur6, 0) + 1
+        hit_mut = any("_mutant_verdict" in f and n for f, n in per6.items())
+        check("P6 _abandoned 里带断言的缺陷仍被报出", hit_mut,
+              "路径豁免换成「不产生判定」后，这个变体不再被放过")
+    finally:
+        if os.path.exists(mut):
+            os.remove(mut)
 
     print("\n=== P4. 判据输入量 ===")
     txt = io.open(os.path.join(ROOT, "ops", "triage-batch.py"),
