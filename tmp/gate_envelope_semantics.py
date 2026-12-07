@@ -56,6 +56,9 @@ __doc__ 里这张表就是判据本身：
   F9  payload 非 dict → unknown
   F10/F11 两引擎漂移 5%/50%（容差 20%）→ pass/fail
   F12/F13 对照为 0 或未知 → unknown
+  G1  usage 路径带 verdict=fail
+  G2/G3 spawn(FileNotFound / OSError) 带 verdict=fail
+  G4  timeout 路径带 verdict=fail 且保留 partial 证据
 """
 from __future__ import annotations
 
@@ -309,6 +312,52 @@ def run_all():
     e = ev()
     check('F13 任一引擎未知 -> unknown',
           e.assert_cross_engine(None, 100, 0.20, 'x'), False, 'mine=None')
+
+    print('\n=== G 聚合层失败形态：verdict 必须每条路径都有 ===')
+    # 契约是「调用方可按 verdict 门控」。原先只有正常路径 out 有 verdict，
+    # 4 条提前返回（usage/timeout/spawn×2）全无 —— 调用方在异常路径上
+    # r["verdict"] 直接 KeyError，或 r.get("verdict") 恒假把超时当没超时。
+    import cli_backends as cb
+
+    r = cb.cli_call('cli-bn', 'nosuchverb_zzz', {}, timeout=5)
+    check('G1 usage 路径带 verdict=fail',
+          (r.get('stage'), r.get('verdict'), r.get('ok')),
+          ('usage', 'fail', False), '未知动词')
+
+    # spawn 失败：用一个必然不存在的解释器名字走 not found
+    orig_run = cb.subprocess.run
+    try:
+        def _boom(*a, **k):
+            raise FileNotFoundError(2, 'No such file or directory')
+        cb.subprocess.run = _boom
+        r = cb.cli_call('cli-bn', 'funcs', {'binary': 'x', 'limit': 1}, timeout=5)
+        check('G2 spawn(FileNotFound) 带 verdict=fail',
+              (r.get('stage'), r.get('verdict')), ('spawn', 'fail'),
+              '找不到可执行文件')
+
+        def _oserr(*a, **k):
+            raise OSError(13, 'Permission denied')
+        cb.subprocess.run = _oserr
+        r = cb.cli_call('cli-bn', 'funcs', {'binary': 'x', 'limit': 1}, timeout=5)
+        check('G3 spawn(OSError) 带 verdict=fail',
+              (r.get('stage'), r.get('verdict')), ('spawn', 'fail'),
+              '权限等其他 OSError')
+
+        # timeout：构造 TimeoutExpired 并带部分输出，验证字段不丢
+        import subprocess as _sp
+        def _to(*a, **k):
+            raise _sp.TimeoutExpired(cmd='x', timeout=5,
+                                     output=b'{"partial": 1}',
+                                     stderr=b'line1\nline2\n')
+        cb.subprocess.run = _to
+        r = cb.cli_call('cli-bn', 'funcs', {'binary': 'x', 'limit': 1}, timeout=5)
+        check('G4 timeout 路径带 verdict=fail 且保留部分证据',
+              (r.get('stage'), r.get('verdict'), r.get('partial'),
+               r.get('partial_stdout_bytes'), bool(r.get('partial_json'))),
+              ('timeout', 'fail', True, 14, True),
+              'partial_json 来自超时前的 stdout，不能冒充完整结果')
+    finally:
+        cb.subprocess.run = orig_run
 
     print('\n=== D 自相矛盾：显式 pass 但比较结果为假 ===')
     e = ev()

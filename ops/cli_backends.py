@@ -867,14 +867,37 @@ def _argv_for(name, verb, args):
     return argv
 
 
+def _fail(name, verb, stage, error, **extra):
+    """统一构造「调用没走完成功路径」的返回体。
+
+    `verdict` 必须是**每一条**返回路径都有的键 —— 契约是「调用方可按 verdict
+    门控」（cli_backends 的 ok/verdict 双轨设计）。原先 4 条提前返回
+    （usage / timeout / spawn×2）全都没有 verdict 键，只有正常路径 out 里有，
+    于是调用方在异常路径上 `if r["verdict"] == "fail"` 直接 KeyError，
+    或者 `if r.get("verdict")` 恒假、把超时当成"没超时"。
+    实测：gate_heavy_timeout 的 C3 判据拿到
+        keys=['argv','backend','error','ok','partial','partial_stderr_bytes',
+              'partial_stdout_bytes','stage','stderr_tail','tool']
+    没有 verdict。
+
+    失败路径一律 `verdict="fail"`（不是 "partial"/unknown）：
+    这是**聚合层自己**没能完成调用，不是被测对象的性质。被测对象的
+    "前提没建立" 由 driver 的 recli 信封给 partial，两者不能混。
+    超时在语义上确实是"不确定"，但寄存器契约优先 —— 需要区分时看 `stage`。
+    """
+    out = {"ok": False, "stage": stage, "backend": name, "tool": verb,
+           "verdict": "fail", "error": error}
+    out.update(extra)
+    return out
+
+
 def cli_call(name, verb, args=None, timeout=None):
     """Run one CLI call. Failure shape matches stack_mcp's convention."""
     args = args or {}
     try:
         argv = _argv_for(name, verb, args)
     except (KeyError, ValueError) as exc:
-        return {"ok": False, "stage": "usage", "backend": name, "tool": verb,
-                "error": str(exc)}
+        return _fail(name, verb, "usage", str(exc))
 
     to = int(timeout or CLI_BACKENDS[name].get("timeout") or 1800)
     env = os.environ.copy()
@@ -897,12 +920,11 @@ def cli_call(name, verb, args=None, timeout=None):
         partial_out = _decode(exc.output or b"")
         partial_err = _decode(exc.stderr or b"")
         tail = [ln for ln in partial_err.splitlines() if ln.strip()]
-        out = {"ok": False, "stage": "timeout", "backend": name, "tool": verb,
-               "error": "exceeded %ss" % to, "argv": argv,
-               "partial": True,
-               "partial_stdout_bytes": len(exc.output or b""),
-               "partial_stderr_bytes": len(exc.stderr or b""),
-               "stderr_tail": "\n".join(tail[-8:])}
+        out = _fail(name, verb, "timeout", "exceeded %ss" % to, argv=argv,
+                    partial=True,
+                    partial_stdout_bytes=len(exc.output or b""),
+                    partial_stderr_bytes=len(exc.stderr or b""),
+                    stderr_tail="\n".join(tail[-8:]))
         # 部分 stdout 里若已经有一个完整 JSON 信封, 那是有价值的证据 ——
         # 但必须标明它来自超时前的输出, 不能冒充完整结果。
         body = partial_out.strip()
@@ -913,11 +935,9 @@ def cli_call(name, verb, args=None, timeout=None):
                 out["partial_stdout_tail"] = body[-800:]
         return out
     except FileNotFoundError as exc:
-        return {"ok": False, "stage": "spawn", "backend": name, "tool": verb,
-                "error": "not found: %s" % exc, "argv": argv}
+        return _fail(name, verb, "spawn", "not found: %s" % exc, argv=argv)
     except OSError as exc:
-        return {"ok": False, "stage": "spawn", "backend": name, "tool": verb,
-                "error": str(exc), "argv": argv}
+        return _fail(name, verb, "spawn", str(exc), argv=argv)
 
     out_text = _decode(p.stdout)
     err_text = _decode(p.stderr)

@@ -71,6 +71,26 @@ MUTANTS = [
 ]
 
 
+def derive_verdict_path_mutants(cb_orig):
+    """G 组变异体：把「每条失败路径都带 verdict」这条契约破坏掉。
+
+    label 以 'cb:' 开头 —— 主循环据此把改动写进 cli_backends.py 副本，
+    而不是 recli.py。两个文件都放进同一个 RELCLI_DIR，sys.path 一起解析。
+    """
+    out = []
+    # G1-G4 一并失效：_fail 不再塞 verdict（回到修复前的形状）
+    anchor = '           "verdict": "fail", "error": error}'
+    if anchor in cb_orig:
+        out.append(('cb:G1-G4 失败路径丢 verdict', 'G1', anchor,
+                    '           "error": error}'))
+    # G4 单独：超时不再标 partial（部分证据被当成没有）
+    pt = '                    partial=True,'
+    if pt in cb_orig:
+        out.append(('cb:G4 超时不标 partial', 'G4', pt,
+                    '                    partial=False,'))
+    return out
+
+
 def derive_primitive_mutants(orig):
     """F 组变异体：把其余原语的三分法破坏掉。anchor 从源码切片。"""
     out = []
@@ -189,21 +209,33 @@ def derive_m6(orig):
 
 def main():
     orig = open(SRC, encoding='utf-8').read()
+    cb_src = os.path.join(ROOT, 'ops', 'cli_backends.py')
+    cb_orig_full = open(cb_src, encoding='utf-8').read()
     sys.stdout.reconfigure(encoding='utf-8')
     tmpdir = tempfile.mkdtemp(prefix='recli_mut_')
     mut = os.path.join(tmpdir, 'recli.py')
+    mut_cb = os.path.join(tmpdir, 'cli_backends.py')
     rows = []
     try:
         m6 = derive_m6(orig)
         extra = (([m6] if m6 else []) + derive_truncation_mutants(orig)
-                 + derive_primitive_mutants(orig))
+                 + derive_primitive_mutants(orig)
+                 + derive_verdict_path_mutants(cb_orig_full))
         for label, caught_by, old, new in (MUTANTS + extra):
-            if old not in orig:
+            # 'cb:' 前缀 = 该变异体作用于 cli_backends.py
+            on_cb = label.startswith('cb:')
+            body = cb_orig_full if on_cb else orig
+            if old not in body:
                 # ANCHOR-MISS 必须算失败：静默跳过等于"这个缺陷不再被检验"，
                 # 与存活同罪。第一版就是这样漏掉了 E5。
                 rows.append((label, caught_by, 'ANCHOR-MISS', None))
                 continue
-            open(mut, 'w', encoding='utf-8').write(orig.replace(old, new, 1))
+            # 两份副本都要在同一天目录里：gate 把 RELCLI_DIR 插进 sys.path[0]，
+            # 只放 recli.py 时 cli_backends 仍从 ops/ 解析 -> 变异无效。
+            open(mut, 'w', encoding='utf-8').write(
+                body.replace(old, new, 1) if not on_cb else orig)
+            open(mut_cb, 'w', encoding='utf-8').write(
+                cb_orig_full.replace(old, new, 1) if on_cb else cb_orig_full)
             env = dict(os.environ)
             env['RELCLI_DIR'] = tmpdir
             env['PYTHONIOENCODING'] = 'utf-8'
