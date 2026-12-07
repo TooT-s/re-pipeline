@@ -251,7 +251,18 @@ def build_payload(mode, target, program, args):
                          # 下游只读 total 会以为拿到了完整函数表。
                          "section": (block.getName() if block is not None else None)})
         payload["total"] = len(rows)
-        payload["by_section"] = _count_by(rows, "section")
+        bs, skipped, unresolved = _section_inventory(program, rows, "section")
+        payload["by_section"] = bs
+        # 只在**真有段被跳过/量不到**时给键：没有这些情形的样本不该多出恒空
+        # 数组，那会让下游「有空数组 = 有盲区」的判据退化。
+        #
+        # 契约（lead 2026-12-08 定）：skipped_sections **只放 rsize=0** 的段
+        # —— 文件里没有原始字节，结构上无法分析。rsize>0 但 0 函数的段不进
+        # 这里，它们只在 by_section 里以值 0 出现（见 _section_inventory）。
+        if skipped:
+            payload["skipped_sections"] = skipped
+        if unresolved:
+            payload["unresolved_sections"] = unresolved
         if lim:
             rows = rows[:lim]
         payload["count"] = len(rows)
@@ -536,6 +547,172 @@ def _count_by(rows, key):
         k = r.get(key)
         out[str(k)] = out.get(str(k), 0) + 1
     return dict(sorted(out.items(), key=lambda x: -x[1]))
+
+
+def _block_file_bytes(block):
+    """这一块在**文件**里到底有多少真实字节（对应 PE 的 SizeOfRawData）。
+
+    返回 (rsize, how)：
+      (0,    "filebytes") —— 量到了，而答案是 0 = 文件里没有这段字节
+      (>0,   "filebytes") —— 量到了
+      (None, "<原因>")    —— **量不到**，绝不能当成 0 说
+
+    2026-12-08 加。动机是 DiskGenius.exe（真 VMProtect）的 `.vmp`：
+    PE 头写 `rva=0x01ba4000 vsize=11878400 rsize=0`，ghidra 在它上面报 0 个
+    函数。那个 0 到底是「结构上没有东西」还是「有 vsize 但没尝试」，只看
+    funcs 输出**无法区分**。rsize=0 在 PE 里的含义是文件里没有这段的原始
+    字节、loader 把它占位成零页 —— 把这个事实摆出来，「报 0」才从可疑
+    变成可解释。
+
+    为什么不是"猜"：2026-12-08 做了单变量对照，只改段头的
+    SizeOfRawData/PointerToRawData、给它填同一个文件 `.boot` 的真字节，
+    `.vmp` 自己就报出 89 个函数（total 2→341）；填全零则 init=True 但仍是 0。
+    所以「有字节 → 会被分析」成立，rsize 是**能决定 0 的那个变量**。
+
+    ⚠ 两个实测坑（2026-12-08，写错过一版）：
+      1. `si.getFileBytes()` 返回 **java.util.Optional**，不是 FileBytes 也不是
+         None。直接 `if fb is None: continue` 恒为假 → 每一段都被算成"有字节"，
+         `.vmp` 的 rsize 报出 11878400（等于 vsize）—— 恰好把要证明的东西证反。
+         必须先 isPresent() 再 get()。
+      2. FileBytes 的 size 方法是 `getSize()`（不是 getLength()）；
+         source info 上那个是 `getLength()` —— 它量的是**映射区间长度**，
+         含没有文件字节的零填充尾部（`.boot` 的 si[1] len=3584 就是这种）。
+         所以只能对"有 FileBytes 的那些 si"求和，不能对全部 si 求和。
+
+    量到的是**真正映射进来的文件字节数**，当 rsize>vsize 时会被 VirtualSize
+    截断（如 GameAssembly.dll 的 `.upx0` vsize=20049500 rsize=20049920）
+    —— 对这个用途那正是想要的数。
+    """
+    try:
+        infos = block.getSourceInfos()
+    except Exception as exc:
+        return None, "getSourceInfos failed: %s" % str(exc)[:60]
+    if not infos:
+        # 没有来源信息时不能断言"文件里没有字节"
+        return None, "no source infos"
+    total = 0
+    for si in infos:
+        try:
+            fb = si.getFileBytes()
+        except Exception as exc:
+            return None, "getFileBytes failed: %s" % str(exc)[:60]
+        # Optional 解包 —— 见上面坑 1。有的版本直接给对象，两种都认。
+        if fb is not None and hasattr(fb, "isPresent"):
+            try:
+                fb = fb.get() if fb.isPresent() else None
+            except Exception as exc:
+                return None, "Optional.get failed: %s" % str(exc)[:60]
+        if fb is None:
+            # 这一段是零填充（文件里没有），不计入 rsize
+            continue
+        try:
+            total += int(si.getLength())
+        except Exception as exc:
+            return None, "getLength failed: %s" % str(exc)[:60]
+    return total, "filebytes"
+
+
+def _section_inventory(program, rows, key="section"):
+    """把 by_section 从「有函数的段」扩成「有函数的段 ∪ 全部可执行段」。
+
+    返回 (counts, skipped, unresolved) —— 三个量，对应三种「0 函数」：
+
+      counts     全部可执行段。0 函数的段**留键、值 0**。
+                 其中「rsize>0 且 ghidra 分析过、没找到入口」的段只在这里出现
+                 —— 它不是"被跳过"，是"分析完了，答案是 0"。这两种 0 混在一起
+                 就又回到「某段 0 与整程序 0 不可区分」的老毛病（2026-12-08）。
+      skipped    **只有 rsize=0** 的段：文件里没有这段的原始字节，结构上无法分析。
+                 这是"跳过"的唯一合法含义（lead 2026-12-08 的契约）。
+      unresolved 量不到 rsize、或 block 自称未初始化却有文件字节 ——
+                 自相矛盾/不可知，属真盲区。单列出来是为了让 skipped 的契约
+                 保持纯粹（只放 rsize=0），而不是把这些塞进 skipped 稀释它。
+
+    2026-12-08 加的第二个理由（第一个见 _count_by）是**盲区**，不是精度：
+    DiskGenius.exe 的 by_section 原本只有 `{".boot": 2}` —— `.vmp` 根本不在
+    里面，而 PE 头明明有 2 个可执行节 `['.boot', '.vmp']`。后果三条：
+      · 消费者无法从 funcs 输出得知 `.vmp` 存在（一个 11.9 MB 的可执行区）；
+      · `total=2 > 0` 让人分不清「某个段是 0」和「整个程序是 0」；
+      · `verdict=pass` + `truncated=false` 让这句话读起来像完整结论。
+    这与 hard_samples.py 的 `nsec=13` 却 `sections=[]` 是**同一类缺陷**：
+    「空」被表达成「不存在」。
+
+    判据用 Ghidra 的 block.isExecute()，而不是自己解析 Characteristics ——
+    ghidra 自己的段划分就是它分析时的输入，用同一份数据才不会有对不齐。
+
+    ⚠ rows 传的是**按 --filter 过滤后**的行（build_payload 里 rows 已过滤）。
+    因此这里**不能**用 `name in counts` 判断"这个段有函数"——过滤掉之后
+    `.text` 会从 counts 里消失，一个本来有 1780 个函数的段会被误报成
+    "分析过、没找到入口"。所以段归属一律按 block 自身算，与 rows 解耦；
+    by_section 的计数仍然来自 rows（那是"本次返回里各段多少"，语义不同）
+    与"该段内共有多少函数"不是一回事，这里用 block 的存在性补 0 键即可。
+    """
+    counts = _count_by(rows, key)
+    skipped = []
+    unresolved = []
+    zero = []          # (vsize, name) 用于稳定排序
+    try:
+        blocks = list(program.getMemory().getBlocks())
+    except Exception:
+        blocks = []
+    for b in blocks:
+        try:
+            name = str(b.getName())
+        except Exception:
+            continue
+        try:
+            exec_ = bool(b.isExecute())
+        except Exception:
+            exec_ = False
+        if not exec_:
+            continue
+        if name in counts:
+            # 本次返回里已经有这个段的函数，不重复计
+            continue
+        try:
+            init = bool(b.isInitialized())
+            vsize = int(b.getSize())
+        except Exception:
+            init, vsize = None, None
+        rsize, how = _block_file_bytes(b)
+        zero.append((vsize or 0, name))
+        entry = {"name": name, "vsize": vsize, "rsize": rsize,
+                 "initialized": init, "rsize_source": how}
+        if rsize == 0:
+            # 唯一的"跳过"：文件里没有这段的原始字节
+            entry["reason"] = "rsize=0 (no raw bytes)"
+            entry["reason_code"] = "no_raw_bytes"
+            skipped.append(entry)
+        elif rsize is None:
+            entry["reason"] = "rsize unknown (%s)" % how
+            entry["reason_code"] = "rsize_unknown"
+            unresolved.append(entry)
+        elif init is False:
+            # 自相矛盾状态：文件里量到有字节，block 却说未初始化
+            entry["reason"] = "uninitialized block that does have raw bytes"
+            entry["reason_code"] = "uninitialized"
+            unresolved.append(entry)
+        else:
+            # rsize>0 且 ghidra 分析过：**只进 by_section（值 0）**，不进 skipped。
+            #
+            # 这一档判 unknown 会让 6/24 掉进 partial，语义「没验完」与事实相反：
+            # 验完了，结论是「这段里没有可静态识别的函数入口」。
+            # 2026-12-08 在 84 个真实加壳 PE 上标定：119 个「可执行且有文件字节」
+            # 的节跨 69 文件，加壳器普遍把原代码搬走、给原节留空或留密文：
+            #   ASPack   .text ent=7.998 → 原代码在 .aspack
+            #   Themida  SECTION.0 → stub 在 .boot，这是密文
+            #   Molebox  0_ext/1_data/2_ata → 节名就是嵌入文件的扩展名，是数据
+            #
+            # 但也**不能**据此说「0 一定是正确结论」：熵无法区分。实测合成代码节
+            # ent=3.664（真代码）落在 ASPack .aspack ent=5.987 与 .alien ent=5.960
+            # （同样真代码）的中熵带里，而密文节可以低到 3.664 也可以是 7.998 ——
+            # 两个方向都重叠。所以这里只陈述「分析过、没找到入口」这个可观测
+            # 事实，把"是否可能有代码被漏掉"留给调用方判断。
+            counts[name] = 0
+    # 0 函数的段按 vsize 降序**跟在**有函数的段后面：大段更该显眼，
+    # 而 _count_by 的「按函数数降序」把它们排在末尾是对的（别改变已有顺序）。
+    for vsize, name in sorted(zero, key=lambda x: (-x[0], x[1])):
+        counts.setdefault(name, 0)
+    return counts, skipped, unresolved
 
 
 def open_and_run(binary, mode, target, args, proj_dir):
@@ -1731,6 +1908,37 @@ def evaluate(ev, mode, payload, out_dir=None):
             # envelope 打成 fail(2026-12-07)。这条是纯记录，不是断言。
             ev.record("函数按段分布", bs, "by_section", verdict="pass")
             ev.limit("by_section: %s" % json.dumps(bs, ensure_ascii=False))
+        # 被跳过的可执行段 —— 这才是 by_section 里 0 值的出处。
+        #
+        # 断言强度按 lead 2026-12-08 定的契约分档：
+        #   · skipped_sections（**只有 rsize=0**）：文件里没有这段的原始字节，
+        #     PE loader 把它占位成零页。这里"报 0"是**正确且完整**的结论 ——
+        #     用 unknown 会把「查了，答案是空的」误报成「没查完」
+        #     （AGENTS.md §0.4.5：not_applicable 与 unknown 不许混用）。
+        #     一个只有 .text + 一个 rsize=0 的 .vmp 的样本，"跳过 .vmp"是正常
+        #     结论，不该降级 —— 这是 lead 明确要求的。
+        #   · unresolved_sections（量不到 rsize / 有字节却自称未初始化）：
+        #     前提没建立或自相矛盾，是真盲区 —— 必须 unknown。
+        #   · rsize>0 且 0 函数：**不进这两个列表**，只在 by_section 里值 0。
+        #     它既不是"跳过"也不是"没验完"，是"验完了，这段没有入口"。
+        skipped = payload.get("skipped_sections") or []
+        unresolved = payload.get("unresolved_sections") or []
+        if skipped:
+            ev.limit("skipped_sections: %s" % json.dumps(skipped, ensure_ascii=False))
+            ev.assert_not_applicable(
+                "可执行段的原始字节",
+                "; ".join("%s rsize=0 vsize=%s (%s)"
+                          % (s["name"], s.get("vsize"), s.get("reason"))
+                          for s in skipped))
+        if unresolved:
+            ev.limit("unresolved_sections: %s"
+                     % json.dumps(unresolved, ensure_ascii=False))
+            for s in unresolved:
+                ev.assert_unknown(
+                    "可执行段 %s 的函数识别" % s["name"],
+                    "%s (vsize=%s rsize=%s initialized=%s)"
+                    % (s.get("reason"), s.get("vsize"), s.get("rsize"),
+                       s.get("initialized")))
 
     elif mode == "decompile":
         if payload.get("error"):
