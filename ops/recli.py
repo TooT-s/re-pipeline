@@ -824,7 +824,14 @@ class Evidence(object):
         所以这里用显式 fail，并把异常类型、消息、末帧位置压进 observed，
         让"哪一行崩的"直接可读。
         """
-        import traceback as _tb
+        # 调用约定是「只在 except 块里调」—— 7 个驱动的顶层 except 全部如此。
+        # 传 None 说明调用点写错了（把正常路径也走了进来），必须与真实异常
+        # 区分开：否则信封上写 "NoneType: None"，看起来像一个真崩溃，
+        # 排查会朝着错误方向走一整天。
+        if exc is None:
+            return self.record(
+                "驱动未崩溃", "assert_no_crash(None) —— 调用点写错：本函数只在 except 块内调用",
+                "an exception instance", mode="notequal", verdict="fail")
         detail = "%s: %s" % (type(exc).__name__, exc)
         tb = payload.get("traceback") if isinstance(payload, dict) else None
         if tb:

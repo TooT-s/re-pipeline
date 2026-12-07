@@ -71,6 +71,59 @@ MUTANTS = [
 ]
 
 
+def derive_primitive_mutants(orig):
+    """F 组变异体：把其余原语的三分法破坏掉。anchor 从源码切片。"""
+    out = []
+
+    # F1：目录分支的递归遍历退化成浅层 listdir
+    walk = '            for dirpath, _dirnames, filenames in os.walk(path):\n'
+    if walk in orig:
+        out.append(('F1 assert_file 目录退化浅层', 'F1', walk,
+                    '            for dirpath, _dirnames, filenames in [(path, 0, '
+                    'os.listdir(path) if os.path.isdir(path) else [])]:\n'))
+
+    # F3：不存在路径从 unknown 变 fail（把"没建立前提"报成"结论是坏的"）
+    miss = ('        if not os.path.isfile(path):\n'
+            '            return self.record(claim, "missing: %s" % path, '
+            '"file exists", verdict="unknown")')
+    if miss in orig:
+        out.append(('F3 不存在路径报成 fail', 'F3', miss,
+                    miss.replace('verdict="unknown"', 'verdict="fail"')))
+
+    # F5/F7：驱动自身异常降级成 unknown（jadx 缺 import time 那个病）
+    nocrash = ('        return self.record("驱动未崩溃", detail,\n'
+               '                           "no exception", mode="notequal", '
+               'verdict="fail")')
+    if nocrash in orig:
+        out.append(('F5 驱动自身异常降级 unknown', 'F5', nocrash,
+                    nocrash.replace('verdict="fail"', 'verdict="unknown"')))
+
+    # F7：unhandled 前缀判定失效
+    unh = '        if fatal.startswith("unhandled:") and tb:'
+    if unh in orig:
+        out.append(('F7 unhandled 判定失效', 'F7', unh,
+                    '        if False and tb:'))
+
+    # F12：theirs=0 时除以 0（去掉守卫）
+    zdiv = ('        if not theirs:\n'
+            '            return self.record(claim, "other=0", ">0", '
+            'verdict="unknown")')
+    if zdiv in orig:
+        out.append(('F12 对照为 0 去掉守卫', 'F12', zdiv, '        pass'))
+
+    # F6：None 分支被删除（None 与真异常混同）
+    nonebr = ('        if exc is None:\n'
+              '            return self.record(\n'
+              '                "驱动未崩溃", "assert_no_crash(None) —— '
+              '调用点写错：本函数只在 except 块内调用",\n'
+              '                "an exception instance", mode="notequal", '
+              'verdict="fail")')
+    if nonebr in orig:
+        out.append(('F6 None 与真异常混同', 'F6', nonebr, '        pass'))
+
+    return out
+
+
 def derive_truncation_mutants(orig):
     """E1-E3 的变异体：把 _derive_truncated 改回「一经设置就锁死」的旧形态。
 
@@ -142,7 +195,8 @@ def main():
     rows = []
     try:
         m6 = derive_m6(orig)
-        extra = ([m6] if m6 else []) + derive_truncation_mutants(orig)
+        extra = (([m6] if m6 else []) + derive_truncation_mutants(orig)
+                 + derive_primitive_mutants(orig))
         for label, caught_by, old, new in (MUTANTS + extra):
             if old not in orig:
                 # ANCHOR-MISS 必须算失败：静默跳过等于"这个缺陷不再被检验"，

@@ -48,6 +48,14 @@ __doc__ 里这张表就是判据本身：
   E4 cap(5,5) 后 truncated(False)  → False
   E5 cap(None,3)                  → None（未知，不是 False）
   E6 envelope.caps.truncated 与属性一致
+  F1  assert_file 目录递归（浅层空、深层有文件）→ pass
+  F2  空目录 → fail          F3  路径不存在 → unknown
+  F4  0 字节文件 → fail      F5  驱动自身异常 → fail
+  F6  assert_no_crash(None) 必须与真异常可区分
+  F7  fatal=unhandled+tb → fail   F8  fatal=环境问题 → unknown
+  F9  payload 非 dict → unknown
+  F10/F11 两引擎漂移 5%/50%（容差 20%）→ pass/fail
+  F12/F13 对照为 0 或未知 → unknown
 """
 from __future__ import annotations
 
@@ -222,6 +230,86 @@ def run_all():
           e.envelope()['caps']['truncated'], True,
           'envelope()[caps][truncated] 必须反映真实值')
 
+    print('\n=== F 其余原语：三分法不许塌 ===')
+    import tempfile
+    import shutil
+    _d = tempfile.mkdtemp(prefix='evsem_')
+    try:
+        # assert_file: 目录分支必须递归 —— jadx 的 5169 个 .java 曾因
+        # 只看 os.listdir 浅层被误报成 missing，verdict 被拉成 partial。
+        deep = os.path.join(_d, 'deep', 'a', 'b')
+        os.makedirs(deep)
+        open(os.path.join(deep, 'X.java'), 'w').write('class X{}')
+        e = ev()
+        check('F1 assert_file 目录递归（浅层空但有深层文件）',
+              (e.assert_file(os.path.join(_d, 'deep'), 'dir'), e.verdict),
+              (True, 'pass'), 'os.walk 递归计数，不是 os.listdir')
+
+        empty = os.path.join(_d, 'empty')
+        os.makedirs(empty)
+        e = ev()
+        check('F2 空目录 -> fail（产物该有却没有）',
+              (e.assert_file(empty, 'dir'), e.verdict), (False, 'fail'),
+              'files=0 and total=0')
+
+        e = ev()
+        check('F3 路径不存在 -> unknown（前提没建立，不是结论）',
+              (e.assert_file(os.path.join(_d, 'nope'), 'x'), e.verdict),
+              (False, 'partial'), '不存在 ≠ 内容是坏的')
+
+        zf = os.path.join(_d, 'zero.bin')
+        open(zf, 'w').close()
+        e = ev()
+        check('F4 0 字节文件 -> fail', (e.assert_file(zf, 'f'), e.verdict),
+              (False, 'fail'), 'size == 0')
+    finally:
+        shutil.rmtree(_d, ignore_errors=True)
+
+    # assert_no_crash / assert_driver_fatal: 驱动自身缺陷必须 fail，不能混进 unknown。
+    # 这是 2026-12-06 jadx 缺 import time 每次必崩却被判 partial 的那个病。
+    e = ev()
+    e.assert_no_crash(NameError("name 'time' is not defined"), payload={})
+    check('F5 驱动自身异常 -> fail（不是 unknown）',
+          (e.verdict, e._assertions[0]['observed']),
+          ('fail', "NameError: name 'time' is not defined"),
+          '我们自己的代码崩了，不是被测对象的性质')
+
+    e = ev()
+    e.assert_no_crash(None, payload={})
+    check('F6 assert_no_crash(None) 必须与真异常可区分',
+          ('调用点写错' in e._assertions[0]['observed'], e.verdict), (True, 'fail'),
+          '传 None 说明正常路径也走进了本函数；报 "NoneType: None" 会误导排查')
+
+    e = ev()
+    e.assert_driver_fatal({'fatal': 'unhandled: boom',
+                           'traceback': 'File "x.py", line 1\n  y'})
+    check('F7 fatal=unhandled+tb -> fail', e.verdict, 'fail',
+          'unhandled 前缀 + traceback = 驱动崩了')
+
+    e = ev()
+    e.assert_driver_fatal({'fatal': 'idalib 不可用'})
+    check('F8 fatal=环境问题 -> unknown（不是 fail）', e.verdict, 'partial',
+          '前提没建立，不能算驱动缺陷')
+
+    e = ev()
+    e.assert_driver_fatal('notadict')
+    check('F9 payload 非 dict -> unknown', e.verdict, 'partial',
+          '拿不到结论 ≠ 结论是坏的')
+
+    # assert_cross_engine: 引擎间计数一致性
+    e = ev()
+    check('F10 两引擎 5% 漂移（容差 20%）-> pass',
+          e.assert_cross_engine(105, 100, 0.20, 'x'), True, 'drift 5%')
+    e = ev()
+    check('F11 两引擎 50% 漂移（容差 20%）-> fail',
+          e.assert_cross_engine(150, 100, 0.20, 'x'), False, 'drift 50%')
+    e = ev()
+    check('F12 对照引擎报 0 -> unknown（不能去除，会 ZeroDivision）',
+          e.assert_cross_engine(10, 0, 0.20, 'x'), False, 'theirs=0')
+    e = ev()
+    check('F13 任一引擎未知 -> unknown',
+          e.assert_cross_engine(None, 100, 0.20, 'x'), False, 'mine=None')
+
     print('\n=== D 自相矛盾：显式 pass 但比较结果为假 ===')
     e = ev()
     e.record('lie', 1, 2, mode='equal', verdict='pass')
@@ -262,5 +350,18 @@ def summarize():
 
 
 if __name__ == '__main__':
-    run_all()
+    # gate 崩溃（未捕获异常）与「判据失败」必须分开报告：
+    # 崩溃时退出码也是 1，但**没有 PASS/FAIL 汇总行**，下游若只看退出码
+    # 会以为是判据失败，实际是 gate 自己坏了（本工作区反复踩到的形态）。
+    # 所以捕获一切异常并记成明确的 FAIL。
+    try:
+        run_all()
+    except Exception:
+        import traceback
+        tb = traceback.format_exc()
+        RESULTS.append(('gate 自身崩溃（未捕获异常）', False, tb.strip().splitlines()[-1]))
+        print('[FAIL] %-52s %s' % ('gate 自身崩溃（未捕获异常）',
+                                   tb.strip().splitlines()[-1]))
+        print('        basis: 完整 traceback 见下')
+        print(tb)
     sys.exit(summarize())
