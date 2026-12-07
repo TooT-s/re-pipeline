@@ -60,6 +60,39 @@ from recli import (  # noqa: E402
     UsageParser,
 )
 
+# ## 「找不到工具」是环境问题，不是样本问题 —— 必须有自己的退出码
+#
+# 文件头（`:45`）早就承诺
+#     退出码  0 成功 / 2 用法错 / 3 输入不存在 / 4 工具失败或产物不成立 / 5 找不到工具
+# 但 `main()` 尾部只有
+#     if payload.get("fatal") or payload.get("error"): return 4
+#     return 0
+# —— **5 在这份文件里从来不存在**（`grep EXIT_NO_TOOL` 零命中）。于是
+# 「我环境没装 capa」与「这个样本 capa 分析失败」撞进同一个 4。
+#
+# 这正是 AGENTS.md §0.4 第 5 条禁止的混用：下游拿 4 去门控时，会把「机器没配好」
+# 当成「样本有问题」，然后整批样本看起来全坏。
+#
+# 2026-12-08 gate G12 实测：`raw -- __gate_no_such_tool__ x` 的真 rc=4。
+EXIT_NO_TOOL = 5
+# 诚实边界：超时（`failure_kind="timeout"`）目前仍走 4，与「产物不成立」同码。
+# 那**也是**一处混用，但改它要动 `cli_backends` 之外的消费方契约，
+# 超出本次批准的写域与范围，故只在此注明，留作独立议题。
+
+
+def _not_found(payload):
+    """`{"error": "找不到 X"}` 这类出口打标记，供 `main()` 选退出码。
+
+    逐个 `return {"error": "找不到 …"}` 改成 `return _not_found({...})`
+    而不是在每个出口手动 `sys.exit(5)`：动词函数的返回约定是 **payload**，
+    在里面 raise SystemExit 会跳过信封生成，调用方拿不到任何诊断。
+    """
+    if isinstance(payload, dict):
+        payload["failure_kind"] = payload.get("failure_kind") or "tool_missing"
+        payload["tool_missing"] = True
+    return payload
+
+
 VERBS = ("version", "capa", "floss", "die", "yara", "goresym", "de4dot", "apk", "raw")
 NEEDS_BINARY = ("capa", "floss", "die", "yara", "goresym", "de4dot", "apk")
 
@@ -174,7 +207,7 @@ def json_blob(text):
 def cmd_version(name, args, ev):
     exe = find_tool(name)
     if not exe:
-        return {"mode": "version", "error": "找不到 %s" % name, "candidates": TOOLS.get(name)}
+        return _not_found({"mode": "version", "error": "找不到 %s" % name, "candidates": TOOLS.get(name)})
     flag = {"yara": "--version", "goresym": "-about"}.get(name, "--version")
     run = run_backend([exe, flag], timeout=60)
     # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
@@ -273,7 +306,7 @@ def capa_failure_reason(rc, tail):
 def cmd_capa(name, args, ev):
     exe = find_tool("capa")
     if not exe:
-        return {"mode": "capa", "error": "找不到 capa.EXE"}
+        return _not_found({"mode": "capa", "error": "找不到 capa.EXE"})
     argv = [exe, "-j"]
     rules = args.rules or _first_dir(CAPA_RULES)
     if rules:
@@ -454,7 +487,7 @@ def yara_pick_rules(rules_dir):
 def cmd_floss(name, args, ev):
     exe = find_tool("floss")
     if not exe:
-        return {"mode": "floss", "error": "找不到 floss.EXE"}
+        return _not_found({"mode": "floss", "error": "找不到 floss.EXE"})
     argv = [exe, "-j", "-n", str(args.min_len)]
     if args.only:
         # 顺序有硬要求：floss 的 argparse 用 nargs='+' 定义 --only，写成
@@ -674,7 +707,7 @@ def die_parse_entropy(data):
 def cmd_die(name, args, ev):
     exe = find_tool("die")
     if not exe:
-        return {"mode": "die", "error": "找不到 diec.exe"}
+        return _not_found({"mode": "die", "error": "找不到 diec.exe"})
     base = [exe, "-j"]
     if args.deep:
         base.append("-d")
@@ -884,7 +917,7 @@ def _yara_recover_hits(exe, d, binary, timeout):
 def cmd_yara(name, args, ev):
     exe = find_tool("yara")
     if not exe:
-        return {"mode": "yara", "error": "找不到 yr.EXE（yara-x）"}
+        return _not_found({"mode": "yara", "error": "找不到 yr.EXE（yara-x）"})
     # 默认从「整库」改成「已知能编译的子目录集合」——见 yara_pick_rules()。
     rule_dirs, why = yara_pick_rules(args.rules)
     if not rule_dirs:
@@ -995,7 +1028,7 @@ def cmd_yara(name, args, ev):
 def cmd_goresym(name, args, ev):
     exe = find_tool("goresym")
     if not exe:
-        return {"mode": "goresym", "error": "找不到 GoReSym.EXE"}
+        return _not_found({"mode": "goresym", "error": "找不到 GoReSym.EXE"})
     argv = [exe]
     if args.strings:
         argv.append("-strings")
@@ -1229,7 +1262,7 @@ def cmd_de4dot(name, args, ev):
     """de4dot 是**变换器**：成功判据是产物变了且可解析，不是 stdout。"""
     exe = find_tool("de4dot")
     if not exe:
-        return {"mode": "de4dot", "error": "找不到 de4dot-x64.exe"}
+        return _not_found({"mode": "de4dot", "error": "找不到 de4dot-x64.exe"})
     # 参数顺序是硬要求（2026-12-06 在 de4dot v3.1.41592.3405 上实测）：
     #   de4dot <sample> -o <outfile>     ← 正确：加载样本，产出 outfile
     #   de4dot -o <dir>  <sample>        ← 错误：只打印 usage，rc=2，从不加载文件
@@ -1405,7 +1438,7 @@ def cmd_apk(name, args, ev):
     aapt = find_tool("aapt")
     exe = aapt2 or aapt
     if not exe:
-        return {"mode": "apk", "error": "找不到 aapt2 / aapt"}
+        return _not_found({"mode": "apk", "error": "找不到 aapt2 / aapt"})
     argv = [exe, "dump", "badging", args.binary]
     run = run_backend(argv, timeout=args.timeout)
     # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
@@ -1454,8 +1487,8 @@ def cmd_raw(name, args, ev):
     tool = extra[0]
     exe = find_tool(tool)
     if not exe:
-        return {"mode": "raw", "error": "找不到工具 %s" % tool,
-                "known": sorted(TOOLS)}
+        return _not_found({"mode": "raw", "error": "找不到工具 %s" % tool,
+                           "known": sorted(TOOLS)})
     run = run_backend([exe] + extra[1:], timeout=args.timeout)
     # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
     # 少了它，一次真超时在信封上 `timing.timed_out` 仍是 False，
@@ -1575,6 +1608,20 @@ def main(argv=None):
 
     if args.envelope:
         return ev.emit(payload, raw=args.raw)
+    # ## 「找不到工具」必须走 5，不是 4 —— 文件头 `:45` 早就这么承诺了
+    #
+    # 旧代码只有下面两条出口，5 从未出现过：
+    #     if payload.get("fatal") or payload.get("error"): return 4
+    #     return 0
+    # 于是「机器上没装 capa」与「这个样本 capa 分析失败」共用 4，下游无法分辨
+    # 环境问题与样本问题（AGENTS.md §0.4 第 5 条禁止的混用）。
+    #
+    # 影响面已核实（2026-12-08）：全仓按 exit==4 门控 triage 的消费方 **0 处** ——
+    # `cli_backends.py:986` 只把 returncode 原样塞进 `out["exit"]`，verdict 由
+    # 信封里的 `verdict` 决定（`:960-979`）；且它恒带 `--envelope`（`:661-721`），
+    # 走的是 `ev.emit()` 的 0/1/2/3，根本到不了这一行。
+    if payload.get("tool_missing"):
+        return EXIT_NO_TOOL
     if payload.get("fatal") or payload.get("error"):
         return 4
     return 0
