@@ -34,6 +34,10 @@
 !/corpus/manifest.json
 !/corpus/plan.json
 !/corpus/README.md
+# hard-manifest.json 是「难度样本」的账：VMP / 商业壳 / 超重 / 反作弊驱动。
+# 它**不复制**那些文件（最大 885 MB 且多数在 D:/ 游戏目录里，无权再分发），
+# 只记绝对路径 + sha256 + 结构化指纹，几十 KB。原位置删了 verify 会报 missing。
+!/corpus/hard-manifest.json
 
 # 生成物 / 工具工作区 / 大目录，永远不纳入
 .fast/

@@ -1,0 +1,845 @@
+{
+ "updated": 1796627148,
+ "root": "C:\\Users\\20484\\Documents\\Default Project",
+ "note": "路径是绝对引用，不是副本。删了原文件 verify 会报 missing。",
+ "items": {
+  "DiskGenius.exe@ab0f62928a57": {
+   "path": "C:\\Users\\20484\\Desktop\\DGLite6111742_x64\\DiskGenius.exe",
+   "kind": "vmp",
+   "sha256": "ab0f62928a57ceddaee3460a12d020fdde84346046a8ca0efea57fbf08095154",
+   "bytes": 14448688,
+   "fingerprint": {
+    "bytes": 14448688,
+    "ext": ".exe",
+    "fmt": "pe",
+    "machine": "0x8664",
+    "magic": "0x20b",
+    "subsystem": 2,
+    "nsec": 13,
+    "ep_rva": 40861784,
+    "sections": [
+     {
+      "name": "        ",
+      "vsize": 5369928,
+      "rva": 4096,
+      "rsize": 2535936,
+      "exec": true
+     },
+     {
+      "name": "        ",
+      "vsize": 1350410,
+      "rva": 5378048,
+      "rsize": 394240,
+      "exec": false
+     },
+     {
+      "name": "        ",
+      "vsize": 1668920,
+      "rva": 6729728,
+      "rsize": 556032,
+      "exec": false
+     },
+     {
+      "name": "        ",
+      "vsize": 205188,
+      "rva": 8400896,
+      "rsize": 120320,
+      "exec": false
+     },
+     {
+      "name": "        ",
+      "vsize": 256,
+      "rva": 8609792,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": "        ",
+      "vsize": 20164728,
+      "rva": 8613888,
+      "rsize": 3762688,
+      "exec": false
+     },
+     {
+      "name": "        ",
+      "vsize": 98520,
+      "rva": 28782592,
+      "rsize": 17920,
+      "exec": false
+     },
+     {
+      "name": ".idata",
+      "vsize": 4096,
+      "rva": 28884992,
+      "rsize": 2048,
+      "exec": false
+     },
+     {
+      "name": ".tls",
+      "vsize": 4096,
+      "rva": 28889088,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 86528,
+      "rva": 28893184,
+      "rsize": 86528,
+      "exec": false
+     },
+     {
+      "name": ".vmp",
+      "vsize": 11878400,
+      "rva": 28983296,
+      "rsize": 0,
+      "exec": true
+     },
+     {
+      "name": ".boot",
+      "vsize": 6959616,
+      "rva": 40861696,
+      "rsize": 6959616,
+      "exec": true
+     },
+     {
+      "name": ".reloc",
+      "vsize": 4096,
+      "rva": 47824896,
+      "rsize": 16,
+      "exec": false
+     }
+    ],
+    "shells": [
+     "VMProtect"
+    ],
+    "shell_basis": [
+     "section=.vmp",
+     "section=.boot",
+     "erased_section_names=7/13"
+    ],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 13
+   },
+   "ts": 1796627146
+  },
+  "termux.apk@bb41f602ab02": {
+   "path": "C:\\Users\\20484\\Documents\\AndroidRE\\bin\\termux.apk",
+   "kind": "heavy",
+   "sha256": "bb41f602ab026d8f8f783d7cfae62377c0706a0d019e13b9ed7c51e6c9f47de4",
+   "bytes": 233703238,
+   "fingerprint": {
+    "bytes": 233703238,
+    "ext": ".apk",
+    "fmt": "apk",
+    "error": "zip: File is not a zip file"
+   },
+   "ts": 1796627146
+  },
+  "sample.EXE@ed01ebfbc9eb": {
+   "path": "C:\\Users\\20484\\Documents\\Default Project\\corpus\\malware\\quarantine-20261206\\sample.EXE",
+   "kind": "malware",
+   "sha256": "ed01ebfbc9eb5bbea545af4d01bf5f1071661840480439c6e5babe8e080e41aa",
+   "bytes": 3514368,
+   "fingerprint": {
+    "bytes": 3514368,
+    "ext": ".exe",
+    "fmt": "pe",
+    "machine": "0x14c",
+    "magic": "0x10b",
+    "subsystem": 2,
+    "nsec": 4,
+    "ep_rva": 30650,
+    "sections": [
+     {
+      "name": ".text",
+      "vsize": 27056,
+      "rva": 4096,
+      "rsize": 28672,
+      "exec": true
+     },
+     {
+      "name": ".rdata",
+      "vsize": 24432,
+      "rva": 32768,
+      "rsize": 24576,
+      "exec": false
+     },
+     {
+      "name": ".data",
+      "vsize": 6488,
+      "rva": 57344,
+      "rsize": 8192,
+      "exec": false
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 3448736,
+      "rva": 65536,
+      "rsize": 3448832,
+      "exec": false
+     }
+    ],
+    "shells": [],
+    "shell_basis": [],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 4
+   },
+   "ts": 1796627146
+  },
+  "MuMu-setup-mumu15-V15.5.5.5100-0820175128.exe@f7be8efd1dd5": {
+   "path": "C:\\Users\\20484\\Downloads\\Programs\\MuMu-setup-mumu15-V15.5.5.5100-0820175128.exe",
+   "kind": "heavy",
+   "sha256": "f7be8efd1dd5f40298c9491a70ff6e1698fd27ce241535d5e79e73d5cbf37fc1",
+   "bytes": 885106072,
+   "fingerprint": {
+    "bytes": 885106072,
+    "ext": ".exe",
+    "fmt": "pe",
+    "machine": "0x14c",
+    "magic": "0x10b",
+    "subsystem": 2,
+    "nsec": 5,
+    "ep_rva": 15382,
+    "sections": [
+     {
+      "name": ".text",
+      "vsize": 47680,
+      "rva": 4096,
+      "rsize": 48128,
+      "exec": true
+     },
+     {
+      "name": ".rdata",
+      "vsize": 12458,
+      "rva": 53248,
+      "rsize": 12800,
+      "exec": false
+     },
+     {
+      "name": ".data",
+      "vsize": 133632,
+      "rva": 69632,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".ndata",
+      "vsize": 3551232,
+      "rva": 204800,
+      "rsize": 0,
+      "exec": false
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 192200,
+      "rva": 3756032,
+      "rsize": 192512,
+      "exec": false
+     }
+    ],
+    "shells": [],
+    "shell_basis": [],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 5
+   },
+   "ts": 1796627147
+  },
+  "doubao_work_desktop_doutui_hw_dbwork_aigjx_fx6h6x_windows_v2037019_2e4b_1795176119.exe@65163e2b8617": {
+   "path": "C:\\Users\\20484\\Downloads\\Programs\\doubao_work_desktop_doutui_hw_dbwork_aigjx_fx6h6x_windows_v2037019_2e4b_1795176119.exe",
+   "kind": "heavy",
+   "sha256": "65163e2b8617d74407cce14b172ff16a848f306807359c7cfaec8df2ff99fa61",
+   "bytes": 854980080,
+   "fingerprint": {
+    "bytes": 854980080,
+    "ext": ".exe",
+    "fmt": "pe",
+    "machine": "0x8664",
+    "magic": "0x20b",
+    "subsystem": 2,
+    "nsec": 8,
+    "ep_rva": 2196480,
+    "sections": [
+     {
+      "name": ".text",
+      "vsize": 2853932,
+      "rva": 4096,
+      "rsize": 2854400,
+      "exec": true
+     },
+     {
+      "name": ".rdata",
+      "vsize": 1188700,
+      "rva": 2859008,
+      "rsize": 1188864,
+      "exec": false
+     },
+     {
+      "name": ".data",
+      "vsize": 36540,
+      "rva": 4050944,
+      "rsize": 24064,
+      "exec": false
+     },
+     {
+      "name": ".pdata",
+      "vsize": 120636,
+      "rva": 4087808,
+      "rsize": 120832,
+      "exec": false
+     },
+     {
+      "name": ".didat",
+      "vsize": 776,
+      "rva": 4210688,
+      "rsize": 1024,
+      "exec": false
+     },
+     {
+      "name": ".fptable",
+      "vsize": 256,
+      "rva": 4214784,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 850750168,
+      "rva": 4218880,
+      "rsize": 850750464,
+      "exec": false
+     },
+     {
+      "name": ".reloc",
+      "vsize": 26216,
+      "rva": 854970368,
+      "rsize": 26624,
+      "exec": false
+     }
+    ],
+    "shells": [],
+    "shell_basis": [],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 8
+   },
+   "ts": 1796627148
+  },
+  "base..apk@9aa9f2b1cdba": {
+   "path": "C:\\Users\\20484\\Downloads\\base..apk",
+   "kind": "apk-shell",
+   "sha256": "9aa9f2b1cdba91716ee88dbe8a4b402cb5900e323b9ed1d720c37dc7eee35bcb",
+   "bytes": 70351921,
+   "fingerprint": {
+    "bytes": 70351921,
+    "ext": ".apk",
+    "fmt": "apk",
+    "entries": 515,
+    "n_so": 34,
+    "dex": [
+     "classes.dex"
+    ],
+    "shells": [
+     "Bangcle"
+    ],
+    "shell_basis": [
+     "so=libSecShell.so"
+    ]
+   },
+   "ts": 1796627148
+  },
+  "hrkill-1.0.0.201.exe@c4d0fed80c4e": {
+   "path": "C:\\Users\\20484\\Downloads\\hrkill-1.0.0.201.exe",
+   "kind": "vmp",
+   "sha256": "c4d0fed80c4e9024d5fdf9644995ccebcf357bdbae691fbfbeec71c2c292cd13",
+   "bytes": 2275632,
+   "fingerprint": {
+    "bytes": 2275632,
+    "ext": ".exe",
+    "fmt": "pe",
+    "machine": "0x14c",
+    "magic": "0x10b",
+    "subsystem": 2,
+    "nsec": 3,
+    "ep_rva": 8613200,
+    "sections": [
+     {
+      "name": "UPX0",
+      "vsize": 6393856,
+      "rva": 4096,
+      "rsize": 0,
+      "exec": true
+     },
+     {
+      "name": "UPX1",
+      "vsize": 2215936,
+      "rva": 6397952,
+      "rsize": 2215936,
+      "exec": true
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 53248,
+      "rva": 8613888,
+      "rsize": 48640,
+      "exec": false
+     }
+    ],
+    "shells": [
+     "UPX"
+    ],
+    "shell_basis": [
+     "section=UPX0",
+     "section=UPX1"
+    ],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 3
+   },
+   "ts": 1796627148
+  },
+  "yxt_android5.70.300..apk@cac1dfe911b7": {
+   "path": "C:\\Users\\20484\\Downloads\\yxt_android5.70.300..apk",
+   "kind": "heavy",
+   "sha256": "cac1dfe911b7784345e779def52ae3b33073fcf7bcc34d475be88a7ddabd1247",
+   "bytes": 240179548,
+   "fingerprint": {
+    "bytes": 240179548,
+    "ext": ".apk",
+    "fmt": "apk",
+    "entries": 7029,
+    "n_so": 132,
+    "dex": [
+     "classes.dex",
+     "classes2.dex",
+     "classes3.dex",
+     "classes4.dex",
+     "classes5.dex",
+     "classes6.dex",
+     "classes7.dex",
+     "classes8.dex"
+    ],
+    "shells": [],
+    "shell_basis": []
+   },
+   "ts": 1796627148
+  },
+  "ACE-BASE.sys@5a88dbe617bc": {
+   "path": "D:\\Wuthering Waves\\Wuthering Waves Game\\Client\\Binaries\\Win64\\AntiCheatExpert\\ACE-BASE.sys",
+   "kind": "kernel-anticheat",
+   "sha256": "5a88dbe617bc8f1a8b87d9b9f1221cafe24fbc26bcf87cb93db1afb3351040da",
+   "bytes": 4125432,
+   "fingerprint": {
+    "bytes": 4125432,
+    "ext": ".sys",
+    "fmt": "pe",
+    "machine": "0x8664",
+    "magic": "0x20b",
+    "subsystem": 1,
+    "nsec": 12,
+    "ep_rva": 3747840,
+    "sections": [
+     {
+      "name": ".text",
+      "vsize": 704477,
+      "rva": 4096,
+      "rsize": 704512,
+      "exec": true
+     },
+     {
+      "name": ".rdata",
+      "vsize": 290516,
+      "rva": 708608,
+      "rsize": 290816,
+      "exec": false
+     },
+     {
+      "name": ".data",
+      "vsize": 2689024,
+      "rva": 999424,
+      "rsize": 8192,
+      "exec": false
+     },
+     {
+      "name": ".pdata",
+      "vsize": 32844,
+      "rva": 3690496,
+      "rsize": 33280,
+      "exec": false
+     },
+     {
+      "name": ".CRT",
+      "vsize": 216,
+      "rva": 3727360,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".gfids",
+      "vsize": 124,
+      "rva": 3731456,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".giats",
+      "vsize": 4,
+      "rva": 3735552,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": "PAGE",
+      "vsize": 6397,
+      "rva": 3739648,
+      "rsize": 6656,
+      "exec": true
+     },
+     {
+      "name": "INIT",
+      "vsize": 8754,
+      "rva": 3747840,
+      "rsize": 9216,
+      "exec": true
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 1008,
+      "rva": 3760128,
+      "rsize": 1024,
+      "exec": false
+     },
+     {
+      "name": ".reloc",
+      "vsize": 292,
+      "rva": 3764224,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".tvm0",
+      "vsize": 3047424,
+      "rva": 3768320,
+      "rsize": 3047424,
+      "exec": true
+     }
+    ],
+    "shells": [],
+    "shell_basis": [],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 12
+   },
+   "ts": 1796627148
+  },
+  "ACE-Base64.dll@dd097da0d443": {
+   "path": "D:\\Wuthering Waves\\Wuthering Waves Game\\Client\\Binaries\\Win64\\AntiCheatExpert\\ACE-Base64.dll",
+   "kind": "anticheat",
+   "sha256": "dd097da0d443355f54c4d794dd2a4e6ccba69a02647579fd8c6adfe278c3682f",
+   "bytes": 70043464,
+   "fingerprint": {
+    "bytes": 70043464,
+    "ext": ".dll",
+    "fmt": "pe",
+    "machine": "0x8664",
+    "magic": "0x20b",
+    "subsystem": 2,
+    "nsec": 12,
+    "ep_rva": 24199388,
+    "sections": [
+     {
+      "name": ".text",
+      "vsize": 25734067,
+      "rva": 65536,
+      "rsize": 25734144,
+      "exec": true
+     },
+     {
+      "name": ".rdata",
+      "vsize": 6699402,
+      "rva": 25821184,
+      "rsize": 6699520,
+      "exec": false
+     },
+     {
+      "name": ".data",
+      "vsize": 2637736,
+      "rva": 32571392,
+      "rsize": 761856,
+      "exec": false
+     },
+     {
+      "name": ".pdata",
+      "vsize": 791856,
+      "rva": 35258368,
+      "rsize": 792064,
+      "exec": false
+     },
+     {
+      "name": ".detourc",
+      "vsize": 8656,
+      "rva": 36110336,
+      "rsize": 8704,
+      "exec": false
+     },
+     {
+      "name": ".detourd",
+      "vsize": 24,
+      "rva": 36175872,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": "_RDATA",
+      "vsize": 37904,
+      "rva": 36241408,
+      "rsize": 38400,
+      "exec": false
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 8339272,
+      "rva": 36306944,
+      "rsize": 8339456,
+      "exec": false
+     },
+     {
+      "name": ".reloc",
+      "vsize": 141232,
+      "rva": 44695552,
+      "rsize": 141312,
+      "exec": false
+     },
+     {
+      "name": ".tvm0",
+      "vsize": 25296896,
+      "rva": 44892160,
+      "rsize": 25296896,
+      "exec": true
+     },
+     {
+      "name": ".ddata",
+      "vsize": 1955957,
+      "rva": 70189056,
+      "rsize": 1956352,
+      "exec": false
+     },
+     {
+      "name": ".reloc",
+      "vsize": 261980,
+      "rva": 72155136,
+      "rsize": 262144,
+      "exec": false
+     }
+    ],
+    "shells": [],
+    "shell_basis": [],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 12
+   },
+   "ts": 1796627148
+  },
+  "ACE-CORE.sys@f69dc4842c5a": {
+   "path": "D:\\Wuthering Waves\\Wuthering Waves Game\\Client\\Binaries\\Win64\\AntiCheatExpert\\ACE-CORE.sys",
+   "kind": "kernel-anticheat",
+   "sha256": "f69dc4842c5a44004c00e46ac6b151fb7b1d83ff04e5a0244dcea0b201da23c8",
+   "bytes": 3923120,
+   "fingerprint": {
+    "bytes": 3923120,
+    "ext": ".sys",
+    "fmt": "pe",
+    "machine": "0x8664",
+    "magic": "0x20b",
+    "subsystem": 1,
+    "nsec": 11,
+    "ep_rva": 60304,
+    "sections": [
+     {
+      "name": ".text",
+      "vsize": 132345,
+      "rva": 4096,
+      "rsize": 132608,
+      "exec": true
+     },
+     {
+      "name": ".rdata",
+      "vsize": 22808,
+      "rva": 139264,
+      "rsize": 23040,
+      "exec": false
+     },
+     {
+      "name": ".data",
+      "vsize": 169192,
+      "rva": 163840,
+      "rsize": 1024,
+      "exec": false
+     },
+     {
+      "name": ".pdata",
+      "vsize": 10404,
+      "rva": 335872,
+      "rsize": 10752,
+      "exec": false
+     },
+     {
+      "name": ".CRT",
+      "vsize": 168,
+      "rva": 348160,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".gfids",
+      "vsize": 4,
+      "rva": 352256,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": "PAGE",
+      "vsize": 6397,
+      "rva": 356352,
+      "rsize": 6656,
+      "exec": true
+     },
+     {
+      "name": "INIT",
+      "vsize": 4624,
+      "rva": 364544,
+      "rsize": 5120,
+      "exec": true
+     },
+     {
+      "name": ".rsrc",
+      "vsize": 1000,
+      "rva": 372736,
+      "rsize": 1024,
+      "exec": false
+     },
+     {
+      "name": ".reloc",
+      "vsize": 184,
+      "rva": 376832,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".tvm0",
+      "vsize": 3719168,
+      "rva": 380928,
+      "rsize": 3719168,
+      "exec": true
+     }
+    ],
+    "shells": [],
+    "shell_basis": [],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 11
+   },
+   "ts": 1796627148
+  },
+  "GameAssembly.dll@eb29f586204e": {
+   "path": "D:\\miHoYo Launcher\\games\\ZenlessZoneZero Game\\GameAssembly.dll",
+   "kind": "heavy",
+   "sha256": "eb29f586204e9ea1ee9f3b6657c7744c023b57596a36ccc00522ec3d17a3d7f0",
+   "bytes": 576792864,
+   "fingerprint": {
+    "bytes": 576792864,
+    "ext": ".dll",
+    "fmt": "pe",
+    "machine": "0x8664",
+    "magic": "0x20b",
+    "subsystem": 2,
+    "nsec": 11,
+    "ep_rva": 14237600,
+    "sections": [
+     {
+      "name": ".text",
+      "vsize": 14519462,
+      "rva": 4096,
+      "rsize": 14519808,
+      "exec": true
+     },
+     {
+      "name": ".rdata",
+      "vsize": 61279052,
+      "rva": 14524416,
+      "rsize": 61279232,
+      "exec": false
+     },
+     {
+      "name": ".data",
+      "vsize": 20139728,
+      "rva": 75804672,
+      "rsize": 10030592,
+      "exec": false
+     },
+     {
+      "name": ".pdata",
+      "vsize": 17365380,
+      "rva": 95944704,
+      "rsize": 17365504,
+      "exec": false
+     },
+     {
+      "name": ".00cfg",
+      "vsize": 56,
+      "rva": 113311744,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": ".gxfg",
+      "vsize": 14592,
+      "rva": 113315840,
+      "rsize": 14848,
+      "exec": false
+     },
+     {
+      "name": ".tls",
+      "vsize": 133,
+      "rva": 113332224,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": "_RDATA",
+      "vsize": 348,
+      "rva": 113336320,
+      "rsize": 512,
+      "exec": false
+     },
+     {
+      "name": "il2cpp",
+      "vsize": 448652305,
+      "rva": 113340416,
+      "rsize": 448652800,
+      "exec": true
+     },
+     {
+      "name": ".upx0",
+      "vsize": 20049500,
+      "rva": 561995776,
+      "rsize": 20049920,
+      "exec": true
+     },
+     {
+      "name": ".reloc",
+      "vsize": 4865264,
+      "rva": 582045696,
+      "rsize": 4865536,
+      "exec": false
+     }
+    ],
+    "shells": [
+     "UPX"
+    ],
+    "shell_basis": [
+     "section=.upx0"
+    ],
+    "strings_scanned_bytes": 2097152,
+    "sections_parsed": 11
+   },
+   "ts": 1796627148
+  }
+ },
+ "missing": []
+}
