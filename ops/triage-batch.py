@@ -177,6 +177,11 @@ def cmd_version(name, args, ev):
         return {"mode": "version", "error": "找不到 %s" % name, "candidates": TOOLS.get(name)}
     flag = {"yara": "--version", "goresym": "-about"}.get(name, "--version")
     run = run_backend([exe, flag], timeout=60)
+    # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
+    # 少了它，一次真超时在信封上 `timing.timed_out` 仍是 False，
+    # 消费方看到的是「工具跑完了、只是没输出」。
+    ev.note_run(run, label="version")
+
     raw = ((run.stdout or "") + "\n" + (run.stderr or "")).strip()
     m = re.search(r"(\d+\.\d+(?:\.\d+)*)", raw)
     ver = m.group(1) if m else ""
@@ -698,6 +703,9 @@ def cmd_die(name, args, ev):
         # 这样调用方拿到的永远是超集，不必知道 -e 换过契约。
         erun = run_backend([exe, "-j", "-e"] + (["-d"] if args.deep else [])
                            + [args.binary], timeout=args.timeout)
+        # 同一个动词的**第二次** run_backend 也要记：`-e` 单独超时时，
+        # 主调用的 note_run 已经记过 timed_out=False，这条不记就成了漏网。
+        ev.note_run(erun, label="die-entropy")
         edata = json_blob(erun.stdout)
         payload["entropy_exit_code"] = erun.exit_code
         if isinstance(edata, dict) and ("records" in edata or "total" in edata):
@@ -952,6 +960,11 @@ def cmd_goresym(name, args, ev):
         argv.append("-t")
     argv.append(args.binary)
     run = run_backend(argv, timeout=args.timeout)
+    # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
+    # 少了它，一次真超时在信封上 `timing.timed_out` 仍是 False，
+    # 消费方看到的是「工具跑完了、只是没输出」。
+    ev.note_run(run, label="goresym")
+
 
     data = json_blob(run.stdout)
     payload = {"mode": "goresym", "binary": args.binary, "exit_code": run.exit_code,
@@ -1143,6 +1156,11 @@ def cmd_de4dot(name, args, ev):
     else:
         argv = [exe, args.binary, "-o", outfile]
     run = run_backend(argv, timeout=args.timeout)
+    # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
+    # 少了它，一次真超时在信封上 `timing.timed_out` 仍是 False，
+    # 消费方看到的是「工具跑完了、只是没输出」。
+    ev.note_run(run, label="de4dot")
+
     raw = ((run.stdout or "") + (run.stderr or ""))
     usage_shown = bool(re.search(r"^\s*(Usage|Options):", raw, re.M))
 
@@ -1302,6 +1320,11 @@ def cmd_apk(name, args, ev):
         return {"mode": "apk", "error": "找不到 aapt2 / aapt"}
     argv = [exe, "dump", "badging", args.binary]
     run = run_backend(argv, timeout=args.timeout)
+    # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
+    # 少了它，一次真超时在信封上 `timing.timed_out` 仍是 False，
+    # 消费方看到的是「工具跑完了、只是没输出」。
+    ev.note_run(run, label="apk")
+
     out = run.stdout or ""
     payload = {"mode": "apk", "apk": args.binary, "exit_code": run.exit_code,
                "tool": os.path.basename(exe)}
@@ -1346,6 +1369,11 @@ def cmd_raw(name, args, ev):
         return {"mode": "raw", "error": "找不到工具 %s" % tool,
                 "known": sorted(TOOLS)}
     run = run_backend([exe] + extra[1:], timeout=args.timeout)
+    # `note_run` 是 `timing.timed_out` 的**唯一来源**（`ops/recli.py:597`）。
+    # 少了它，一次真超时在信封上 `timing.timed_out` 仍是 False，
+    # 消费方看到的是「工具跑完了、只是没输出」。
+    ev.note_run(run, label="raw")
+
     payload = {"mode": "raw", "tool": tool, "argv": extra[1:],
                "exit_code": run.exit_code, "stdout": (run.stdout or "")[:8000],
                "stderr_tail": (run.stderr or "")[-1200:]}
