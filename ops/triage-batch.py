@@ -1088,6 +1088,42 @@ def pe_clr_header(path):
     return out
 
 
+def _rc_str(rc):
+    """退出码渲染：`run_backend` 的**哨兵值**不能被格式化成真实的 Windows 状态码。
+
+    `run_backend` 用 `-1` 表示**超时**、`-2` 表示**spawn 失败**
+    （`ops/recli.py:403` / `:408`）。旧代码一律写 `rc & 0xFFFFFFFF`，于是：
+      * `-1` → `0xFFFFFFFF`
+      * `-2` → `0xFFFFFFFE`
+
+    这两个数字看起来完全像 NTSTATUS，把「我们没等到结果」伪装成
+    「工具返回了一个错误码」。2026-12-08 gate G11a 实测：`--timeout 1` 下
+    notepad.exe 上 de4dot 报
+      `非 .NET 程序集（…；rc=0xFFFFFFFF）` verdict=**pass**
+    而真相是进程被我们杀掉、关于样本一无所知。判据的输入量本身就是假的。
+    """
+    if rc is None:
+        return "None"
+    if rc == -1:
+        return "-1(timeout)"
+    if rc == -2:
+        return "-2(spawn-error)"
+    return "0x%08X" % (rc & 0xFFFFFFFF)
+
+
+def _not_run_reason(run, tool, timeout):
+    """进程**没跑完**时的一句话解释；跑完了返回 None。
+
+    这不是「样本的性质」，所以绝不能进 reason 里的诊断结论。
+    """
+    if getattr(run, "timed_out", False):
+        return "%s 超时 %ss —— 进程被终止，未给出结论" % (tool, timeout)
+    err = getattr(run, "spawn_error", None)
+    if err:
+        return "%s 无法启动：%s" % (tool, err)
+    return None
+
+
 def cmd_de4dot(name, args, ev):
     """de4dot 是**变换器**：成功判据是产物变了且可解析，不是 stdout。"""
     exe = find_tool("de4dot")
@@ -1123,8 +1159,28 @@ def cmd_de4dot(name, args, ev):
         # 否则和"样本没被混淆"无法分辨。
         ev.assert_unknown(
             "de4dot 接受命令行参数",
-            "打印 usage，rc=%s —— 参数被拒，样本未加载" % run.exit_code)
+            "打印 usage，rc=%s —— 参数被拒，样本未加载" % _rc_str(run.exit_code))
         payload["error"] = "de4dot 拒绝了参数（spawn 契约错误，非样本性质）"
+    elif _not_run_reason(run, "de4dot", args.timeout):
+        # ## 进程没跑完 ⇒ 关于样本一无所知，不能生成任何诊断
+        #
+        # 2026-12-08 gate G11a 实测（`--timeout 1`）：旧代码把超时当普通
+        # rc≠0 走下面的分支，于是
+        #   真 .NET（Test.Rename.exe）→ verdict=partial, applicable=True,
+        #       reason=".NET 程序集（…）但 de4dot 失败 rc=0xFFFFFFFF：
+        #               需先脱壳或修复元数据"
+        #   非 .NET（notepad/wannacry）→ verdict=**pass**, applicable=False,
+        #       reason="非 .NET 程序集（已验：无 CLR 头 …；rc=0xFFFFFFFF）"
+        # 两条都是**证据充分的错误结论**：超时被读成「加壳」或「已验非 .NET」。
+        # 这比裸 fail 危险得多 —— 它给出可执行的行动方案。
+        why = _not_run_reason(run, "de4dot", args.timeout)
+        ev.assert_unknown("de4dot 跑完并给出结论", why)
+        payload["applicable"] = None
+        payload["dotnet_confirmed"] = None
+        payload["failure_kind"] = ("timeout" if getattr(run, "timed_out", False)
+                                   else "spawn_error")
+        payload["reason"] = why
+        payload["error"] = why
     elif args.detect:
         # de4dot -d 真实输出形态（实测）：
         #   `Detected Unknown Obfuscator (C:\...\x.exe)`  ← 认不出，**不是**命中
@@ -1167,30 +1223,30 @@ def cmd_de4dot(name, args, ev):
             if clr["dotnet"]:
                 ev.assert_unknown(
                     "de4dot 能处理这个 .NET 程序集",
-                    "CLR 头存在（%s）但 de4dot 失败 rc=0x%08X —— "
+                    "CLR 头存在（%s）但 de4dot 失败 rc=%s —— "
                     "是 .NET 但分析失败（加壳/元数据损坏），不是「非 .NET」"
-                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                    % (clr["why"], _rc_str(run.exit_code)))
                 payload["applicable"] = True
                 payload["dotnet_confirmed"] = True
                 payload["reason"] = (
-                    ".NET 程序集（%s）但 de4dot 失败 rc=0x%08X："
-                    "需先脱壳或修复元数据" % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                    ".NET 程序集（%s）但 de4dot 失败 rc=%s："
+                    "需先脱壳或修复元数据" % (clr["why"], _rc_str(run.exit_code)))
                 payload["error"] = "de4dot 在 .NET 程序集上失败（非「不适用」）"
             elif clr["is_pe"]:
                 ev.assert_not_applicable(
                     "de4dot 适用性（非 .NET 程序集）",
-                    "CLR 头缺失（%s），rc=0x%08X"
-                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                    "CLR 头缺失（%s），rc=%s"
+                    % (clr["why"], _rc_str(run.exit_code)))
                 payload["applicable"] = False
                 payload["dotnet_confirmed"] = False
                 payload["reason"] = (
-                    "非 .NET 程序集（已验：无 CLR 头，%s；rc=0x%08X）"
-                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                    "非 .NET 程序集（已验：无 CLR 头，%s；rc=%s）"
+                    % (clr["why"], _rc_str(run.exit_code)))
                 payload["error"] = "de4dot 无法分析（非 .NET 或不是有效程序集）"
             else:
                 ev.assert_unknown(
                     "de4dot 适用性前提（能否读出 PE 头）",
-                    "%s；rc=0x%08X" % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                    "%s；rc=%s" % (clr["why"], _rc_str(run.exit_code)))
                 payload["applicable"] = None
                 payload["reason"] = "PE 头读不出，无法判断是否 .NET（%s）" % clr["why"]
         else:
@@ -1209,26 +1265,26 @@ def cmd_de4dot(name, args, ev):
             if clr["dotnet"]:
                 ev.assert_unknown(
                     "de4dot 能变换这个 .NET 程序集",
-                    "CLR 头存在（%s）但变换失败 rc=0x%08X"
-                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                    "CLR 头存在（%s）但变换失败 rc=%s"
+                    % (clr["why"], _rc_str(run.exit_code)))
                 payload["applicable"] = True
                 payload["dotnet_confirmed"] = True
-                payload["reason"] = (".NET 程序集（%s）但 de4dot 无产物 rc=0x%08X"
-                                     % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["reason"] = (".NET 程序集（%s）但 de4dot 无产物 rc=%s"
+                                     % (clr["why"], _rc_str(run.exit_code)))
             elif clr["is_pe"]:
                 ev.assert_not_applicable(
                     "de4dot 变换适用性（非 .NET 程序集）",
-                    "CLR 头缺失（%s），rc=0x%08X，无产物"
-                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                    "CLR 头缺失（%s），rc=%s，无产物"
+                    % (clr["why"], _rc_str(run.exit_code)))
                 payload["applicable"] = False
                 payload["dotnet_confirmed"] = False
                 payload["reason"] = ("非 .NET 程序集（已验：无 CLR 头），"
-                                     "de4dot 无产物可出（rc=0x%08X）"
-                                     % (run.exit_code & 0xFFFFFFFF))
+                                     "de4dot 无产物可出（rc=%s）"
+                                     % (_rc_str(run.exit_code)))
             else:
                 ev.assert_unknown("de4dot 变换适用性前提",
-                                  "%s；rc=0x%08X" % (clr["why"],
-                                                     run.exit_code & 0xFFFFFFFF))
+                                  "%s；rc=%s" % (clr["why"],
+                                                     _rc_str(run.exit_code)))
                 payload["applicable"] = None
         else:
             ev.assert_count(len(made), 1, "de4dot 产出了文件")
