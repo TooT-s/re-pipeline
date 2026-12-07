@@ -300,11 +300,53 @@ def cmd_capa(name, args, ev):
         })
         if payload["capa_version"]:
             _VER_CACHE["capa"] = str(payload["capa_version"])
-        # "没有命中任何能力" 是**结论**，不是失败。
-        ev.record("capa 给出了规则库版本(rules loaded)", payload["rule_count"],
-                  ">=1", mode="ge",
-                  verdict="pass" if payload["rule_count"] >= 1 else "unknown")
-        ev.assert_note("capa 命中的能力数(0 是合法结论)", payload["capability_count"])
+        # ## 「规则加载」与「命中数」是两个量，旧代码把后者当前者
+        #
+        # 2026-12-07 实测（`tmp/probe_capa_cap.py`）：capa `-j` 的 `rules` 字典里
+        # **只装命中的规则**，没命中的规则根本不出现。所以 `len(rules)` 是
+        # **命中规则数**，不是加载规则数。旧代码把它记成
+        # `record("capa 给出了规则库版本(rules loaded)", rule_count, ">=1")`
+        # —— 于是一个真实 0 命中的合法 PE（`tmp/corrupt_tail.exe` +
+        # `-t discovery`，rc=0、stderr 只有 CRLF）会落 verdict=unknown、
+        # 整条 envelope 掉 partial，看起来像「capa 规则库没加载」。
+        # 而同一份 JSON 的 `meta.analysis.rules` 明明是
+        # `["C:/.../Temp/_MEI124642/rules"]` —— 规则加载得好好的。
+        #
+        # 判据换成 `meta.analysis.rules`（capa 自己报的规则目录），
+        # 命中数只当 note（0 是合法结论）。
+        rules_loaded = [r for r in
+                        ((meta.get("analysis") or {}).get("rules") or []) if r]
+        payload["rules_loaded"] = rules_loaded
+        ev.record("capa 加载了规则集（meta.analysis.rules 非空）",
+                  rules_loaded or "empty",
+                  "non-empty", mode="notequal",
+                  verdict="pass" if rules_loaded else "unknown")
+        ev.assert_note("capa 命中的规则数(0 是合法结论)", payload["rule_count"])
+        # ## capa 自己声明「结果不完整」时必须抬到 payload 上
+        #
+        # 2026-12-07 在 DiskGenius.exe（真 VMProtect）上实测：capa 10.0.0 会命中
+        # 内部规则 `(internal) packer file limitation`，并在 stderr 打 6 行
+        # "This sample appears to be packed. / capa cannot handle obfuscation well
+        # using static analysis. This means the results may be misleading or
+        # incomplete." —— 也就是说 **capa 自己说这份结果被截断了**。
+        # 而 `-vv` 并不会解锁（实测 A1 vs A2 都是 6 条，集合完全相同）。
+        #
+        # 旧驱动不看这两处信号，于是 payload 是 `verdict=pass` + 6 条能力，
+        # 下游读起来像「capa 完整分析完了，这个壳只有 6 个能力」。同一份输出里
+        # 还有 `packed with Themida` —— 而样本是 VMProtect，这条是误判。
+        # 「被截断的结果」与「完整的结果」必须能分开，否则能力数就是假的。
+        packed_internal = any("packer file limitation" in c for c in uniq)
+        packed_warn = "appears to be packed" in (run.stderr or "")
+        payload["result_truncated"] = bool(packed_internal or packed_warn)
+        if payload["result_truncated"]:
+            payload["truncation_basis"] = (
+                "capa 内部规则 '(internal) packer file limitation' 命中"
+                if packed_internal else
+                "capa stderr 报 'This sample appears to be packed'")
+            ev.assert_unknown(
+                "capa 的能力集是完整的（未因加壳被截断）",
+                "capa 自己声明结果可能 misleading/incomplete：%s"
+                % payload["truncation_basis"])
     else:
         tail = (run.stderr or "")[-800:]
         # capa 在语法/格式不支持时会写 traceback 到 stderr、stdout 空。
@@ -330,17 +372,38 @@ def cmd_capa(name, args, ev):
                 payload["killed_pids"] = run.killed_pids
             ev.assert_unknown("capa 跑完", "超时 %ss" % args.timeout)
         else:
-            ev.record("capa 输出是合法 JSON 文档", tail[:200] or "empty stdout",
-                      "parsable JSON", verdict="fail")
+            # ## 「已知前提缺失」不能落成「样本分析失败」
+            #
+            # 2026-12-08 gate G1b 实测：`--rules` 指向只有 `.yar` 的目录时，
+            # capa 报 `invalid rule set: no rules selected` + exit 12。驱动正确
+            # 识别了根因（capa_failure_reason 命中、failure_kind=rule_set、也
+            # 写了 assert_unknown），但信封仍是 **verdict=fail / exit=1** ——
+            # 因为下面这条「输出不是合法 JSON」先落了一条 fail，而
+            # `Evidence.verdict()` 里 `if "fail" in vs: return "fail"` 优先于
+            # unknown，那条更精确的 assert_unknown 永远没机会翻盘。
+            #
+            # 修在消费侧，不动 Evidence.verdict() 的全局优先级（那会影响所有
+            # 动词）：规则集坏 / 工具缺 属于**我方前提**没建立，关于样本我们
+            # 一无所知，只能报 unknown；其余形态（样本格式不支持、输出真坏）
+            # 才是关于样本的结论，保留 fail。
             reason = capa_failure_reason(run.exit_code, tail)
-            if reason:
-                payload["error"] = reason
-                payload["failure_kind"] = "rule_set" if "规则" in reason else "other"
-                # 规则集坏了 → 前置条件没建立，不是「这个样本没有能力」。
+            # 「规则」出现在 reason 里 = 指向的是我方规则集的两条已知根因
+            # （no rules selected / 规则文件找不到）。这两条的主语都是我方的
+            # 前提，不是样本。
+            kind = "rule_set" if (reason and "规则" in reason) else (
+                "other" if reason else "unparsable")
+            payload["failure_kind"] = kind
+            if kind == "rule_set":
+                # 不落 fail：这条断言的主语是「我方的规则集」，不是样本。
                 ev.assert_unknown("capa 规则集可用", reason[:180])
+                payload["error"] = reason
             else:
-                payload["error"] = ("capa 没有产出可解析的 JSON（rc=%d，"
-                                    "stderr 未匹配到已知形态）" % run.exit_code)
+                ev.record("capa 输出是合法 JSON 文档",
+                          tail[:200] or "empty stdout",
+                          "parsable JSON", verdict="fail")
+                payload["error"] = reason or (
+                    "capa 没有产出可解析的 JSON（rc=%d，"
+                    "stderr 未匹配到已知形态）" % run.exit_code)
         # 兜底不能覆盖已经确定的结论（超时/崩溃/规则集都自带 error）
         payload["error"] = payload.get("error") or "capa 没有产出可解析的 JSON"
         payload["stderr_tail"] = tail[:800]
@@ -403,7 +466,19 @@ def cmd_floss(name, args, ev):
     # 所以必须重试，把崩溃当绝对结论会直接误判。
     run, attempts, all_runs = run_with_retry(argv, timeout=args.timeout,
                                              retries=getattr(args, "retries", 3))
-    CRASH = run.exit_code & 0xFFFFFFFF in (0xC0000005,)
+    # ## 崩溃码必须与 run_with_retry 用**同一个集合**
+    #
+    # `run_with_retry` 按 `_CRASH_CODES`（访问越界 / 栈溢出 / 栈耗尽）重试，
+    # 但旧代码这里只写死 `(0xC0000005,)`。于是当 floss 以 0xC0000409 或
+    # 0xC00000FD 退出时：retry 循环认为「是崩溃，该重试」→ 重试 3 次仍崩 →
+    # 本处 CRASH=False → 继续走 `data = json_blob(...)` → data 为 None →
+    # payload 里变成 `error="floss 没有产出可解析的 JSON"` + `verdict=fail`
+    # （或 timed_out 时 unknown）。
+    # 于是「后端崩溃」被报成「输出格式不对」——两件事的修法完全不同，
+    # 而且这正好是「失败形态看起来正常」：一个 crash 变成了一条格式错误。
+    #
+    # 判据统一到 _CRASH_CODES：崩溃就是崩溃，重试耗尽后如实报崩溃。
+    CRASH = (run.exit_code & 0xFFFFFFFF) in _CRASH_CODES
     # 一次 floss 可以跑 143 s（ACE-Base64.dll 实测），超时与「样本没字符串」
     # 在 payload 里长得一样。note_run 把它们分开。
     ev.note_run(run, label="floss", runs=all_runs)
@@ -414,19 +489,46 @@ def cmd_floss(name, args, ev):
     if len(attempts) > 1:
         payload["attempts"] = attempts
 
+    # ## 「重试过」这件事必须在**两条路径**上都留下可核对的痕迹
+    #
+    # 旧代码只记一句 note「前 N 次 0xC0000005」。但 5 次实测表明：DiskGenius
+    # 上的 floss 是全 5/5 rc=0，notepad 也是 5/5 rc=0 —— 崩溃是**偶发**，
+    # 一旦重试成功，payload 里除了那句 note 就再没有任何「这次跑的是第 2 次
+    # 尝试」的证据，`retries_used` 根本不存在。消费方无法回答
+    # 「这条结论是第一次就干净跑出来的，还是靠重试捡回来的」。
+    #
+    # 赋值放在 `if CRASH` **之前**，两条路径共用一份（2026-12-08 gate G4b
+    # 抓到过反例：这份赋值原在 `if CRASH: return` 之后，于是「重试耗尽」——
+    # 最需要它的那条路径 —— 反而拿不到这两个字段，只有裸 attempts）。
+    # 不要再把赋值复制进 CRASH 分支：两份赋值就是下一个不同步点。
+    if len(attempts) > 1:
+        payload["retries_used"] = len(attempts) - 1
+        payload["attempt_exit_codes"] = ["0x%08X" % (c & 0xFFFFFFFF)
+                                         for c in attempts]
+
     if CRASH:
         ev.assert_unknown("floss 能分析该样本",
                           "%d 次尝试全部崩溃 rc=0x%08X（vivisect 访存越界竞态）"
                           % (len(attempts), run.exit_code & 0xFFFFFFFF))
         payload.update({
             "crashed": True,
-            "error": "floss 的 vivisect 后端在 %d 次重试后仍崩溃（0xC0000005）" % len(attempts),
+            "crash_code": "0x%08X" % (run.exit_code & 0xFFFFFFFF),
+            "error": ("floss 的 vivisect 后端在 %d 次重试后仍崩溃（rc=0x%08X）"
+                      % (len(attempts), run.exit_code & 0xFFFFFFFF)),
             "remedy": "--only static 可绕过（只做静态提取，不跑 vivisect）",
         })
+        if payload.get("retries_used"):
+            ev.assert_note("floss 重试耗尽仍崩溃",
+                           "%d 次尝试全崩（%s），retries_used=%d"
+                           % (len(attempts), payload["attempt_exit_codes"],
+                              payload["retries_used"]))
         return payload
-    if len(attempts) > 1:
+
+    if payload.get("retries_used"):
         ev.assert_note("floss 崩溃后重试成功",
-                       "前 %d 次 0xC0000005" % (len(attempts) - 1))
+                       "前 %d 次崩溃（%s），第 %d 次成功"
+                       % (len(attempts) - 1, payload["attempt_exit_codes"][:-1],
+                          len(attempts)))
 
     if isinstance(data, dict):
         ev.record("floss 输出是合法 JSON", "parsed", "parsable JSON", verdict="pass")
@@ -625,6 +727,131 @@ def cmd_die(name, args, ev):
 
 
 
+def _yara_norm(p):
+    """路径比较键。
+
+    `yr.EXE` 把 `--> ` 后面的路径按**输入时的分隔符**回显，而 `os.walk`
+    遍历时给的又是另一种分隔符。2026-12-07 实测：规则根是
+    `C:/Users/…/malware`（正斜杠），`os.path.join` 产出的却是
+    `C:/Users/…/malware\\APT_CrashOverride.yar`（混合）；而 stderr 里是
+    `--> C:/Users/…/malware\\APT_CrashOverride.yar:10:6`，剥掉行号后
+    `replace("/", os.sep)` 变成全反斜杠 —— 两边字符串**不相等**，
+    于是 culprit 一个都匹配不上，`_recover_hits` 报「全部 406 个文件都坏」。
+    这个 bug 的形态是「隔离清单看起来很有说服力」（406 个文件名整整齐齐），
+    但真值只有 3 个。所以比较一律走 normcase+normpath，不做字符串替换。
+    """
+    return os.path.normcase(os.path.normpath(os.path.abspath(p)))
+
+
+def _yara_rule_files(d):
+    """目录下所有 .yar/.yara（递归，与 `yr scan <dir>` 的遍历范围一致）。"""
+    out = []
+    for root, _dirs, files in os.walk(d):
+        for f in files:
+            if f.endswith((".yar", ".yara")):
+                out.append(os.path.join(root, f))
+    return sorted(out)
+
+
+def _yara_scan_argv(exe, rules, binary):
+    return [exe, "scan"] + list(rules) + [binary]
+
+
+def _yara_recover_hits(exe, d, binary, timeout):
+    """目录里**有一个文件编不过**时，`yr scan <dir>` 会整批失败、一条命中都不给。
+
+    ## 这是本项目最贵的一类缺陷：命中被静默清零
+
+    2026-12-07 实测（`tmp/probe_yara_drop.py` + 真样本）：
+
+      * 造一个目录 = `gate_positive_marker`（必然命中）+ 一条正则能匹配空串的坏规则
+        → `yr scan` rc=1、stdout **0 行**、stderr 一条 `error:`；而同目录只有好规则时
+        命中 1 条。
+      * 真实库 `Yara-Rules/malware/`：363 个规则文件里**只有 3 个**编不过
+        （`APT_CrashOverride.yar:10` 类型错、`RAT_PlugX.yar:59` 无效转义、
+        `RAT_PoetRATPython.yar:13` 空匹配正则）。整目录扫描 → 0 命中。
+        把 360 个好文件显式传进去分批扫 → **WannaCry 命中 7 条**
+        （WannaDecryptor / WannaCry_Ransomware / ransom_telefonica / …），耗时 1.2 s。
+      * 端到端复现（驱动层）：`cli-triage yara <WannaCry> --rules …\\malware`
+        给出 **`hit_count=0`**，而真相是 7 条。
+
+    ## 为什么解析 stderr 而不是二分
+
+    第一版用「二分切半、逐半重扫」，在真库上把 **57 个文件**隔离掉，其中 5 个
+    单独跑是 rc=0（2026-12-07 逐个复核：`APT_Cobalt.yar` / `MALW_Mirai.yar` /
+    `TOOLKIT_PassTheHash.yar` / `MALW_Tinba.yar` / `RAT_Njrat.yar` 全部正常）。
+    原因是 `max_depth=6` 在 406 个文件上只切到 ~7 文件一桶，坏文件恰好落在同一桶里
+    就把整桶判死 —— **隔离清单本身成了误导**，而这正是本任务要防的
+    「失败形态看起来正常」。
+
+    `yr.EXE` 的每条编译错误都自带文件位置（`--> <path>:<line>:<col>`），
+    所以直接读出来、剔掉、整批重扫即可：轮数 = 坏文件数，不是 log n。
+
+    返回 (hits, bad_files)。
+    """
+    files = _yara_rule_files(d)
+    if not files:
+        return [], []
+    hits, bad = [], []
+
+    def scan(subset):
+        r = run_backend(_yara_scan_argv(exe, subset, binary), timeout=timeout)
+        err = r.stderr or ""
+        # `yr.EXE` 每条错误是 `error[E0xx]: ...`，末尾另有一行
+        # `error: N error(s) found` 汇总。两种都要认。
+        return (r,
+                [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()],
+                bool(re.search(r"^error[:\[`]", err, re.M))
+                or "not found in any of the include directories" in err,
+                err)
+
+    remaining = list(files)
+    for _round in range(64):
+        run, h, bad_compile, err = scan(remaining)
+        if not bad_compile:
+            hits.extend(h)
+            return hits, bad
+        # ## 只收 `error` 块里的 `-->`，不收 `warning` 的
+        #
+        # `yr.EXE` 用同一种 `--> <path>:<line>:<col>` 形状标注**告警**和错误：
+        #   warning[duplicate_pattern_value]:
+        #      --> …\APT_APT1.yar:562:9
+        #   error[E002]: wrong type
+        #      --> …\APT_CrashOverride.yar:10:6
+        # 第一版不分级别地抓所有 `-->`，于是每个带告警的好文件也被当成坏文件隔离。
+        # 2026-12-07 实测：真库 406 个文件里坏文件是 **3** 个，而这一版隔离了
+        # **92** 个（89 个带告警的 + 3 个真错），并且因为每轮只剔一部分，
+        # 64 轮上限被耗尽、命中仍然是 0 —— 又一次「隔离清单看起来很有说服力」。
+        # 所以这里按诊断块走：只有当前块是 error 才记路径。
+        named, level = [], None
+        for ln in err.splitlines():
+            head = re.match(r"^(error|warning)[\[:]", ln)
+            if head:
+                level = head.group(1)
+                continue
+            if level != "error":
+                continue
+            m = re.match(r"^\s*-->\s+(.+?):\d+:\d+\s*$", ln)
+            if m:
+                named.append(m.group(1))
+        by_norm = {_yara_norm(p): p for p in remaining}
+        culprits = []
+        for p in named:
+            key = _yara_norm(p.strip())
+            if key in by_norm and by_norm[key] not in culprits:
+                culprits.append(by_norm[key])
+        if not culprits:
+            # 错误没有指名到具体文件（例如 include 缺失）→ 无法安全隔离，
+            # 保持 0 命中但把事实讲清楚，绝不假装扫过了。
+            bad.extend(remaining)
+            return hits, bad
+        for c in culprits:
+            bad.append(c)
+            remaining.remove(c)
+    bad.extend(remaining)
+    return hits, bad
+
+
 def cmd_yara(name, args, ev):
     exe = find_tool("yara")
     if not exe:
@@ -641,6 +868,7 @@ def cmd_yara(name, args, ev):
 
     # 多目录 = 逐个扫再合并。任一个编不过就记下来，但不因此丢掉其它目录的命中。
     all_hits, err_total, miss_total, per_dir, failed = [], 0, 0, [], []
+    recovered, isolated = [], []
     last_run, last_argv = None, None
     for d in rule_dirs:
         argv = [exe, "scan", d, args.binary]
@@ -657,13 +885,28 @@ def cmd_yara(name, args, ev):
             r"not found in any of the include directories", err_text))
         err_total += n_err
         miss_total += n_missing_inc
-        per_dir.append({"dir": d, "hits": len(hits), "errors": n_err,
-                        "missing_includes": n_missing_inc,
-                        "exit_code": run.exit_code})
+        entry = {"dir": d, "hits": len(hits), "errors": n_err,
+                 "missing_includes": n_missing_inc,
+                 "exit_code": run.exit_code}
         if n_err or n_missing_inc:
             failed.append(d)
+            # ## 目录里只要有一个文件编不过，整目录扫描就 0 命中
+            #
+            # 细节与实测数据见 _yara_recover_hits() 的 docstring。
+            # 这里做的是：把能编过的文件二分切出来重扫，把被静默丢掉的命中找回来。
+            # 找不到才算真的 0 命中 —— 而不是「编译失败了所以 0 命中」。
+            rec_hits, bad = _yara_recover_hits(
+                exe, d, args.binary, args.timeout)
+            hits = rec_hits
+            all_hits.extend(rec_hits)
+            entry["recovered"] = True
+            entry["recovered_hits"] = len(rec_hits)
+            entry["isolated_bad_rules"] = [os.path.basename(b) for b in bad]
+            recovered.append(d)
+            isolated.extend(bad)
         else:
             all_hits.extend(hits)
+        per_dir.append(entry)
 
     payload = {"mode": "yara", "binary": args.binary, "rules": rule_dirs,
                "exit_code": last_run.exit_code if last_run else None,
@@ -671,17 +914,27 @@ def cmd_yara(name, args, ev):
                "argv": last_argv[1:] if last_argv else None,
                "rule_errors": err_total, "missing_includes": miss_total,
                "per_dir": per_dir}
+    if recovered:
+        payload["recovered_from_failed_dirs"] = recovered
+        payload["isolated_bad_rules"] = [os.path.basename(b) for b in isolated]
+        # 命中数现在是「二分隔离坏规则后的真值」，不是「整目录扫出来的 0」。
+        payload["recovery_note"] = (
+            "%d 个目录首次扫描因规则编译错误返回 0 命中，已二分隔离 %d 个坏规则文件后重扫"
+            % (len(recovered), len(isolated)))
     if failed:
-        # 部分目录编不过：命中仍然有效（来自能编过的那些），但必须标注
+        # 部分目录编不过：命中仍然有效（来自能编过的那些 + 已重扫找回的），但必须标注
         ev.assert_unknown(
             "yara 全部规则目录可编译",
-            "%d/%d 个目录编不过（%d error / %d missing include）：%s"
-            % (len(failed), len(rule_dirs), err_total, miss_total,
-               [os.path.basename(x) for x in failed]))
+            "%d/%d 个目录有编译错误（%d error / %d missing include），"
+            "已二分隔离 %d 个坏文件后重扫"
+            % (len(failed), len(rule_dirs), err_total, miss_total, len(isolated)))
         payload["failed_dirs"] = failed
     else:
         ev.assert_eq(last_run.exit_code, 0, "yr scan 正常结束")
     ev.assert_note("yara 命中条数(0 是合法结论)", len(all_hits))
+    if recovered and all_hits:
+        ev.assert_note("yara 找回的命中数（未重扫时这些会被静默丢弃）",
+                       len(all_hits))
     if last_run and last_run.exit_code != 0:
         payload["stderr_tail"] = (last_run.stderr or "")[-800:]
     ev.note_run(last_run, label="yara")
@@ -712,16 +965,40 @@ def cmd_goresym(name, args, ev):
         payload.update({"applicable": False, "reason": data.get("error")})
     elif isinstance(data, dict):
         ev.record("GoReSym 输出是合法 JSON", "parsed", "parsable JSON", verdict="pass")
-        meta = data.get("Metadata") or {}
+        # ## GoReSym 2.x 把版本/架构/OS 放在**顶层**，不是 data["Metadata"]
+        #
+        # 2026-12-07 实测（GoReSym.EXE 分析它自己，`tmp/probe_rest.py`）：
+        # 输出顶层键是
+        #   Arch / BuildId / BuildInfo / Files / Interfaces / ModuleMeta /
+        #   OS / StdFunctions / Strings / TabMeta / Types / UserFunctions / Version
+        # **没有 `Metadata`**。旧代码读 `data.get("Metadata") or {}` 恒为 {}，
+        # 于是：
+        #     go_version=None  arch=None  os=None  build_id=''  pclntab=False
+        # 而 `func_count` 是 750（从 pclntab 恢复出来的真函数）。payload 自相
+        # 矛盾：能恢复 750 个函数却报告「没有 pclntab」。verdict 仍是 pass，
+        # 因为唯一真判据是 assert_count(func_count>=1)。
+        # 这个缺陷的形态正是「失败看起来正常」：字段全 None，但没人检查它们。
+        #
+        # 现在两条路都读，并把 GobuildInfo 里的 GoVersion 也接上。
+        meta = (data.get("Metadata") or data.get("ModuleMeta") or {})
+        build = data.get("BuildInfo") or {}
+        tab = data.get("TabMeta") or {}
+        go_ver = (meta.get("GoVersion")
+                  or build.get("GoVersion")
+                  or data.get("Version")
+                  or meta.get("CompilerVersion"))
+        # Pclntab 的地址：ModuleMeta/TabMeta 里叫 VA；旧键叫 PclntabVA
+        pclntab_va = (meta.get("PclntabVA") or tab.get("VA") or data.get("PclntabVA"))
         funcs = data.get("UserFunctions") or []
         std = data.get("StdFunctions") or []
         payload.update({
             "applicable": True,
-            "go_version": meta.get("GoVersion") or meta.get("CompilerVersion"),
-            "arch": meta.get("Arch"),
-            "os": meta.get("OS"),
-            "build_id": (meta.get("BuildId") or "")[:64],
-            "pclntab": bool(meta.get("PclntabVA")),
+            "go_version": go_ver,
+            "arch": (meta.get("Arch") or data.get("Arch")),
+            "os": (meta.get("OS") or data.get("OS")),
+            "build_id": str(meta.get("BuildId") or data.get("BuildId") or "")[:64],
+            "pclntab": bool(pclntab_va),
+            "pclntab_va": pclntab_va,
             "func_count": len(funcs),
             "std_func_count": len(std),
             "funcs": [f.get("FullName") or f.get("Name") for f in funcs][:args.limit or 120],
@@ -729,8 +1006,9 @@ def cmd_goresym(name, args, ev):
             "files": (data.get("Files") or [])[:40],
         })
         ev.assert_count(payload["func_count"], 1, "GoReSym 恢复了用户函数")
-        if payload["go_version"]:
-            ev.assert_note("Go 版本", payload["go_version"])
+        # 元数据字段现在有值了，就必须真的判它们 —— 否则修好取值等于没修。
+        ev.assert_nonempty(payload["go_version"], "GoReSym 报出 Go 版本")
+        ev.assert_nonempty(payload["arch"], "GoReSym 报出目标架构")
     else:
         tail = (run.stderr or "")[-800:]
         ev.record("GoReSym 输出是合法 JSON", tail[:200] or "empty stdout",
@@ -738,6 +1016,76 @@ def cmd_goresym(name, args, ev):
         payload["error"] = "GoReSym 没有产出可解析的 JSON"
         payload["stderr_tail"] = tail
     return payload
+
+
+def pe_clr_header(path):
+    """自己读 PE 的 CLR 头 —— 判断「这份样本到底是不是 .NET」的**独立判据**。
+
+    ## 为什么必须有这个函数
+
+    `cmd_de4dot` 原来的逻辑是：`-d` 输出里没有 "Detected"/"not obfuscated"，
+    且 `rc != 0` → `assert_not_applicable("de4dot 适用性（非 .NET 程序集）")`。
+    判据是**退出码**，但 rc 只说「de4dot 抛了异常」，没说是哪一种。
+
+    2026-12-07 造出的反例（`tmp/probe_de4dot_counter.py`）：取 de4dot 自带的
+    `Test.Rename.exe`（真 .NET，`BSJB`@640、`CLR_dir=[8200,72]`），把 BSJB 后
+    0x2000 字节抹零 —— 头部**还在**，元数据坏了。de4dot 的 rc 是 0xE0434352
+    （CLR 未处理异常），与 WannaCry / DiskGenius / ACE-BASE.sys 三个真非 .NET
+    样本的 rc **完全相同**。于是驱动会把这份「文件明确是 .NET 但元数据损坏」
+    的样本说成「非 .NET 程序集」——结论方向都错了（它该报的是「.NET 但损坏，
+    需要修复/脱壳后再试」）。
+
+    所以判据要换成**文件里有没有 CLR 头**：
+      - `BSJB`（metadata 签名）出现在文件里，或
+      - PE 可选头的 DataDirectory[14]（CLR Runtime Header）RVA/Size 非零。
+    这两个量都能独立于 de4dot 读出，是真正的前提检查。
+
+    返回 dict：{"is_pe","magic","nsec","bsjb","clr_dir","dotnet","why"}。
+    """
+    out = {"is_pe": False, "magic": None, "nsec": None, "bsjb": -1,
+           "clr_dir": [0, 0], "dotnet": False, "why": ""}
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(64 * 1024 * 1024)      # CLR 头必在前部；大文件不全读
+    except OSError as exc:
+        out["why"] = "读取失败: %s" % exc
+        return out
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        out["why"] = "不是 MZ 可执行映像"
+        return out
+    try:
+        pe = int.from_bytes(data[0x3C:0x40], "little")
+        if data[pe:pe + 4] != b"PE\x00\x00":
+            out["why"] = "e_lfanew 处不是 PE 签名"
+            return out
+        out["is_pe"] = True
+        # **SizeOfOptionalHeader 是 2 字节**。这是本项目已经栽过的坑
+        # （见 AGENTS.md：读 4 字节会让节表飞出文件尾，nsec=13 却 sections=[]）。
+        opt_size = int.from_bytes(data[pe + 20:pe + 22], "little")
+        out["nsec"] = int.from_bytes(data[pe + 6:pe + 8], "little")
+        opt = pe + 24
+        magic = int.from_bytes(data[opt:opt + 2], "little")
+        out["magic"] = "0x%03X" % magic
+        if magic == 0x10B:
+            dd = opt + 96
+        elif magic == 0x20B:
+            dd = opt + 112
+        else:
+            out["why"] = "未知可选头 magic=%s" % out["magic"]
+            return out
+        if dd + 14 * 8 + 8 > opt + opt_size:
+            out["why"] = ("DataDirectory[14] 落在 SizeOfOptionalHeader(%d) 之外"
+                          % opt_size)
+            return out
+        rva = int.from_bytes(data[dd + 14 * 8:dd + 14 * 8 + 4], "little")
+        size = int.from_bytes(data[dd + 14 * 8 + 4:dd + 14 * 8 + 8], "little")
+        out["clr_dir"] = [rva, size]
+        out["bsjb"] = data.find(b"BSJB")
+        out["dotnet"] = bool((rva and size) or out["bsjb"] >= 0)
+        out["why"] = ("CLR_dir=[%d,%d], BSJB@%d" % (rva, size, out["bsjb"]))
+    except (IndexError, ValueError) as exc:
+        out["why"] = "解析异常: %s" % exc
+    return out
 
 
 def cmd_de4dot(name, args, ev):
@@ -802,15 +1150,49 @@ def cmd_de4dot(name, args, ev):
         elif re.search(r"not obfuscated|未混淆", raw, re.I):
             ev.assert_note("de4dot 判定未混淆", "not obfuscated")
         elif run.exit_code != 0:
-            # 非 .NET 程序集：de4dot 抛异常，rc 是 Windows 4e9 级无符号值。
-            # 同样是"不适用"，不是"没验完"。
-            ev.assert_not_applicable(
-                "de4dot 适用性（非 .NET 程序集）",
-                "rc=%s, %s" % (run.exit_code, raw.strip()[-160:]))
-            payload["applicable"] = False
-            payload["reason"] = "非 .NET 程序集或不是有效程序集（rc=0x%08X）" % (
-                run.exit_code & 0xFFFFFFFF)
-            payload["error"] = "de4dot 无法分析（非 .NET 或不是有效程序集）"
+            # ## 「非 .NET」必须由 CLR 头证明，不能由 rc≠0 推断
+            #
+            # 见 pe_clr_header() 的 docstring：`Test.Rename.exe` 抹掉元数据后
+            # rc=0xE0434352，与三个真非 .NET 样本的 rc 一模一样。旧代码在这里
+            # 无条件 assert_not_applicable("非 .NET 程序集") + 写死
+            # reason="非 .NET 程序集或不是有效程序集" —— 对那份 .NET 样本是
+            # 方向错误，而失败形态是「一个干净的 not-applicable」。
+            #
+            # 现在分三档：
+            #   有 CLR 头 + rc≠0 → .NET 但分析失败（unknown，可能是加壳/损坏）
+            #   无 CLR 头 + rc≠0 → 真的非 .NET（not-applicable，结论成立）
+            #   头都读不出      → 文件异常（unknown，别下结论）
+            clr = pe_clr_header(args.binary)
+            payload["clr_header"] = clr
+            if clr["dotnet"]:
+                ev.assert_unknown(
+                    "de4dot 能处理这个 .NET 程序集",
+                    "CLR 头存在（%s）但 de4dot 失败 rc=0x%08X —— "
+                    "是 .NET 但分析失败（加壳/元数据损坏），不是「非 .NET」"
+                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["applicable"] = True
+                payload["dotnet_confirmed"] = True
+                payload["reason"] = (
+                    ".NET 程序集（%s）但 de4dot 失败 rc=0x%08X："
+                    "需先脱壳或修复元数据" % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["error"] = "de4dot 在 .NET 程序集上失败（非「不适用」）"
+            elif clr["is_pe"]:
+                ev.assert_not_applicable(
+                    "de4dot 适用性（非 .NET 程序集）",
+                    "CLR 头缺失（%s），rc=0x%08X"
+                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["applicable"] = False
+                payload["dotnet_confirmed"] = False
+                payload["reason"] = (
+                    "非 .NET 程序集（已验：无 CLR 头，%s；rc=0x%08X）"
+                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["error"] = "de4dot 无法分析（非 .NET 或不是有效程序集）"
+            else:
+                ev.assert_unknown(
+                    "de4dot 适用性前提（能否读出 PE 头）",
+                    "%s；rc=0x%08X" % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["applicable"] = None
+                payload["reason"] = "PE 头读不出，无法判断是否 .NET（%s）" % clr["why"]
         else:
             ev.assert_unknown("de4dot 判定结论", raw[-200:] or "无输出")
     else:
@@ -821,13 +1203,33 @@ def cmd_de4dot(name, args, ev):
         payload["artifacts"] = made[:40]
         payload["artifact_count"] = len(made)
         if not made and run.exit_code != 0:
-            # 非 .NET：异常退出、无产物。这是"不适用"，不是"变换失败"。
-            ev.assert_not_applicable(
-                "de4dot 变换适用性（非 .NET 程序集）",
-                "rc=0x%08X，无产物" % (run.exit_code & 0xFFFFFFFF))
-            payload["applicable"] = False
-            payload["reason"] = "非 .NET 程序集，de4dot 无产物可出（rc=0x%08X）" % (
-                run.exit_code & 0xFFFFFFFF)
+            # 与 -d 分支同一个判据：CLR 头决定「是不是 .NET」，rc 只决定「成不成」。
+            clr = pe_clr_header(args.binary)
+            payload["clr_header"] = clr
+            if clr["dotnet"]:
+                ev.assert_unknown(
+                    "de4dot 能变换这个 .NET 程序集",
+                    "CLR 头存在（%s）但变换失败 rc=0x%08X"
+                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["applicable"] = True
+                payload["dotnet_confirmed"] = True
+                payload["reason"] = (".NET 程序集（%s）但 de4dot 无产物 rc=0x%08X"
+                                     % (clr["why"], run.exit_code & 0xFFFFFFFF))
+            elif clr["is_pe"]:
+                ev.assert_not_applicable(
+                    "de4dot 变换适用性（非 .NET 程序集）",
+                    "CLR 头缺失（%s），rc=0x%08X，无产物"
+                    % (clr["why"], run.exit_code & 0xFFFFFFFF))
+                payload["applicable"] = False
+                payload["dotnet_confirmed"] = False
+                payload["reason"] = ("非 .NET 程序集（已验：无 CLR 头），"
+                                     "de4dot 无产物可出（rc=0x%08X）"
+                                     % (run.exit_code & 0xFFFFFFFF))
+            else:
+                ev.assert_unknown("de4dot 变换适用性前提",
+                                  "%s；rc=0x%08X" % (clr["why"],
+                                                     run.exit_code & 0xFFFFFFFF))
+                payload["applicable"] = None
         else:
             ev.assert_count(len(made), 1, "de4dot 产出了文件")
             if made:
