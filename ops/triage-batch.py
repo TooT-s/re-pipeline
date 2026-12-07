@@ -1295,7 +1295,21 @@ def cmd_raw(name, args, ev):
                "stderr_tail": (run.stderr or "")[-1200:]}
     ev.assert_note("退出码(仅记录)", run.exit_code)
     if (run.stdout or "").strip():
-        ev.record("%s 产出了 stdout" % tool, len(run.stdout), ">0")
+        # ## 期望值写成 ">0" 但没给 mode —— 被推成 equal，恒假
+        #
+        # `Evidence.record()` 在 `mode=None` 且未给 `verdict` 时按 "equal" 比较
+        # （`ops/recli.py:658`）。旧代码是
+        #   `ev.record("%s 产出了 stdout", len(run.stdout), ">0")`
+        # 于是 `_compare(17, ">0", "equal")` → 17 == ">0" → False → **恒 fail**。
+        #
+        # 2026-12-08 gate G10a 实测：`raw --envelope -- capa --version`
+        # （capa 明明 rc=0、stdout 17 字节）给出
+        #   verdict=fail exit=1，断言 (mode='equal' observed='17'
+        #   expect='>0' verdict='fail')
+        # 「成功形态看起来像失败」—— 而且 exit=1 会把下游门控整片拦掉。
+        #
+        # 计数下界要走 assert_count（mode="ge"），它会正确处理 0 与 None。
+        ev.assert_count(len(run.stdout), 1, "%s 产出了 stdout" % tool)
     else:
         ev.assert_unknown("%s 产出了 stdout" % tool, "stdout 为空")
     return payload
