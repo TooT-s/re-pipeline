@@ -179,7 +179,9 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 - `ops/` 49 个已注册 .py；`uc-batch` 实测：`sweep --budget 40` **26.89 s → 0.77 s**，
   `build_uc` **635 ms → 3.4 ms**。已放弃的审计脚本收在 `ops/_abandoned/`（只入库 README）。
 - 已知未做：`sturb_scan` 对「完全 strip 且无 `.eh_frame`」的库静默返回 `funcs=0/n=0`
-  （本库 138 个里 0 例，是理论情形而非已观测缺陷）；5 个 PE 只跑了 `die`。
+  （本库 138 个里 0 例，是理论情形而非已观测缺陷）；**PE 侧只跑了 `die`，而且是 2 个
+  真 PE**（`7z2408-x64.exe` / `putty.exe`）—— 原措辞「5 个 PE 只跑了 `die`」是错的，
+  那 5 条里有 3 条是分发包 ZIP，见本节上面的 magic 分桶。
   （`hunt` 的命中判据已于 2026-12-07 修好，见上。）
 - **60 个 APK 的 dex/Java 侧已于 2026-12-08 压测并修好一个真缺陷**（commit `2f43474`，
   分支 `fix/dex-legal-bytes`）。`_dex_headers` 原写 `legal = hsize + d_size`，漏掉
