@@ -488,9 +488,12 @@ def cmd_floss(name, args, ev):
     # 在 payload 里长得一样。note_run 把它们分开。
     ev.note_run(run, label="floss", runs=all_runs)
 
-    data = json_blob(run.stdout)
     payload = {"mode": "floss", "binary": args.binary, "exit_code": run.exit_code,
                "argv": argv[1:]}
+    # 同 die：被杀进程的 stdout 是前缀，不是结论。
+    if not CRASH and _mark_not_run(ev, payload, run, "floss", args.timeout):
+        return payload
+    data = json_blob(run.stdout)
     if len(attempts) > 1:
         payload["attempts"] = attempts
 
@@ -567,11 +570,13 @@ def cmd_floss(name, args, ev):
                                "static-only")
     else:
         tail = (run.stderr or "")[-800:]
-        ev.record("floss 输出是合法 JSON", tail[:200] or "empty stdout",
-                  "parsable JSON",
-                  verdict="unknown" if run.timed_out else "fail")
-        payload["error"] = "floss 没有产出可解析的 JSON"
         payload["stderr_tail"] = tail
+        # 旧代码无条件写 `payload["error"] = "floss 没有产出可解析的 JSON"`，
+        # 于真超时（gate G9b：wall=1.11 s）的信封上 verdict=partial 而 error
+        # 说「输出不可解析」—— 消费方会去查格式，而真相是进程被杀。
+        ev.record("floss 输出是合法 JSON", tail[:200] or "empty stdout",
+                  "parsable JSON", verdict="fail")
+        payload["error"] = "floss 没有产出可解析的 JSON"
     return payload
 
 
@@ -677,10 +682,26 @@ def cmd_die(name, args, ev):
     ev.note_run(run, label="die")
     payload = {"mode": "die", "binary": args.binary, "exit_code": run.exit_code,
                "argv": (base + [args.binary])[1:]}
+    # ## 守卫必须在**解析之前**，不是解析失败之后
+    #
+    # 直觉写法是「解析不出 JSON 时再问是不是超时」。但被杀的进程留下的 stdout
+    # 是**前缀**，而前缀完全可能本身就是一份合法 JSON —— 2026-12-08 实测：
+    # `--timeout 0` 下 GoReSym 在被杀之前已经写出了完整的
+    # `{"error":"Failed to parse file: no valid pclntab found"}`，于是
+    # 「解析成功」→ 走 not_applicable 分支 → 超时这个事实被彻底吞掉，
+    # 信封上 `verdict=pass`。那份 JSON 是真的，但它不是**结论**，因为我们
+    # 没等它跑完。
+    #
+    # 判据：进程没跑完 ⇒ 它的输出不能被当成结论，无论能否解析。
+    if _mark_not_run(ev, payload, run, "diec", args.timeout,
+                     claim="diec 跑完并给出结论"):
+        return payload
     data = json_blob(run.stdout)
 
     if not isinstance(data, dict):
         tail = (run.stderr or "")[-800:]
+        # 旧代码无条件落 `verdict=fail`（gate G9b：wall=1.13 s 时 diec 一个字
+        # 都没写，这条断言却变成「关于样本的负面结论」）。
         ev.record("diec 输出是合法 JSON", tail[:200] or "empty stdout",
                   "parsable JSON", verdict="fail")
         payload["error"] = "diec 没有产出可解析的 JSON"
@@ -876,6 +897,7 @@ def cmd_yara(name, args, ev):
 
     # 多目录 = 逐个扫再合并。任一个编不过就记下来，但不因此丢掉其它目录的命中。
     all_hits, err_total, miss_total, per_dir, failed = [], 0, 0, [], []
+    timed_out_dirs = []
     recovered, isolated = [], []
     last_run, last_argv = None, None
     for d in rule_dirs:
@@ -895,7 +917,10 @@ def cmd_yara(name, args, ev):
         miss_total += n_missing_inc
         entry = {"dir": d, "hits": len(hits), "errors": n_err,
                  "missing_includes": n_missing_inc,
-                 "exit_code": run.exit_code}
+                 "exit_code": run.exit_code,
+                 "timed_out": bool(getattr(run, "timed_out", False))}
+        if getattr(run, "timed_out", False):
+            timed_out_dirs.append(d)
         if n_err or n_missing_inc:
             failed.append(d)
             # ## 目录里只要有一个文件编不过，整目录扫描就 0 命中
@@ -929,7 +954,25 @@ def cmd_yara(name, args, ev):
         payload["recovery_note"] = (
             "%d 个目录首次扫描因规则编译错误返回 0 命中，已二分隔离 %d 个坏规则文件后重扫"
             % (len(recovered), len(isolated)))
-    if failed:
+    if timed_out_dirs:
+        # ## 超时的目录根本没跑完，不能进「编译失败」那一路
+        #
+        # gate G9b 实测（`--timeout 1` + 睡眠桩，wall=5.25 s）：旧代码只看
+        # `n_err`/`n_missing_inc` 判 `failed`，超时目录的 stderr 是空的，
+        # 于是落到 `else: ev.assert_eq(last_run.exit_code, 0, "yr scan 正常结束")`
+        # → rc=-1 ≠ 0 → **fail**，而信封上明明 `timing.timed_out=True`。
+        # 同一个信封里还因此不写 `payload.error`（''），下游只看到一个 fail。
+        ev.assert_unknown(
+            "yara 全部规则目录扫完",
+            "%d/%d 个目录超时（%ss），未给出结论；其余目录的命中仍然有效"
+            % (len(timed_out_dirs), len(rule_dirs), args.timeout))
+        payload["failure_kind"] = "timeout"
+        payload["timed_out"] = True
+        payload["timed_out_dirs"] = timed_out_dirs
+        payload["error"] = ("yr scan 在 %d/%d 个目录上超时（%ss）—— 未跑完，"
+                            "不是「没有命中」也不是「规则编不过」"
+                            % (len(timed_out_dirs), len(rule_dirs), args.timeout))
+    elif failed:
         # 部分目录编不过：命中仍然有效（来自能编过的那些 + 已重扫找回的），但必须标注
         ev.assert_unknown(
             "yara 全部规则目录可编译",
@@ -966,9 +1009,12 @@ def cmd_goresym(name, args, ev):
     ev.note_run(run, label="goresym")
 
 
-    data = json_blob(run.stdout)
     payload = {"mode": "goresym", "binary": args.binary, "exit_code": run.exit_code,
                "argv": argv[1:]}
+    # 同 die：被杀的 GoReSym 会先吐一份合法 JSON 再继续干活，前缀不是结论。
+    if _mark_not_run(ev, payload, run, "GoReSym", args.timeout):
+        return payload
+    data = json_blob(run.stdout)
     if isinstance(data, dict) and data.get("error"):
         # 非 Go 二进制 —— 这是"不适用"，不是失败，也不是"没验完"。
         # 曾用 assert_unknown → envelope 判 partial → ok:false，等于把
@@ -1024,10 +1070,10 @@ def cmd_goresym(name, args, ev):
         ev.assert_nonempty(payload["arch"], "GoReSym 报出目标架构")
     else:
         tail = (run.stderr or "")[-800:]
+        payload["stderr_tail"] = tail
         ev.record("GoReSym 输出是合法 JSON", tail[:200] or "empty stdout",
                   "parsable JSON", verdict="fail")
         payload["error"] = "GoReSym 没有产出可解析的 JSON"
-        payload["stderr_tail"] = tail
     return payload
 
 
@@ -1135,6 +1181,48 @@ def _not_run_reason(run, tool, timeout):
     if err:
         return "%s 无法启动：%s" % (tool, err)
     return None
+
+
+def _mark_not_run(ev, payload, run, tool, timeout, claim=None):
+    """进程没跑完 → 把「关于样本一无所知」这件事**结构化**写进信封。
+
+    ## 为什么这四个动词必须共用一份实现
+
+    `capa` 早就做对了（`:365-378`）：超时 → `assert_unknown` + 自带
+    `payload["error"]` + `payload["timed_out"]=True` + `failure_kind="timeout"`。
+    但 `die`/`yara`/`floss`/`goresym` 各自写了一套，而且**四套都是错的**：
+
+    2026-12-08 gate G9b 实测（`--timeout 1` + 睡眠桩）：
+
+    | 动词 | 信封 `timing.timed_out` | verdict | payload.error |
+    |---|---|---|---|
+    | die | True | **fail** | `"diec 没有产出可解析的 JSON"` |
+    | yara | True | **fail** | `''`（断言「yr scan 正常结束」fail） |
+    | floss | True | partial | `"floss 没有产出可解析的 JSON"` |
+    | goresym | False→True | **fail** | `"GoReSym 没有产出可解析的 JSON"` |
+
+    四条里有三条在读到 `timing.timed_out=True` 的**同一封信**上，把结论写成
+    「输出不可解析」/「进程非正常结束」。这是两件不同的事：
+
+      * 「工具跑完了，输出不是 JSON」→ 关于样本的负面结论，可以 fail
+      * 「我们把它杀了，它一个字都没说」→ 关于样本**零信息**，只能 unknown
+
+    混在一起的后果是下游无法用 exit code 门控：一次机器太慢就会让整批样本
+    看起来「格式全坏」。
+
+    返回 True 表示「已判定为未跑完」，调用方必须**立即 return payload**，
+    不要再走正常的解析/断言路径。
+    """
+    why = _not_run_reason(run, tool, timeout)
+    if not why:
+        return False
+    ev.assert_unknown(claim or ("%s 跑完并给出结论" % tool), why)
+    payload["failure_kind"] = ("timeout" if getattr(run, "timed_out", False)
+                               else "spawn_error")
+    payload["timed_out"] = bool(getattr(run, "timed_out", False))
+    payload["reason"] = why
+    payload["error"] = why
+    return True
 
 
 def cmd_de4dot(name, args, ev):
