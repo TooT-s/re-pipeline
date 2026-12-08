@@ -489,6 +489,26 @@ def cmd_capa(name, args, ev):
         rules_loaded = [r for r in
                         ((meta.get("analysis") or {}).get("rules") or []) if r]
         payload["rules_loaded"] = rules_loaded
+        # ## 缺陷 15（2026-12-08 gate G29 实测）：rules_loaded 可能指向一个
+        # ## 进程退出即消失的路径
+        #
+        # 这不是「规则没加载」—— 那部分判据是对的，capa 确实加载了。缺的是
+        # **可复核性**：`%TEMP%\_MEI<pid>\rules` 是 PyInstaller 的进程级解包
+        # 目录，capa 一退出 `os.path.isdir()` 就是 False（G29b 实测）。而驱动
+        # 把它当 `verdict="pass"` 的证据留在信封里，事后任何人拿到这份 envelope
+        # 都无法验证规则到底加载了没有。
+        #
+        # 一个不可复核的「已加载」和「没加载」在取证上等价，所以必须**显式
+        # 承认**它是 ephemeral，而不是默默留一个死路径当证据。
+        # 判据只认 `_MEI` 这个 PyInstaller 解包目录标记 —— 用户显式 `-r` 给的
+        # 稳定路径不受影响，不会把正常情况也标成 ephemeral。
+        _EPHEMERAL_MARKS = ("_MEI",)
+        payload["rules_ephemeral"] = any(
+            any(mk in str(r) for mk in _EPHEMERAL_MARKS) for r in rules_loaded)
+        if payload["rules_ephemeral"]:
+            ev.assert_note(
+                "capa 的规则目录是 PyInstaller 进程级临时解包目录，"
+                "进程退出后不可复核", rules_loaded)
         ev.record("capa 加载了规则集（meta.analysis.rules 非空）",
                   rules_loaded or "empty",
                   "non-empty", mode="notequal",
@@ -1381,6 +1401,86 @@ def cmd_goresym(name, args, ev):
     return payload
 
 
+def _pe_rva_to_off(data, opt, opt_size, nsec, rva):
+    """按节表把 RVA 换成文件偏移；返回 None 表示该 RVA 在文件里没有字节。
+
+    ## 为什么必须返回 None，而不是「算出来凑合用」
+
+    节的 `VirtualSize` 可以大于 `SizeOfRawData`（BSS 那种未初始化尾）。
+    落在 `[rawsize, vsize)` 这一段里的 RVA，文件里**没有对应字节**，硬算
+    出来的偏移会读到**下一个节的内容**。那种「读到了别的东西」在判据上
+    和「读到了真的」完全同形，是本项目最贵的一类错误。所以这里只认
+    「虚拟区间 ∩ 文件字节」的交集。
+
+    节表起点是 `opt + SizeOfOptionalHeader`，每项 40 字节：
+        +8  VirtualSize  +12 VirtualAddress  +16 SizeOfRawData  +20 PointerToRawData
+    """
+    sec = opt + opt_size
+    for i in range(nsec):
+        base = sec + i * 40
+        if base + 40 > len(data):
+            return None
+        vsize = int.from_bytes(data[base + 8:base + 12], "little")
+        vaddr = int.from_bytes(data[base + 12:base + 16], "little")
+        rawsize = int.from_bytes(data[base + 16:base + 20], "little")
+        rawptr = int.from_bytes(data[base + 20:base + 24], "little")
+        span = vsize or rawsize
+        if vaddr <= rva < vaddr + span:
+            delta = rva - vaddr
+            if delta >= rawsize:
+                return None
+            off = rawptr + delta
+            if off >= len(data):
+                return None
+            return off
+    return None
+
+
+def _bsjb_structurally_ok(data, off):
+    """BSJB@off 是不是**结构上成立**的元数据根（ECMA-335 II.24.2.1）。
+
+        +0   Signature   4 字节 = "BSJB"
+        +4   MajorVersion(2) / +6 MinorVersion(2)
+        +8   Reserved    4 字节，必须 0
+        +12  Length      4 字节；版本串长度，4 字节对齐，含末尾 NUL
+        +16  Version     UTF-8 串，以 NUL 结尾，形如 "v4.0.30319"
+
+    ## 为什么不能只查 4 字节存在性
+
+    `BSJB` 只有 4 字节，`data.find(b"BSJB")` 找到的东西可能是：
+
+    1. **真的元数据根** —— 唯一能让结论成立的那种；
+    2. **巧合** —— `corpus/packers/tools/dnlib.dll`（真 .NET）里有 **7 处**
+       `BSJB`，只有 `@450348` 是真的元数据根，其余 6 处 `Reserved != 0`。
+       所以「取第一个命中」在真样本上就已经读错了位置；
+    3. **伪造** —— 往任意非 .NET PE 末尾粘 4 字节就能让旧判据翻成 .NET。
+       这是 gate G22b 的夹具 `notepad_bsjb_appended.exe`。
+
+    所以判据落在结构上，而不是字节串存在性上。
+    """
+    if off < 0 or off + 20 > len(data):
+        return False, "距文件尾不足 20 字节"
+    if data[off:off + 4] != b"BSJB":
+        return False, "该处不是 BSJB"
+    reserved = int.from_bytes(data[off + 8:off + 12], "little")
+    if reserved != 0:
+        return False, "Reserved=%d != 0" % reserved
+    verlen = int.from_bytes(data[off + 12:off + 16], "little")
+    if not 1 <= verlen <= 512:
+        return False, "Length=%d 不在 1..512" % verlen
+    if off + 16 + verlen > len(data):
+        return False, "版本串越界"
+    ver = data[off + 16:off + 16 + verlen]
+    if not ver.endswith(b"\x00"):
+        return False, "版本串没有 NUL 结尾"
+    body = ver.rstrip(b"\x00")
+    if body[:1].lower() != b"v":
+        return False, "版本串不以 v 开头: %r" % body[:20]
+    if not all(0x20 <= c < 0x7F for c in body):
+        return False, "版本串含不可打印字节: %r" % body[:20]
+    return True, "ver=%s" % body.decode("ascii", "replace")
+
+
 def pe_clr_header(path):
     """自己读 PE 的 CLR 头 —— 判断「这份样本到底是不是 .NET」的**独立判据**。
 
@@ -1398,15 +1498,52 @@ def pe_clr_header(path):
     的样本说成「非 .NET 程序集」——结论方向都错了（它该报的是「.NET 但损坏，
     需要修复/脱壳后再试」）。
 
-    所以判据要换成**文件里有没有 CLR 头**：
-      - `BSJB`（metadata 签名）出现在文件里，或
-      - PE 可选头的 DataDirectory[14]（CLR Runtime Header）RVA/Size 非零。
-    这两个量都能独立于 de4dot 读出，是真正的前提检查。
+    ## 判据演进（2026-12-08，gate G22）
 
-    返回 dict：{"is_pe","magic","nsec","bsjb","clr_dir","dotnet","why"}。
+    第一版把判据换成「`BSJB` 出现在文件里 **或** DataDirectory[14] 非零」。
+    两个条件都是**存在性**检查，于是在三个方向上都被证伪：
+
+    | 缺陷 | 反例 | 旧结果 |
+    |---|---|---|
+    | 9 前提没建立也算「不适用」 | `tmp/gate_fixtures/dotnet_smallopt.exe`（真 .NET，`SizeOfOptionalHeader` 0xE0→0x40） | `is_pe=True` 但 `dotnet=False` → 报「非 .NET」，**方向反** |
+    | 10 4 字节即可伪造 | `tmp/gate_fixtures/notepad_bsjb_appended.exe` | 非 .NET → `dotnet=True` |
+    | 11 目录值不校验 | `corpus/packers/dataset-pe/WinUpack__winupack_ADExplorer.exe`（`CLR_dir=[1401808899,1438659352]`，SizeOfImage 只有 0xAC000） | `dotnet=True` |
+
+    现在判据是**一条可以走完的链**，每一步都能独立失败、失败含义不同：
+
+        PE 可选头 DataDirectory[14] -> 目录本身合理（RVA < SizeOfImage, size >= 0x48）
+          -> 按节表映射到 COR20 头 -> COR20 +8 是 MetaData 目录且非零
+          -> 按节表映射到元数据根 -> 该处 BSJB 结构成立
+
+    `dotnet` 只在**链走通到 COR20 + MetaData 目录非零**时为真 —— 即「这个文件
+    结构上就是一个托管程序集」。元数据根坏掉不再翻转 `dotnet`（否则又回到
+    缺陷 9 的方向错误），而是由 `meta_intact` / `dotnet_kind` 单独暴露。
+
+    **孤儿 `BSJB` 永不参与 `dotnet` 判定。** 它只通过 `bsjb_orphan` 报出来供人看：
+    4 字节可伪造，而链上的每个 RVA 都要同时满足节表映射与结构校验。
+
+    返回 dict（向后兼容的 `bsjb`/`clr_dir`/`dotnet`/`why` 仍在）：
+      probed        PE 头读到可判定的程度（False = 前提没建立，不是「不适用」）
+      is_pe         PE 签名成立
+      clr_dir       DataDirectory[14] 原值
+      dir_plausible 目录值本身是否合理
+      cor20         COR20 头是否真的读到了
+      meta_dir      COR20 里的 MetaData RVA/Size
+      bsjb          元数据根的文件偏移（-1 = 没走到）
+      bsjb_ok       元数据根结构是否成立
+      bsjb_orphan   文件里任意位置的结构有效 BSJB 偏移（-1 = 没有）
+      meta_intact   元数据根完好
+      dotnet        结构上是托管程序集
+      dotnet_kind   not_dotnet | dotnet_intact | dotnet_meta_damaged
+                    | dotnet_meta_unreadable | dotnet_unverified | unknown
+      why           一句话说明判据走到哪、断在哪
     """
-    out = {"is_pe": False, "magic": None, "nsec": None, "bsjb": -1,
-           "clr_dir": [0, 0], "dotnet": False, "why": ""}
+    out = {"probed": False, "is_pe": False, "magic": None, "nsec": None,
+           "clr_dir": [0, 0], "dir_plausible": False, "cor20": False,
+           "meta_dir": [0, 0], "bsjb": -1, "bsjb_ok": False, "bsjb_orphan": -1,
+           "bsjb_raw": -1,
+           "meta_intact": False, "dotnet": False, "dotnet_kind": "unknown",
+           "why": ""}
     try:
         with open(path, "rb") as fh:
             data = fh.read(64 * 1024 * 1024)      # CLR 头必在前部；大文件不全读
@@ -1418,14 +1555,14 @@ def pe_clr_header(path):
         return out
     try:
         pe = int.from_bytes(data[0x3C:0x40], "little")
-        if data[pe:pe + 4] != b"PE\x00\x00":
+        if pe + 24 > len(data) or data[pe:pe + 4] != b"PE\x00\x00":
             out["why"] = "e_lfanew 处不是 PE 签名"
             return out
         out["is_pe"] = True
         # **SizeOfOptionalHeader 是 2 字节**。这是本项目已经栽过的坑
         # （见 AGENTS.md：读 4 字节会让节表飞出文件尾，nsec=13 却 sections=[]）。
-        opt_size = int.from_bytes(data[pe + 20:pe + 22], "little")
         out["nsec"] = int.from_bytes(data[pe + 6:pe + 8], "little")
+        opt_size = int.from_bytes(data[pe + 20:pe + 22], "little")
         opt = pe + 24
         magic = int.from_bytes(data[opt:opt + 2], "little")
         out["magic"] = "0x%03X" % magic
@@ -1436,19 +1573,139 @@ def pe_clr_header(path):
         else:
             out["why"] = "未知可选头 magic=%s" % out["magic"]
             return out
+        # 缺陷 9：这里原本直接 return，`dotnet=False` 于是被判「非 .NET」。
+        # 真 .NET 样本把 SizeOfOptionalHeader 改小就会走到这条线上 ——
+        # 「读不到」不是「不适用」，`probed` 保持 False 让调用方判 unknown。
         if dd + 14 * 8 + 8 > opt + opt_size:
             out["why"] = ("DataDirectory[14] 落在 SizeOfOptionalHeader(%d) 之外"
                           % opt_size)
             return out
+        out["probed"] = True                 # 走到这里，前提已经建立
+        size_of_image = int.from_bytes(data[opt + 56:opt + 60], "little")
         rva = int.from_bytes(data[dd + 14 * 8:dd + 14 * 8 + 4], "little")
         size = int.from_bytes(data[dd + 14 * 8 + 4:dd + 14 * 8 + 8], "little")
         out["clr_dir"] = [rva, size]
-        out["bsjb"] = data.find(b"BSJB")
-        out["dotnet"] = bool((rva and size) or out["bsjb"] >= 0)
-        out["why"] = ("CLR_dir=[%d,%d], BSJB@%d" % (rva, size, out["bsjb"]))
+        # ── 缺陷 14（2026-12-08 gate G30 实测）：`dir_plausible` 从未被赋值
+        #
+        # 它只在第 1522 行初始化成 `False`，**全文再无写入**（`grep dir_plausible`
+        # 只有 docstring 与初始化两处）。于是真 .NET 的 Test.Rename.exe
+        # （`clr_dir=[8200,72]`，COR20 走通、BSJB 成立、`dotnet_intact`）仍然
+        # 拿到 `dir_plausible=False` —— 一个「写得像证据、其实是常量」的字段。
+        # 消费方若按它门控（`if not h["dir_plausible"]: skip`），会丢掉**所有**
+        # 真 .NET 样本；反过来，它永远为 False 也让「目录值荒谬」这一类
+        # （WinUpack 的 0x538DE803）无法与「正常目录」区分。
+        #
+        # 判据就是下面第 1592 行那条 `not (rva and size >= 0x48)` 的正向形式：
+        # 目录值合理 <=> RVA 非零 **且** size 装得下一个 IMAGE_COR20_HEADER(0x48)。
+        # 两处用同一个判定，避免「初判用一条、报字段用另一条」的漂移。
+        out["dir_plausible"] = bool(rva and size >= 0x48)
+        # ── 孤儿 BSJB 只作旁证，**不参与** dotnet 判定（见 docstring）
+        #
+        # 两个字段必须分开，它们的区别正是缺陷 10（4 字节可伪造）的表达：
+        #   bsjb_raw     文件里**第一次**出现 BSJB 的偏移，任何质量都算。
+        #                它是「看见了」的证据 —— 也是旧判据唯一种量。
+        #   bsjb_orphan  **结构上成立但不是链上元数据根**的第一处。
+        #                它是「看见了、验过、不能用来下结论」。
+        # 只留 bsjb_orphan 会让「没看见」与「看见但结构不成立」同形：
+        # `notepad_bsjb_appended.exe` 的伪造位置距文件尾只有 4 字节，
+        # 结构上必然不成立 → bsjb_orphan=-1，于是看起来像「文件里没有 BSJB」，
+        # 而真相是「有一处 BSJB，但它不能当证据」。gate G22b 第一版就是这样
+        # 把修复当成了回归（判据分不清「没看见」和「看见但不认」）。
+        out["bsjb_raw"] = data.find(b"BSJB")
+        i = out["bsjb_raw"]
+        while i >= 0:
+            ok_o, _ = _bsjb_structurally_ok(data, i)
+            if ok_o:
+                out["bsjb_orphan"] = i
+                break
+            i = data.find(b"BSJB", i + 1)
+
+        # ── 链上第 1 步：目录值为空/过短（**这一条是文件的事实**）
+        # IMAGE_COR20_HEADER 固定 0x48 字节。rva=0 或 size<0x48 说明这个
+        # 文件根本没声明 CLR 目录 —— 与节表无关，任何打包器都改不掉这个事实。
+        if not (rva and size >= 0x48):
+            out["dotnet_kind"] = "not_dotnet"
+            out["why"] = ("CLR_dir=[%d,%d] 为空或过短（COR20 头须 >= 0x48 字节）"
+                          % (rva, size))
+            return out
+
+        # ── 第 2 步：COR20 头必须真的在这个 RVA 上，且带 MetaData 目录
+        #
+        # ## 顺序为什么是「先映射、后 SizeOfImage」（缺陷 13，2026-12-08）
+        #
+        # 旧代码把 `rva < size_of_image` 放在映射**之前**，于是 SizeOfImage
+        # 一旦被篡改（打包器常把它抹小；它只是**加载器**信息，不描述文件布局），
+        # 一份元数据完好的真 .NET 就被判成 `not_dotnet` + `assert_not_applicable`
+        # → 信封上是 **pass**，即「证据充分的错误结论」。
+        #
+        # 实测反例 `tmp/gate_fixtures/dotnet_smallimage.exe`：由真 .NET
+        # `Test.Rename.exe` 只把 `SizeOfImage` 0x8000→0x100 得到。
+        #   de4dot rc=0 且打出 `Detected Unknown Obfuscator`（= 它读通了元数据）
+        #   旧驱动：clr_verdict=not_dotnet / applicable=False / **[pass]**
+        #          reason「非 .NET 程序集（已验：无 CLR 头 … SizeOfImage=0x100）」
+        # 同一份 payload 里「认得混淆迹象」与「已验无 CLR 头」互相矛盾。
+        #
+        # 能映射进**节的已初始化区**（PointerToRawData..+SizeOfRawData）就说明
+        # 这个 RVA 在本文件里指向真实字节 —— 那比 SizeOfImage 强得多。
+        # SizeOfImage 只在**映射失败**时才用来区分「荒谬值」与「无法验证」：
+        #   rva >= SizeOfImage 且不在任何节 → 值本身不可能，判 not_dotnet
+        #                                     （WinUpack 0x538DE803 属此类）
+        #   rva <  SizeOfImage 但落进 BSS 尾巴/未初始化区 → dotnet_unverified
+        #                                     （Exe32pack .text rsize=0 属此类）
+        cor_off = _pe_rva_to_off(data, opt, opt_size, out["nsec"], rva)
+        if cor_off is None or cor_off + 0x48 > len(data):
+            if rva >= size_of_image:
+                # 目录值比整幅映像还远，不可能是一个有效 RVA —— 打包器把
+                # CLR 目录当垃圾字节写（WinUpack 就是这样）。
+                out["dotnet_kind"] = "not_dotnet"
+                out["why"] = ("CLR_dir RVA=%d 超出 SizeOfImage=0x%X 且不落在"
+                              "任何节 —— 目录值不是本映像的偏移"
+                              % (rva, size_of_image))
+                return out
+            # 目录值看着像真的，但 RVA 落不进任何一个节的已初始化区。
+            # 打包器（Exe32pack）留下的就是这种形态：**不能**据此判「非 .NET」
+            # （那是没证明的阴性），也不该判「是 .NET」（那是编的阳性）。
+            out["dotnet_kind"] = "dotnet_unverified"
+            out["why"] = ("CLR_dir RVA=%d 不落在任何节的已初始化区 —— "
+                          "目录值存在但无法验证" % rva)
+            return out
+        m_rva = int.from_bytes(data[cor_off + 8:cor_off + 12], "little")
+        m_size = int.from_bytes(data[cor_off + 12:cor_off + 16], "little")
+        out["meta_dir"] = [m_rva, m_size]
+        out["cor20"] = True
+        out["dotnet"] = bool(m_rva and m_size)   # 链走通了：结构上是托管程序集
+        if not out["dotnet"]:
+            out["dotnet_kind"] = "not_dotnet"
+            out["why"] = "COR20@0x%X 的 MetaData 目录=[%d,%d]（空）" % (
+                cor_off, m_rva, m_size)
+            return out
+
+        # ── 第 3 步：元数据根必须结构成立（缺陷 10）
+        meta_off = _pe_rva_to_off(data, opt, opt_size, out["nsec"], m_rva)
+        if meta_off is None:
+            out["dotnet_kind"] = "dotnet_meta_unreadable"
+            out["why"] = ("COR20@0x%X 成立，但 MetaData RVA=%d 不可映射"
+                          % (cor_off, m_rva))
+            return out
+        out["bsjb"] = meta_off
+        ok, bwhy = _bsjb_structurally_ok(data, meta_off)
+        out["bsjb_ok"] = ok
+        out["meta_intact"] = ok
+        if ok:
+            out["dotnet_kind"] = "dotnet_intact"
+            out["why"] = "COR20@0x%X MetaData@0x%X BSJB %s" % (
+                cor_off, meta_off, bwhy)
+        else:
+            # 头部还在、元数据坏了 —— 这正是本函数存在的原因：
+            # 它必须报「.NET 但损坏」，而不是「非 .NET」，方向不能反。
+            out["dotnet_kind"] = "dotnet_meta_damaged"
+            out["why"] = "COR20@0x%X MetaData@0x%X 但元数据根损坏：%s" % (
+                cor_off, meta_off, bwhy)
     except (IndexError, ValueError) as exc:
         out["why"] = "解析异常: %s" % exc
     return out
+
+
 
 
 def _rc_str(rc):
@@ -1529,6 +1786,58 @@ def _mark_not_run(ev, payload, run, tool, timeout, claim=None):
     return True
 
 
+def clr_verdict(clr):
+    """把 `pe_clr_header()` 的读数归成**三态**，供 `cmd_de4dot` 的两处分支共用。
+
+    ## 为什么必须集中成一个函数
+
+    原来两处分支各写一遍 `if clr["dotnet"] … elif clr["is_pe"] …`。那个形状
+    把两种完全不同的情形压进同一个 `elif`：
+
+        真非 .NET（notepad / WannaCry）：CLR_dir=[0,0]，PE 解析完成
+        前提没建立（.NET 但 SizeOfOptionalHeader 被改小）：
+            DataDirectory[14] 读不到，`is_pe` 仍是 True
+
+    两者都进 `elif clr["is_pe"]` → `assert_not_applicable("非 .NET 程序集")`。
+    对第二种这**方向就是反的**（它是 .NET，只是没读到位置），而失败形态是
+    一个干净的 not-applicable —— 正是本项目反复栽的那个坑。
+
+    现在返回三态字符串，调用方只许按三态分支：
+
+        "dotnet"  + `why`  → 结构上是托管程序集（链走到 COR20 + MetaData 非零）
+        "not_dotnet" + `why` → **走完整条链**确认不是托管程序集
+        "unverified" + `why` → 前提没建立 / 目录值无法验证，**不许下任何结论**
+
+    判据输入量：`probed`（PE 头是否读到可判定的程度）、`dotnet`（链是否走通到
+    COR20 的 MetaData 目录非零）、`dotnet_kind`（答案的精确形态）。只读 `is_pe`
+    不够 —— 它在上面两种情形下都是 True。
+    """
+    kind = clr.get("dotnet_kind") or "unknown"
+    if kind == "dotnet_intact" or kind == "dotnet_meta_damaged":
+        # 两种都成立「是托管程序集」：后者只是元数据根坏了，正是本判据要
+        # 报出来的形态（"需先脱壳/修复元数据"），绝不能翻转成「非 .NET」。
+        return "dotnet"
+    if kind == "not_dotnet":
+        return "not_dotnet"
+    # dotnet_unverified / dotnet_meta_unreadable / unknown：
+    # 目录值存在但无法验证、或 PE 头都没读全 —— 都不足以支撑「不是 .NET」。
+    return "unverified"
+
+
+def _clr_detail(clr):
+    """三态之外的附加说明，用来区分「确证不是」与「只是没读到」。"""
+    kind = clr.get("dotnet_kind") or "unknown"
+    extra = {
+        "dotnet_intact": "元数据根完好",
+        "dotnet_meta_damaged": "元数据根损坏",
+        "dotnet_meta_unreadable": "COR20 成立但 MetaData 地址不可映射",
+        "dotnet_unverified": "CLR 目录值存在但无法验证",
+        "not_dotnet": "CLR 目录为空或结构上不合理",
+        "unknown": "PE 头未能读到可判定的程度",
+    }.get(kind, kind)
+    return "%s（%s；%s）" % (kind, extra, clr.get("why") or "")
+
+
 def cmd_de4dot(name, args, ev):
     """de4dot 是**变换器**：成功判据是产物变了且可解析，不是 stdout。"""
     exe = find_tool("de4dot")
@@ -1570,8 +1879,19 @@ def cmd_de4dot(name, args, ev):
     # CLR 头与 de4dot 跑成什么样无关：它只取决于文件字节。所以移到分支之前，
     # 让三条路径共用同一份读法（也顺带消掉了原来 3 处重复调用）。
     clr = pe_clr_header(args.binary)
+    # `clr_verdict` 与 `applicable` 一起在**分支之前**填（2026-12-08 gate G22c
+    # 实测的回归）：三态原来只在三条失败分支里写，于是三个**真 .NET 且
+    # de4dot 成功**的样本（Test.Rename / dnlib.dll / NEG__AddInProcess）全部
+    # 拿到 `clr_verdict=None` —— 又是「越成功的分析，证据越少」那个形状，
+    # 与 G19a 守的是同一件事。`applicable` 后续分支仍可覆盖（失败路径要按
+    # 具体 rc 区分），但 `clr_verdict` 是文件事实，不该被覆盖成 None。
+    _cv0 = clr_verdict(clr)
     payload_common = {"clr_header": clr,
-                      "dotnet_confirmed": bool(clr.get("dotnet"))}
+                      "clr_verdict": _cv0,
+                      "dotnet_confirmed": {"dotnet": True,
+                                           "not_dotnet": False,
+                                           "unverified": None}[_cv0]}
+
 
     raw = ((run.stdout or "") + (run.stderr or ""))
     usage_shown = bool(re.search(r"^\s*(Usage|Options):", raw, re.M))
@@ -1674,35 +1994,43 @@ def cmd_de4dot(name, args, ev):
             # gate G19c 用**源码静态计数**守这件事（`pe_clr_header(` 在
             # cmd_de4dot 内必须恰好 1 处调用），而不是比两个动态值 ——
             # 同一个文件字节读两遍必然相等，动态判据在坏代码上也会通过。
-            if clr["dotnet"]:
+            cv = clr_verdict(clr)
+            detail = _clr_detail(clr)
+            payload["clr_verdict"] = cv
+            if cv == "dotnet":
                 ev.assert_unknown(
                     "de4dot 能处理这个 .NET 程序集",
-                    "CLR 头存在（%s）但 de4dot 失败 rc=%s —— "
+                    "结构上是托管程序集（%s）但 de4dot 失败 rc=%s —— "
                     "是 .NET 但分析失败（加壳/元数据损坏），不是「非 .NET」"
-                    % (clr["why"], _rc_str(run.exit_code)))
+                    % (detail, _rc_str(run.exit_code)))
                 payload["applicable"] = True
                 payload["dotnet_confirmed"] = True
                 payload["reason"] = (
                     ".NET 程序集（%s）但 de4dot 失败 rc=%s："
-                    "需先脱壳或修复元数据" % (clr["why"], _rc_str(run.exit_code)))
+                    "需先脱壳或修复元数据" % (detail, _rc_str(run.exit_code)))
                 payload["error"] = "de4dot 在 .NET 程序集上失败（非「不适用」）"
-            elif clr["is_pe"]:
+            elif cv == "not_dotnet":
                 ev.assert_not_applicable(
                     "de4dot 适用性（非 .NET 程序集）",
-                    "CLR 头缺失（%s），rc=%s"
-                    % (clr["why"], _rc_str(run.exit_code)))
+                    "CLR 链走完仍无托管头（%s），rc=%s"
+                    % (detail, _rc_str(run.exit_code)))
                 payload["applicable"] = False
                 payload["dotnet_confirmed"] = False
                 payload["reason"] = (
-                    "非 .NET 程序集（已验：无 CLR 头，%s；rc=%s）"
-                    % (clr["why"], _rc_str(run.exit_code)))
+                    "非 .NET 程序集（已验：CLR 链走完无托管头，%s；rc=%s）"
+                    % (detail, _rc_str(run.exit_code)))
                 payload["error"] = "de4dot 无法分析（非 .NET 或不是有效程序集）"
             else:
+                # 前提没建立 ⇒ **不许**说「不是 .NET」。旧代码这里是
+                # `elif clr["is_pe"]` 的 not_applicable，方向反了。
                 ev.assert_unknown(
-                    "de4dot 适用性前提（能否读出 PE 头）",
-                    "%s；rc=%s" % (clr["why"], _rc_str(run.exit_code)))
+                    "de4dot 适用性前提（能否确证是不是 .NET）",
+                    "%s；rc=%s" % (detail, _rc_str(run.exit_code)))
                 payload["applicable"] = None
-                payload["reason"] = "PE 头读不出，无法判断是否 .NET（%s）" % clr["why"]
+                payload["dotnet_confirmed"] = None
+                payload["reason"] = (
+                    "无法确证是否 .NET（%s），de4dot 也给不出结论（rc=%s）"
+                    % (detail, _rc_str(run.exit_code)))
         else:
             ev.assert_unknown("de4dot 判定结论", raw[-200:] or "无输出")
     else:
@@ -1715,39 +2043,51 @@ def cmd_de4dot(name, args, ev):
         if not made and run.exit_code != 0:
             # 与 -d 分支同一个判据：CLR 头决定「是不是 .NET」，rc 只决定「成不成」。
             # `clr` 已在函数开头无条件读过（见那里的注释），这里不再重读。
-            if clr["dotnet"]:
+            cv = clr_verdict(clr)
+            detail = _clr_detail(clr)
+            payload["clr_verdict"] = cv
+            if cv == "dotnet":
                 ev.assert_unknown(
                     "de4dot 能变换这个 .NET 程序集",
-                    "CLR 头存在（%s）但变换失败 rc=%s"
-                    % (clr["why"], _rc_str(run.exit_code)))
+                    "结构上是托管程序集（%s）但变换失败 rc=%s"
+                    % (detail, _rc_str(run.exit_code)))
                 payload["applicable"] = True
                 payload["dotnet_confirmed"] = True
                 payload["reason"] = (".NET 程序集（%s）但 de4dot 无产物 rc=%s"
-                                     % (clr["why"], _rc_str(run.exit_code)))
-            elif clr["is_pe"]:
+                                     % (detail, _rc_str(run.exit_code)))
+            elif cv == "not_dotnet":
                 ev.assert_not_applicable(
                     "de4dot 变换适用性（非 .NET 程序集）",
-                    "CLR 头缺失（%s），rc=%s，无产物"
-                    % (clr["why"], _rc_str(run.exit_code)))
+                    "CLR 链走完仍无托管头（%s），rc=%s，无产物"
+                    % (detail, _rc_str(run.exit_code)))
                 payload["applicable"] = False
                 payload["dotnet_confirmed"] = False
-                payload["reason"] = ("非 .NET 程序集（已验：无 CLR 头），"
+                payload["reason"] = ("非 .NET 程序集（已验：CLR 链走完无托管头），"
                                      "de4dot 无产物可出（rc=%s）"
                                      % (_rc_str(run.exit_code)))
             else:
-                ev.assert_unknown("de4dot 变换适用性前提",
-                                  "%s；rc=%s" % (clr["why"],
-                                                     _rc_str(run.exit_code)))
+                ev.assert_unknown(
+                    "de4dot 变换适用性前提（能否确证是不是 .NET）",
+                    "%s；rc=%s" % (detail, _rc_str(run.exit_code)))
                 payload["applicable"] = None
+                payload["dotnet_confirmed"] = None
         else:
             # 变换成功路径同样要填 `applicable`（与 -d 分支同一个理由：
             # 证据不能只出现在失败路径上）。
-            payload["applicable"] = bool(clr.get("dotnet"))
-            if clr.get("dotnet"):
-                payload["reason"] = ".NET 程序集（已验：%s），变换成功" % clr["why"]
-            elif clr.get("is_pe"):
-                payload["reason"] = ("非 .NET 程序集（已验：无 CLR 头，%s），"
-                                     "de4dot 仍产出了文件" % clr["why"])
+            cv = clr_verdict(clr)
+            detail = _clr_detail(clr)
+            payload["clr_verdict"] = cv
+            payload["applicable"] = {"dotnet": True, "not_dotnet": False,
+                                     "unverified": None}[cv]
+            payload["dotnet_confirmed"] = payload["applicable"]
+            if cv == "dotnet":
+                payload["reason"] = ".NET 程序集（已验：%s），变换成功" % detail
+            elif cv == "not_dotnet":
+                payload["reason"] = ("非 .NET 程序集（已验：CLR 链走完无托管头，%s），"
+                                     "de4dot 仍产出了文件" % detail)
+            else:
+                payload["reason"] = ("无法确证是否 .NET（%s），但产出了文件"
+                                     % detail)
             ev.assert_count(len(made), 1, "de4dot 产出了文件")
             if made:
                 ev.assert_file(made[0], "产物非空")
@@ -1820,10 +2160,68 @@ def cmd_apk(name, args, ev):
                         for ln in re.findall(r"^native-code: (.+)$", out, re.MULTILINE)
                         for p in ln.split(",") if p.strip().strip("'").strip()}),
     })
-    ev.assert_nonempty(payload["package"], "aapt2 读出了包名")
-    ev.assert_note("权限条数", len(payload["permissions"]))
+    # ## 「aapt2 报错」与「这个 APK 零权限」在旧代码里是同一个形状
+    #
+    # 2026-12-08 实测（本文件的 gate G21a/G21b/G21c）：旧代码只在 rc!=0 时写一个
+    # `stderr_tail` 文本字段，然后照样 `assert_nonempty(package)`（pass）+
+    # `assert_note("权限条数", 0)`（note 恒 pass）—— 于是三类完全不同的情形
+    # 在信封上都长成 pass：
+    #
+    #   | 输入 | aapt2 说 | 旧信封 | 真值 |
+    #   |---|---|---|---|
+    #   | 真 APK，aapt2 正常 | `package: name='…'` rc=0 | pass, 15 条权限 | pass |
+    #   | 同一 APK，aapt2 吐 1 条权限后 rc=1 | `rc=1` | **pass**, **1 条权限** | 前缀，未知 |
+    #   | termux.apk（magic `JDB2`，全 233MB 无 `PK\x03\x04`） | `failed opening zip: Invalid file.` | **partial/unknown** | 结构上不是 APK |
+    #   | 普通 zip（有 `PK\x03\x04`，无 AndroidManifest） | `could not identify format of APK.` | **partial/unknown** | 结构上不是 APK |
+    #
+    # 第二行是**最危险**的方向：rc=1 说明 aapt2 自己认为这份 dump 不完整，
+    # 而权限列表是逐行打印的 —— 读到的永远是**真值的子集**，即危险性被系统性
+    # 低估（真 15 条读成 1 条）。这与 `2f43474` 修的 dex 「ID 表被当成追加载荷」
+    # 同型：把前缀当成了完整结论。
+    #
+    # 第三、四行方向相反：`unknown`（exit 2，语义是「没验完」）把一个**已建立
+    # 的前提**（这文件不是 APK）记成了「我们不知道」，违反 AGENTS.md §0.4 第 5 条
+    # ——`assert_unknown` 与 `assert_not_applicable` 不能混用。
+    err = run.stderr or ""
+    payload["stderr_tail"] = err[-600:] if err else None
+    _PREFIX_NOTE = ("aapt2 的输出是**前缀**不是结论：权限/ABI 是逐行打印的，"
+                    "被截断时读到的永远是真值的子集（危险性被系统性低估）")
+
+    # ① 结构上不是 APK：aapt2 的两条原文，都是**已建立**的前提。
+    not_an_apk = ("failed opening zip" in err
+                  or "could not identify format of APK" in err)
+    if not_an_apk:
+        payload["applicable"] = False
+        payload["not_an_apk"] = True
+        payload["permissions_prefix"] = payload["permissions"]
+        payload["abis_prefix"] = payload["abis"]
+        # [] 在这里会被读成「已验证零权限」。置 None 让「没读」与「读到 0」分形。
+        payload["permissions"] = None
+        payload["abis"] = None
+        ev.assert_not_applicable(
+            "apk/aapt2 适用于该样本",
+            "aapt2 报「不是 APK 容器」：%s" % err.strip().splitlines()[-1][:160]
+            if err.strip() else "aapt2 rc=%s 且无 APK 结构" % run.exit_code)
+        return payload
+
+    # ② aapt2 非正常结束：拿到的是前缀，必须判 unknown（不是 fail，也不是 pass）
     if run.exit_code != 0:
-        payload["stderr_tail"] = (run.stderr or "")[-600:]
+        payload["partial_output"] = True
+        payload["permissions_prefix"] = payload["permissions"]
+        payload["abis_prefix"] = payload["abis"]
+        payload["permissions"] = None
+        payload["abis"] = None
+        ev.assert_unknown(
+            "aapt2 完整读出了 badging",
+            "aapt2 rc=%s —— 它自己认为这份 dump 不完整。%s"
+            % (run.exit_code, _PREFIX_NOTE))
+        return payload
+
+    ev.assert_nonempty(payload["package"], "aapt2 读出了包名")
+    # rc=0 时 0 条是**合法结论**（corpus 里 atm.rocketguardian_1.apk /
+    # com.alaskalinuxuser.criticalvelocity_10.apk 实测真零权限），所以这里
+    # 只是记录，不是判据 —— 真正的判据是上面两条「前缀」分支。
+    ev.assert_note("权限条数(rc=0 时 0 是合法结论)", len(payload["permissions"]))
     return payload
 
 
