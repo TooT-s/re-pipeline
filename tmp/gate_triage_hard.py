@@ -1691,6 +1691,128 @@ def g19c(F):
                 " | HEAD 旧值=2，修后=1" % calls)
 
 
+# ---------------------------------------------------------------------------
+# G20 —— goresym 的判据不能依赖「工具把路径原样写进 JSON」
+# ---------------------------------------------------------------------------
+# 这一组守的是**同一份文件的判据输入量**：同一个 APK，只改路径分隔符，
+# verdict 就从 pass/applicable=False 变成 fail/applicable=None。
+# 根因：GoReSym 把用户给的路径原样塞进 error 字段且不做 JSON 转义，
+# `C:\Users\...` 里的 `\U` 是非法 JSON 转义 → json.loads 抛错 →
+# 驱动把「JSON 被我读坏了」记成「工具没有产出可解析的 JSON」。
+# 判据读的是路径字符串，不是文件内容 —— 典型的「失败形态看起来正常」。
+
+@check("G20a", "goresym 的 verdict 不得随路径分隔符变化（同一文件，A/B 对照）")
+def g20a(F):
+    """## 为什么这条是**判据缺陷**而不是「GoReSym 的 bug」
+
+    工具把一个 invalid escape 写进 JSON 是工具的事，但**驱动方的结论**
+    发生变化才是缺陷：`applicable` 从 False（「这文件不是 Go 写的」，
+    这是关于样本的真实结论）跳成 None（「我们不知道」），verdict 从
+    pass 跳成 fail。同一字节、同一 exit_code=1。
+
+    触发条件：工具**打不开**文件时会把路径回显进错误信息。
+    实测 notepad.exe 走 "no valid pclntab found" 分支，不回显路径，
+    两种写法都 pass —— 所以这不是「所有 PE 都中招」，而是
+    「凡是让工具回显路径的输入都中招」。
+    """
+    apk = F.get("termux_apk") or ""
+    need(os.path.isfile(apk), "缺 APK 夹具")
+    fwd = apk.replace("\\", "/")
+    bwd = apk.replace("/", "\\")
+    env_a, _ = call_direct("goresym", [fwd], timeout=900)
+    env_b, _ = call_direct("goresym", [bwd], timeout=900)
+    pa, pb = payload_of(env_a), payload_of(env_b)
+    ok = env_a.get("verdict") == env_b.get("verdict")
+    return ok, ("正斜杠: verdict=%s applicable=%s exit=%s | "
+                "反斜杠: verdict=%s applicable=%s exit=%s"
+                % (env_a.get("verdict"), pa.get("applicable"), pa.get("exit_code"),
+                   env_b.get("verdict"), pb.get("applicable"), pb.get("exit_code")))
+
+
+@check("G20b", "goresym 在不可解析的文件上必须给出结果，而不是 fail/unknown（修复后）")
+def g20b(F):
+    """阳性：APK 不是 Go 产物 —— 这是**关于样本的结论**，必须能说出来。
+
+    `applicable=False` + `verdict=pass` 才是正确形态：
+      「我读了这个文件，它不是 Go 编译产物」是可得的阴性结论。
+    `fail` / `applicable=None` 是「我没读到」，对同一文件不成立。
+    """
+    apk = F.get("termux_apk") or ""
+    need(os.path.isfile(apk), "缺 APK 夹具")
+    env, _ = call_direct("goresym", [apk.replace("/", "\\")], timeout=900)
+    p = payload_of(env)
+    ok = (env.get("verdict") == "pass" and p.get("applicable") is False)
+    return ok, ("verdict=%s applicable=%s reason=%s"
+                % (env.get("verdict"), p.get("applicable"),
+                   str(p.get("reason"))[:90]))
+
+
+@check("G20c", "goresym 在真非 Go 的 PE 上不得因新增转义逻辑而误判（阴性对照）")
+def g20c(F):
+    """阴性对照：notepad.exe 走 `no valid pclntab found`，不回显路径。
+
+    这条守的是「修 G20a 不能把正常路径也改坏」。它必须仍然是
+    `pass` + `applicable=False`（真阴性结论）。
+    """
+    exe = "C:/Windows/System32/notepad.exe"
+    need(os.path.isfile(exe), "缺 notepad.exe")
+    env, _ = call_direct("goresym", [exe], timeout=900)
+    p = payload_of(env)
+    ok = (env.get("verdict") == "pass" and p.get("applicable") is False)
+    return ok, ("verdict=%s applicable=%s reason=%s"
+                % (env.get("verdict"), p.get("applicable"),
+                   str(p.get("reason"))[:80]))
+
+
+@check("G20d", "JSON 修复不得改写合法转义（纯函数级阴性对照）")
+def g20d(F):
+    r"""## 这条是 G20a 修法的单元级前提
+
+    修法是「把非法反斜杠双写」。但 `\b`/`\n`/`\t`/`\u` 是**合法**转义，
+    必须逐字节原样保留 —— 修坏它们等于把「解析失败」换成「字符串被静默污染」。
+
+    所以要验证：**修复函数对本来就合法的 JSON 必须一个字节都不改**，
+    同时对真正的非法转义必须能修。两头都要有对照。
+
+    ## 这里踩过的坑（第 10 次同形错误）
+
+    第一版的阳性用例写成普通字符串 `'{"e": "open C:\\\\Users\\\\x"}'`，
+    Python 求值后是 `C:\\Users` —— **两个**反斜杠是合法 JSON 转义，
+    `json.loads` 恒成功。于是「非法 \\U 修复后 OK」永远成立，
+    无论修不修都 PASS。阳性对照空转。
+
+    改用 `chr(92)` 显式构造字节 + `repr()` 生成字面量，不再靠数反斜杠。
+    """
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "triage_drv", os.path.join(ROOT, "ops", "triage-batch.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    fn = getattr(mod, "_repair_json_escapes", None)
+    need(callable(fn), "驱动里没有 _repair_json_escapes")
+    good = [
+        '{"a": "x\\ny\\tz"}',
+        '{"z": "\\u4e2d\\u6587"}',
+        '{"q": "quote\\"here"}',
+        '{"s": "back\\\\slash"}',
+        '{"p": "C:/forward/path"}',
+        '{"n": [1, 2, 3]}',
+    ]
+    bad = []
+    for g in good:
+        if fn(g) != g:
+            bad.append(g)
+    broken = '{"e": "open C:\\Users\\x"}'
+    fixed_ok = True
+    try:
+        json.loads(fn(broken))
+    except ValueError:
+        fixed_ok = False
+    ok = (not bad) and fixed_ok
+    return ok, ("合法 JSON 被改动 %d/%d %s | 非法转义修复后 json.loads=%s"
+                % (len(bad), len(good), (bad[:2] if bad else ""),
+                   "OK" if fixed_ok else "仍失败"))
+
 # --------------------------------------------------------------------- 主流程
 
 def main(argv):

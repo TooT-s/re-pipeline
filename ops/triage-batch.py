@@ -171,6 +171,68 @@ def _first_dir(cands):
 
 # --------------------------------------------------------------------------- JSON 抠取
 
+def _repair_json_escapes(text):
+    r"""把 JSON 里**非法**的反斜杠转义双写，其余字节一律不动。
+
+    ## 为什么需要它（2026-12-08 实测）
+
+    `GoReSym.EXE` 在打不开文件时，会把用户给的路径原样塞进 `error` 字段：
+
+        {"error": "Failed to parse file: invalid file: open C:\Users\...\base..apk: ..."}
+
+    注意这是**文件里的真实字节**：`C:\Users` 那一段是**单个**反斜杠，不是两个。
+    于是 `\U` 是非法 JSON 转义，`json.loads` 抛 `Invalid \escape`，驱动把它
+    记成「GoReSym 没有产出可解析的 JSON」—— 判据的输入量被读坏了，而结论
+    看起来完全正常（verdict=fail，一个干净的失败）。
+
+    后果是 **verdict 随路径分隔符变化**：同一个 APK，`C:/.../base..apk` 得到
+    `pass` + `applicable=False`（正确：不是 Go 产物），`C:\...\base..apk` 得到
+    `fail` + `applicable=None`（错误：谎称工具坏了）。同一份文件、同一个
+    exit_code=1，两个相反的结论。
+
+    ## 修法为什么不是 `json.loads(s, strict=False)`
+
+    `strict=False` 会**放过**非法转义，但把 `\b` 解释成退格符 —— 实测
+    `...Downloads\base..apk` 变成 `...Downloads\x08ase..apk`。那不是修好，
+    是把「解析失败」换成「字符串被静默污染」，后者更难发现。
+
+    这里只做一件事：扫一遍，凡是反斜杠后面跟的字符不构成合法 JSON 转义
+    （`"` `\\` `/` `b` `f` `n` `r` `t` `u`）的，就把那个反斜杠双写。
+    合法转义原样保留。纯字节层修复，不猜语义。
+
+    ## 诚实边界
+
+    如果工具输出的字符串里本来就有一个「合法转义字符但语义是字面路径」的
+    序列（例如路径里真有 `\t` 两个字符），本函数无法区分「作者想写字面
+    反斜杠 + t」与「作者想写制表符」—— **JSON 本身就无法区分**，任何修复都
+    只能二选一。那种情况下路径字符串会带一个制表符，但 **JSON 仍然可解析、
+    结论仍然正确**：本驱动只要 `error` 是否存在 / `applicable` 的值，不需要
+    路径逐字符正确。
+    """
+    out = []
+    i, n = 0, len(text)
+    legal = '"\\/bfnrtu'
+    while i < n:
+        c = text[i]
+        if c != "\\":
+            out.append(c)
+            i += 1
+            continue
+        nxt = text[i + 1] if i + 1 < n else ""
+        if nxt and nxt in legal:
+            # 合法转义：**成对消费**。`\\` 是两个字符组成的完整转义，
+            # 不是「一个反斜杠 + 一个待判定的反斜杠」—— 逐字符判断会把
+            # 第二个反斜杠再当成裸反斜杠双写，把合法 JSON 改坏
+            # （2026-12-08 gate G20d 抓到：`back\\slash` → `back\\\\\slash`）。
+            out.append(c)
+            out.append(nxt)
+            i += 2
+            continue
+        out.append("\\\\")
+        i += 1
+    return "".join(out)
+
+
 def json_blob(text):
     """从可能夹带噪声的 stdout 里抠出 JSON。
 
@@ -190,6 +252,17 @@ def json_blob(text):
         return json.loads(s)
     except ValueError:
         pass
+    # 严格解析失败 → 用「非法反斜杠双写」再试一次。
+    # 见 `_repair_json_escapes` 的 docstring：工具会把用户路径原样写进
+    # 错误信息，Windows 反斜杠是非法 JSON 转义，读坏了就会被误记成
+    # 「工具没有产出可解析的 JSON」。修复后仍失败才走下面的宽松扫描。
+    repaired = _repair_json_escapes(s)
+    if repaired != s:
+        try:
+            return json.loads(repaired)
+        except ValueError:
+            pass
+        s = repaired
     dec = json.JSONDecoder()
     best, best_len = None, 0
     for m in re.finditer(r"[{\[]", s):
