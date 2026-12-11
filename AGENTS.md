@@ -272,6 +272,108 @@ semble install notes (all three failures were real):
 - It needs the `semble[mcp]` extras (starlette/uvicorn/sse-starlette/mcp), else it exits
   with `MCP dependencies are not installed`.
 
+## 1A. GitHub: always `ops/gh-batch.py`, never the built-in plugins
+
+**This is not a preference, it is the only route.** `dsh-github-repo-search` is disabled
+and `dsh-free-search`'s `github` platform is removed from the profile
+(`~/.dsh/profiles/desktop/cordis.patch.yml`, `web-search-free.config.platforms`), so
+`platform_search(platform="github")` no longer answers. Do not re-enable either one to
+"just look something up".
+
+| Task | Command |
+|---|---|
+| Search repos (any size, past the 1000 cap) | `python ops/gh-batch.py crawl "<query>" --index-dir tmp/gh-idx` |
+| One page, when 100 results are genuinely enough | `python ops/gh-batch.py search "<query>" --per-page 100` |
+| Look at a query string before spending requests | `python ops/gh-batch.py plan "<query>" --pages 3` |
+| Repo metadata + README | `python ops/gh-batch.py fetch owner/name` |
+| Pull source (git, auto codeload fallback) | `python ops/gh-batch.py clone owner/name[@ref] --dest tmp/repos` |
+| Many repos at once | `python ops/gh-batch.py clone "a/one,b/two c/three@v1.2.0" --archive-only` |
+| Code / issues / commits | same verbs with `--kind code` / `issues` / `commits` |
+| Quota and token state | `python ops/gh-batch.py rate` |
+
+Always add `--envelope` when a script will read the result: it prints
+`{verdict, payload, envelope}` and `payload.stop_reason` distinguishes
+`complete` from `quota` / `secondary_limit` / `transport` / `capped` — never report a
+crawl as complete without checking it. Add `--print-rows` or `--out FILE` to see rows
+(otherwise only counts come back).
+
+Skill (read before a non-trivial run): `github-batch-search-crawl` in
+`~/.dsh/skills/github-batch-search-crawl/`.
+
+### 1A.1 Mainland-China network: assume it fails intermittently
+
+Measured on this box. The raw measurements live in the source, next to the constants
+they justify, and the full narrative is in the skill's own reference
+(`~/.dsh/skills/github-batch-search-crawl/references/gh-crawl-internals.md` —
+§4 for 403-vs-transport classification, §5 for truncation/`TransportError`, §8.2 for
+the three misleading artefacts that once made "git is broken" look like a network fact).
+Read them there rather than trusting this summary:
+
+| Fact | Where the evidence is |
+|---|---|
+| IP-level intermittent blocking, interleaved A/B table | [ops/gh_batch_lib.py:447-461](ops/gh_batch_lib.py#L447-L461) |
+| Transport retries + `per_page` degradation | [ops/gh_batch_lib.py:437-445](ops/gh_batch_lib.py#L437-L445) |
+| gzip 7.8× measurement (ok=4/断=2 → ok=6/断=0) | [ops/gh_batch_lib.py:1064-1069](ops/gh_batch_lib.py#L1064-L1069) |
+| `--archive-only` 存在的原因（TLS 层被重置） | [ops/gh-batch.py:595-604](ops/gh-batch.py#L595-L604) |
+
+Treat every rule below as a fact, not a hedge:
+
+- **`github.com`/`api.github.com` close for minutes at a time.** curl (Schannel) and
+  python urllib were refused *and* recovered together in an interleaved A/B, so this is
+  source-IP blocking, not TLS fingerprinting and not client-specific. No client setting
+  fixes it; only waiting crosses the window.
+- **`git clone` against GitHub is usable but not reliable.** After the 404 fix it was
+  12/12 clean, then hit `Failed to connect to github.com:443 after 21109 ms`. For a batch,
+  pass `--archive-only` (codeload tar.gz) — it skips git's long hang and fails fast.
+- **Big search pages truncate.** A ~555 KB `per_page=100` response aborted mid-body about
+  50 % of the time (`IncompleteRead`). The lib retries, then degrades `per_page`
+  (100 → 50 → 25) and records `truncations[].degraded_to`; a `stop_reason: transport` at
+  `per_page=25` means the window really is closed, so wait rather than retry.
+- **Do not loop on `rate` or `403`.** `payload.retry_after_ms` is the only honest wait.
+- Fetching a single file: prefer
+  `https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>` or the codeload tarball
+  over the HTML page (HTML search is 10 results/page, 4–6.8 s, and 404s past page 100).
+
+### 1A.2 Answers the CLI can lie about (cold audit 2026-12-11, all five fixed)
+
+A cold read-only audit (`RUN-20261211T090142Z-e6f29e`) found five ways `gh-batch.py`
+reported something it had not actually established. Each was verified independently
+before fixing, and each now has a gate assertion **plus** a mutant that fails the gate
+when the fix is reverted. Do not "simplify" any of these back:
+
+- **`Authorization` is stripped on cross-origin redirect** by `_CrossHostAuthStrip`,
+  which compares the `(scheme, hostname, port)` triple. stdlib copies headers put in
+  `headers[...]` onto the 302 target, so the token used to reach any host the redirect
+  named. Compare the **triple**: comparing only `hostname` lets `127.0.0.1:10395 →
+  :10396` through (measured). The token stays in `headers[...]`, not
+  `add_unredirected_header` — the latter is not copied on *any* redirect, including a
+  same-origin missing-slash 301, which turns a leak into a silent 404 on private repos.
+- **One outbound seam: `open_request(req, timeout=)`.** Every HTTP call goes through it
+  (`_opener()` + `build_opener`, never `install_opener`). Patching `urlopen` in a test
+  cannot see redirect behaviour — that is exactly how the leak survived 356 checks.
+  Assert on the seam or on a real two-port local server, never on a `urlopen` stub.
+- **`incomplete_results` is never silently dropped.** GitHub flags a search response as
+  partial; `search` and `crawl` both fold it into `stop_reason="incomplete"`. Fold it
+  **before** the payload dict is built, or the report still says `complete`.
+- **`--ref` is honoured by `fetch` and `clone`**, and `clone` writes it back into the
+  repo spec (`sp["ref"] = ref`) so the git path and the codeload fallback pull the same
+  snapshot. Verified end-to-end: `clone ... --ref v14.0.0` lands `package.json`
+  `version = 14.0.0`.
+- **`stop_reason` is derived from structured fields, never from message substrings.**
+  `QuotaStop` carries `action`/`status` and exposes `is_rate_limit` and `stop_reason`
+  (`quota` / `secondary_limit` / `upstream` / `invalid` / `notfound` / `fail`). The old
+  `"限流" in str(exc)` guess was wrong in all three directions tested — a 5xx storm
+  reported as rate limiting, and real throttling reported as invalid.
+- `_TERMINAL_STOPS` is the only interrupt set in `bisect_crawl`; adding a new
+  `stop_reason` value without adding it there makes a crawl spin through every
+  remaining window after a fatal error.
+
+Reproduce the whole thing with `python tmp/gate_gh_batch.py` (currently **PASS 422 /
+FAIL 0**) and `python tmp/mut/run_mutants2.py` (every mutant must be KILLED). A mutant
+that keeps surviving is not a gap in the suite — the last one turned out to be dead
+code (`unredirected_hdrs.pop`, unreachable because stdlib never copies that dict
+across a redirect); find out which it is before adding assertions.
+
 ## 2. Index inventory & how to search it
 
 Indexed per-folder on 2026-11-17, one index per folder (`<prefix>-*`). When calling
