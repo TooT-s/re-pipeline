@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""按顺序跑所有 gate，记 rc + 结论分类，输出汇总表。不修改任何被测文件。
+
+2026-12-12 修：原实现只看 rc，于是两类假绿被当成通过：
+  1) **全段 SKIP** —— `gate_yara_rules.py` 曾在样本不在场时打印
+     `PASS  (4 skipped)` 并 exit 0。rc=0 但**一条判据都没执行**，
+     而它的自检变异体因此"未被杀"。判据的价值上限 = 阳性验证强度，
+     SKIP 掉的判据强度是 0，不能算绿。
+  2) **汇总行被 tail 截断** —— 只看最后 12 行里第一个含 PASS/FAIL 的字串，
+     有些 gate 的总结在更上面，抓到的是某一段的 PASS。
+现在：完整输出里数 PASS/FAIL/SKIP 令牌，并单独识别汇总行；
+      新增状态列 GREEN / RED / SKIP-ONLY / TIMEOUT / CRASH。
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOG = os.path.join(ROOT, "tmp", "gate_logs")
+os.makedirs(LOG, exist_ok=True)
+PY = sys.executable
+
+# 解释器不是「随便哪个 python 都行」：`gate_cached_builduc.py` 与
+# `gate_hunt_hit_criteria.py` 都 import `ops/uc_batch_lib.py` → `from unicorn
+# import ...`，而 **只有 D:/python.exe 装了 unicorn 2.1.4 + capstone 5.0.7**。
+# 用 sys.executable（3.10 / 3.13 都可能）跑，它们必然
+# `ModuleNotFoundError: No module named 'unicorn'` → rc=1 → RED，
+# 而真相是「解释器选错」，不是 gate 失败。2026-12-13 实测。
+# 这两个 gate 在 GATE_PY 里单独指定，其余仍用 sys.executable。
+GATE_PY = {
+    "cached_builduc": r"D:/python.exe",
+    "hunt_hit_criteria": r"D:/python.exe",
+    # sweep_json 的 PY = sys.executable，它用**调用自己的解释器**去跑
+    # ops/uc-batch.py 的子进程；而 uc_batch_lib 需要 unicorn，只有
+    # D:/python.exe 有。用 sys.executable 调它 → 每个 case 都是
+    # {"__error__":"ModuleNotFoundError: No module named 'unicorn'"} → 6/6 DIFF。
+    # 2026-12-13 实测：这个 gate 的「失败」有两次都是解释器选错，不是被测对象错。
+    "sweep_json": r"D:/python.exe",
+}
+
+# 需要**命令行参数**的 gate。裸跑会走 default 分支并崩（sweep_json 的
+# `with open(arg)` 在 arg=None 时 TypeError；它的 docstring 要求
+# `diff <base.json>`）。2026-12-13 全量跑批里它就是这样报 CRASH 的 ——
+# 那是调用方式错，不是被测对象错。
+#
+# 基线 tmp/sweep_base.json 已于 2026-12-13 重设（旧版存为
+# tmp/sweep_base_20261205.json）。旧基线是 2026-12-05 的，早于两次**有意的**
+# 判据改进，因此永远对不上：
+#   1. `_sturb_score`（commit 533cd01）：命中从「strs 非空」改为「得分 >= 3」。
+#      旧基线里那 5 条 hit（r28c / mq8, / #Ik^ / *IHa / 8SWC）在新判据下
+#      **全部得 0 分** —— 它们是模拟中从加密块捡出的噪声，不是明文。
+#   2. on_write 区间合并：逐字节 strb 拼出的明文这才收得到，sweep 的
+#      hit_rows 因此从 [] 变成 7 条（libSmartPlayer.so|--budget 40）。
+# 两处都是改进，不是回归。重设基线后 6/6 MATCH，且**两次运行完全一致**
+# （unicorn 确定性）—— 这正说明新基线捕获的是真实状态而非抖动。
+GATE_ARGS = {
+    "sweep_json": ["diff", "tmp/sweep_base.json"],
+}
+
+# 顺序：轻 -> 重
+ORDER = """
+decode_selfcheck de4dot_selfcheck note_run_selfcheck proc_tree_selfcheck
+re_discover_selfcheck sturb_verdict_selfcheck yara_selfcheck caps_contract
+backend_collision apk_collision
+decode_parity magic_kind reloc_stats diff_sig aggregator_bytes callees_caps
+caps_nonpaged caps_rest caps_xref_family filter_total funcs_coverage
+funcs_pdata_audit limit_effective mlil_truth xrefs_limit timeout_evidence
+sweep_json capa_rules_shape capa_selfcheck yara_rules
+de4dot_argv taplmatch bn_readside_limit ghidra_readside_caps jadx_caps
+decode envelope_semantics envelope_mutations dex_legal
+coverage_denominator proc_tree note_run re_discover sturb_score sturb_verdict
+sturb_corpus_verdict sturb_golden sturb_equiv sturb_full
+ghidra_hard heavy_timeout shell_apk triage_hard jeb_disasm
+""".split()
+
+# 2026-12-13 补登：盘上一直有、ORDER 里一直没有的三个 gate。
+# 每一个都先手工跑通并记下结论再登记 —— 往列表里加个名字不等于覆盖，
+# 前两次尝试就是被解释器坑了：它们 import `ops/uc_batch_lib.py` →
+# `from unicorn import ...`，只有 D:/python.exe 有 unicorn，
+# 用 sys.executable 跑必然 ModuleNotFoundError → rc=1 → 假 RED。
+ORDER += [
+    "cached_builduc",      # D:/python.exe；对照 20/20 一致
+    "hunt_hit_criteria",   # D:/python.exe；13 passed 0 failed
+    "gh_batch",            # PASS 422 / FAIL 0
+    "aggregator_collision",  # cli_call 通道 == 直跑 argv 通道（11 后端）
+]
+
+# `gate_sturb_full.py --selfcheck`：2026-12-13 新加。
+#
+# 这个 gate 原来拿 `json.dumps(a) == json.dumps(b)` 比整份快照，把「核心结论
+# 回归」与「判据改进新增了观测字段」压成同一个 DIFF —— 于是它从 commit a34c7ff
+# 之后**永远红**，而且没有任何方式证明它还能抓到回归。
+#
+# 第一次修完做变异测试时踩了个坑，值得单独写下来：我把变异写进
+# `tmp/sturb_*.json` 再跑 gate，M3/M4 都没被抓到 —— 因为 gate 自己会先重跑驱动
+# **覆写**那两个文件，变异在比较之前就没了。判据的变异体测不到判据，等于没测。
+#
+# 所以把取数与比对拆成 `compare(ref, cur)` 纯函数，另开 `--selfcheck`
+# 直接喂合成快照（不跑 jadx/uc、不碰磁盘）。四个变异体必须全被杀：
+# 核心字段改值 / found 多一条 / 塞未登记新字段 / cur 缺核心字段。
+#
+# runner 的路径模型是 `tmp/gate_<name>.py`，所以这里要的是一个独立入口
+# `tmp/gate_sturb_full_selfcheck.py`（转发到 `--selfcheck`），
+# 而不是给 `sturb_full` 加 args —— 后者会让真正的比对段在列表里消失。
+ORDER += ["sturb_full_selfcheck"]
+
+# 2026-12-13：五路 CLI 碰撞（ida / idalib / bn / ghidra / jeb / jadx）。
+#
+# 为什么不是给 `backend_collision` / `apk_collision` 加参数：那两条是**按输入族**
+# 切的，各管一摊，合起来恰好漏掉「某一路在自己做不了的输入上承认做不到」。
+# 实测 `cli-ida classes` 在 APK 上 `ok=False verdict=fail` —— 不适用被报成失败，
+# 而只比数字的 gate 永远看不见它（它没有数字，会被 SKIP）。
+#
+# 判据是真值对齐，不是两家互比：
+#   ELF: ida==idalib 逐位、ida.plt==ghidra.plt、bn==ida−extern、残差按段可解释
+#   APK: jeb class_count == androguard dex class_defs（独立实现，见 §0.6 教训）
+# 真值快照 tmp/_truth_apk_class_defs.json 由 androguard 4.1.4 冻结。
+ORDER += ["five_way_collision"]
+
+# 2026-12-13：AGENTS.md §0.6 记录的那条门禁一直没有入库 —— 它是 61 个 gate 里
+# 唯一一个「写完、跑绿、却没被 runner 调用」的。没入库的 gate 等于不存在的 gate：
+# 它不会在回归里红，也就不会阻止任何人把 §0.6 的修复改回去。
+#
+# 它堵的是跨家族缝隙：`backend_collision` 只比 .so 侧、`apk_collision` 只比 APK 侧，
+# 于是「native 前端被喂进 zip 容器」两边都不管。实测 cli-bn 把 APK 当裸二进制猜成
+# x86，报 488 个函数 / 24575 条字符串而信封仍是 verdict=pass。修后 bn 标
+# container={"kind":"archive"} + assert_not_applicable。
+ORDER += ["format_family_collision"]
+
+seen, todo = set(), []
+missing = []
+for g in ORDER:
+    if g in seen:
+        continue
+    seen.add(g)
+    p = os.path.join(ROOT, "tmp", "gate_%s.py" % g)
+    if os.path.isfile(p):
+        todo.append((g, p))
+    else:
+        missing.append(g)
+
+if missing:
+    print("ORDER 里列了但文件不存在（不参与本轮）：%s\n" % missing, flush=True)
+
+
+# ── 结论分类 ────────────────────────────────────────────────────────────────
+# 为什么不能只看 rc、也不能数全文的 PASS/FAIL 令牌：
+#
+#   * 只看 rc 会把 `PASS (4 skipped)` 当绿 —— 一条判据都没执行。
+#   * 数全文 FAIL 令牌会把 **自检** 打成红：自检的输出来自「故意退化成旧形态
+#     的变异副本」，副本里那几行 FAIL 是被期望的，原文以 6 个空格缩进引用。
+#     2026-12-12 实测 `gate_de4dot_selfcheck.py` rc=0，末尾明写
+#     「PASS  三个变异全部符合预期」，而全文里有 3 行缩进的 `FAIL` ——
+#     按令牌计数就误报 RED。
+#
+# 所以按**从强到弱**判，并且默认方向永远是 RED（不确定不算绿）：
+#   R1 自检明确说自己没抓到（未被杀 / 未被正确处理 / -> **不符**）   → RED
+#   R2 出现 `PASS n ... FAIL m` 汇总行                                  → 用数字
+#   R3 出现 `GATE n = PASS|FAIL|SKIP`                                   → 取最后一个
+#   R4 出现 `自检通过 / 全部符合预期 / 全部通过 / 三(个)?变异(体)?(全部|均)`
+#      这类正面结语（且没有 R1 命中）                                    → GREEN
+#   R5 第一列（不缩进）最后一个含判定词的行                             → 按词判
+#   R6 一条判定都没有                                                    → RED
+def classify(rc, out):
+    """返回 (status, verdict_line)。status ∈ GREEN/RED/SKIP-ONLY/TIMEOUT/CRASH。"""
+    lines = [l.rstrip() for l in out.splitlines()]
+    col0 = [l.strip() for l in lines if l and not l[0].isspace()]
+
+    def last(pat, seq):
+        hit = None
+        for s in seq:
+            if pat.search(s):
+                hit = s
+        return hit
+
+    if rc == "TIMEOUT":
+        return "TIMEOUT", "超时（2400s）"
+
+    # R1：自检自陈没抓到变异
+    bad_self = last(re.compile(r"未被杀|未被正确处理|未被捕获|不够格|\*\*不符\*\*"),
+                    lines)
+    if bad_self:
+        return "RED", bad_self[:110]
+
+    # R2：带数字的汇总行
+    # 三种已被实测使用的形态都要认（少认一种就是一次假 RED）：
+    #   "PASS 28  FAIL 0  SKIP 3"          gate_magic_kind.py
+    #   "11 passed, 0 failed, 2 skipped"   gate_caps_nonpaged.py
+    #   "11/11 passed, 0 failed"           gate_caps_rest.py
+    m = None
+    for s in col0:
+        mm = re.search(r"PASS\s*[:=]?\s*(\d+).*?FAIL\s*[:=]?\s*(\d+)", s) or \
+             re.search(r"(\d+)(?:/\s*\d+)?\s+passed\s*[,;]?\s*"
+                       r"(\d+)\s+failed", s)
+        if mm:
+            m = (s, int(mm.group(1)), int(mm.group(2)))
+    if m:
+        s, np_, nf = m
+        if rc not in (0, "0"):
+            return "RED", "%s (rc=%s)" % (s[:96], rc)
+        if nf > 0:
+            return "RED", s[:110]
+        if np_ == 0:
+            return "SKIP-ONLY", s[:110]
+        return "GREEN", s[:110]
+
+    # R3：GATE n = X
+    g = last(re.compile(r"GATE\s*\d*\s*=\s*(PASS|FAIL|SKIP)"), col0)
+    if g:
+        if "FAIL" in g:
+            return "RED", g[:110]
+        if "SKIP" in g:
+            return "SKIP-ONLY", g[:110]
+        return ("GREEN" if rc in (0, "0") else "RED"), g[:110]
+
+    # R4：正面结语
+    good = last(re.compile(r"自检通过|全部符合预期|全部正确|全部通过|"
+                           r"三(个|项)?变异(体)?(全部|均)|四段判据都能抓到|"
+                           r"四项全部通过|全部 GREEN"), lines)
+    if good and rc in (0, "0"):
+        return "GREEN", good[:110]
+
+    # R5：第一列最后一个判定行
+    v = last(re.compile(r"PASS|FAIL|SKIP|通过|失败"), col0)
+    if v:
+        if "FAIL" in v or "失败" in v:
+            return "RED", v[:110]
+        if "SKIP" in v and "PASS" not in v:
+            return "SKIP-ONLY", v[:110]
+        if "PASS" in v or "通过" in v:
+            return ("GREEN" if rc in (0, "0") else "RED"), v[:110]
+
+    # R6：什么都没判出来 —— 不算绿
+    return "CRASH", "没有可判定的结论行（rc=%s）" % rc
+
+
+rows = []
+for name, path in todo:
+    t0 = time.time()
+    try:
+        r = subprocess.run([GATE_PY.get(name, PY), path]
+                           + GATE_ARGS.get(name, []),
+                           capture_output=True,
+                           text=True,
+                           encoding="utf-8", errors="replace",
+                           env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+                           cwd=ROOT, timeout=2400)
+        rc, out = r.returncode, (r.stdout or "") + (r.stderr or "")
+    except subprocess.TimeoutExpired as e:
+        rc = "TIMEOUT"
+        eo = e.stdout or ""
+        if isinstance(eo, bytes):
+            eo = eo.decode("utf-8", "replace")
+        out = eo
+    dt = time.time() - t0
+    with open(os.path.join(LOG, "g_%s.log" % name), "w", encoding="utf-8") as f:
+        f.write(out)
+    status, verdict = classify(rc, out)
+    rows.append((name, rc, dt, status, verdict))
+    print("%-26s rc=%-8s %6.1fs  %-9s %s" % (name, rc, dt, status, verdict),
+          flush=True)
+
+print("\n" + "=" * 110, flush=True)
+print("%-26s %-8s %8s  %-9s %s" % ("GATE", "rc", "sec", "STATUS", "tail"),
+      flush=True)
+for n, rc, dt, st, v in rows:
+    print("%-26s %-8s %8.1f  %-9s %s" % (n, rc, dt, st, v), flush=True)
+
+bad = [r for r in rows if r[3] != "GREEN"]
+green = len(rows) - len(bad)
+print("\n跑完 %d 个：GREEN %d / 非绿 %d" % (len(rows), green, len(bad)), flush=True)
+if bad:
+    print("非绿清单：", flush=True)
+    for n, rc, dt, st, v in bad:
+        print("  %-26s %-9s %s" % (n, st, v), flush=True)
+    sys.exit(1)
+print("全部 GREEN", flush=True)
