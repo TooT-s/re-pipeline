@@ -442,7 +442,7 @@ DSH 上的实际形态与各自 README 描述并不一致。先看表，再决�
 | 手段 | `compress` / `decompress` / `search_context` / `acp_status`（分层摘要，可逆） | `ctx_execute` / `ctx_batch` / `ctx_index` / `ctx_search` / `ctx_resume` / `ctx_stats` / `ctx_doctor` / `ctx_upgrade` / `ctx_purge` |
 | 恢复 | `decompress`（逐档还原原文）、`search_context`（关键词定位块） | `ctx_search`（全文在本地索引）、`ctx_resume`（跨轮状态） |
 | 代价 | fold 让折叠点之后的前缀缓存失效：当轮**一次性重付** ΔC₁，之后每轮按缩短后的历史计费 | **原始输出**不进上下文（stdout 答案仍进）；且执行路径不在 DSH 权限预设内（§4） |
-| 落盘 | `~/.local/share/billion-context/sessions/index.db` —— 实测 1.06 GiB / 826 sessions / 219 037 messages / 1 279 blocks（**2026-12-12 21:54 采样；此库随会话在线增长，几分钟内就会变，别把数字当恒定值**；同目录旁 `~/.local/state/billion-context/` 只有 `bili.log`） | `~/.context-mode` —— 实测 391 MB / 883 sources / 41 994 chunks（`projects/4e84af6e4a6e3c66/context.db`） |
+| 落盘 | `~/.local/share/billion-context/sessions/index.db` —— 实测 1.07 GiB / 836 sessions / 219 915 messages / 1 303 blocks（**2026-12-12 22:23 采样；此库随会话在线增长，几十秒内就会变，别把数字当恒定值**；同目录旁 `~/.local/state/billion-context/` 只有 `bili.log`） | `~/.context-mode/projects/<id>/context.db` —— 实测 391 MB / 883 sources / 41 994 chunks |
 
 **bili 的代价是前缀重付，原文在它自己的 dist 里。**
 `dist/chunks/bili-GMQIBOHH.js:263`："Every compress call invalidates the upstream prefix cache
@@ -528,12 +528,34 @@ D11 显示它跑在 Git Bash（`D:\Git\bin\bash.exe`）。`ctx_*` 的收益完�
 它们必须走 `ops_bash` / `pwsh` / DSH terminal session，否则 DSH 的策略根本没有机会生效。
 
 而且这三条通道**不是同一个 shell**（2026-12-12 实测）：`ctx_execute` 里 `jq` 缺失、`rg`
-落在 `/c/Tools`。更要紧的是两处会**静默产生错误结果**的缺陷只出现在 `ctx_execute`
-（Git Bash）这一侧：`--flag=value` 的**值**被改写（`--out=/etc/y` → `--out=D:/Git/etc/y`）、
-`awk` 程序文本被破坏（`awk '/x/{print "yes"}'` → 语法错误）。而**位置操作数**的
-`/etc/passwd` 两边都会被改写到各自的虚拟根（Git → `D:/Git/etc/passwd`，
-niubash → `…\winuxcmd\etc\passwd`），这一项不算差异。同一句命令两边结果可以不同，
-所以不要拿 `ctx_execute` 的输出当作 `ops_bash` 的事实。
+落在 `/c/Tools`；它的工作目录是 `~/.dsh/profiles/desktop`，**不是** workspace（要用绝对路径
+或先 `cd`）。`ctx_execute` 的上一层确实起在 `cmd.exe` 之上，但它实际交给命令的是**Git Bash
+5.3.15**（`$0=/usr/bin/bash`，`MSYSTEM=MINGW64`），所以下面这些路径规则说的是 Git Bash。
+
+**静默改写的准确归属**（2026-12-12 五次对照，别再把两件事并成一条）：
+
+| 行为 | niubash（`ops_bash`） | Git Bash（`ctx_execute`） |
+|---|---|---|
+| 位置操作数 `/etc/passwd` | `…\winuxcmd\etc\passwd` | `D:/Git/etc/passwd` |
+| `--flag=value` 的值 | **不改写** | **改写**（`--out=/etc/y`→`--out=D:/Git/etc/y`） |
+| 程序文本 `awk '/x/{…}'`（用**MSYS gawk**） | 正常 | **正常** |
+| 程序文本（用 **winuxcmd 原生 `awk.exe`**） | 正常 | `/x/`→`X:/` → `syntax error` |
+
+关键区分：**`awk` 被破坏不是 Git Bash 本身的问题，而是「MSYS 的 argv 转换」撞上「winuxcmd
+原生 exe」时的跨工具链错误。** 触发条件只有一个：**在 Git Bash 里 exec 到 winuxcmd 的
+`awk.exe`**（`~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/usr/bin/awk.exe`），
+它把 `'/x/{…}'` 当路径改写成 `X:/{…}` → `syntax error`。所以判据是**解析到哪个 awk**，不是
+「在哪个 shell 里」：2026-12-12 22:22 复测，`ctx_execute` 的 `command -v awk` 就是
+`/usr/bin/awk`（`PATH` 首段是 `/mingw64/bin:/usr/bin`），默认探针 `awk '/x/{…}'` 连跑三次
+全 `OK_default`——之前那次崩，是 PATH 里 winuxcmd 排在前面，不是默认行为。三种修法都验证过：
+改用 `/usr/bin/awk`、`MSYS2_ARG_CONV_EXCL='*'`（→ `OK_excl`）、`bash -lc`（→ `/usr/bin/awk`）。
+niubash 自己的 `awk.exe` 由 niubash 直接 exec，不经过 MSYS 转换，所以不受影响；反过来，
+**在 `ops_bash` 里显式调 Git Bash 的 `bash.exe` 再跑 awk 才会崩**——这就是 §5 那条「别嵌套」的
+具体代价之一。
+
+`--flag=value` 那一行归属没有疑问（四组对照：`ops_bash` 直跑未改写；`ctx_execute`、以及
+`ops_bash` 里再套 `bash.exe` 被改写）。同一句命令两边结果可以不同，所以不要拿
+`ctx_execute` 的输出当作 `ops_bash` 的事实。
 
 Trigger——命中任意一条就**先砍量**（`| wc -l`、`| head`、`Select-Object -First N`）；纯只读、
 且输出本身就是负担时，才交给 `ctx_execute`：
@@ -586,17 +608,18 @@ Rules of thumb:
 
 ## 5. Shell habits: `ops_bash` is the default; `pwsh` for Windows-native semantics
 
-实测 2026-12-12（本机，从 `ops_bash` 入口内部计时，n=8）。**`ops_bash` 已经不是 Git Bash**：
-它的引擎是 dsh-ops 的 niubash（`niu.exe`，BASH 5.3.20，winuxcmd 工具链），所以下面这条
-整体结论与 2026-11-20 那版相反：
+实测 2026-12-12（本机，从 `ops_bash` 入口内部计时，n=8×3 轮，**报范围不报点值**）。
+**`ops_bash` 已经不是 Git Bash**：它的引擎是 dsh-ops 的 niubash（`niu.exe`，BASH 5.3.20，
+winuxcmd 工具链），所以下面这条整体结论与 2026-11-20 那版相反：
 
-| 路径 | 每次 |
+| 路径 | 每次（三轮区间） |
 |---|---|
-| `git` **直接**在 `ops_bash` 里跑 | **54 ms** |
-| 同一条命令再套一层 `bash -lc` | 306 ms |
-| 同一条命令改用 `pwsh -NoProfile -NonInteractive -Command` | 550 ms |
-| `ls \| wc -l` 在 `ops_bash` 里（进程内管道） | 129 ms |
-| 同一个管道套一层 `bash -c` | 154 ms |
+| `git` **直接**在 `ops_bash` 里跑 | **32–93 ms** |
+| 同一条命令再套一层 `bash -lc` | 131–306 ms（≈4–5x） |
+| 同一条命令改用 `pwsh -NoProfile -NonInteractive -Command` | 329–550 ms（≈10x） |
+
+区间不是误差，是真实抖动（同一脚本连跑三轮：native `32/65/40`、`bash -lc` `134/131/213`、
+pwsh `341/360/329`）。**要引用就报量级和比例，别抄绝对毫秒。**
 
 结论：**不要为了"用 bash"再嵌一层 bash，也不要为了跑 `git`/`node`/`python` 去换 pwsh。**
 在 `ops_bash` 里直接写命令就是最快的路径；`pwsh` 只留给真正的 Windows 原生语义
@@ -604,9 +627,10 @@ Rules of thumb:
 
 - **默认 `ops_bash`**：workspace 内的 shell 活（git / node / python / xerj / jadx / jeb /
   管道 / 循环 / heredoc）都在这里直接写。它的 POSIX 语义比 Git Bash 严格更好：
-  36/39 探针通过，且**不会**改写 `--flag=value` 的值、不会破坏 `awk` 程序文本
+  36/39 探针通过，且**不会**改写 `--flag=value` 的值
   （见 [reports/shell-engine-comparison.md](reports/shell-engine-comparison.md) §2.1–2.2）。
-  这些正是 Git Bash 会**静默产生错误结果**的地方，而 `ctx_execute` 用的就是 Git Bash。
+  `awk` 程序文本的差异见 §4 那张表——**那是跨工具链的 exec 差异，不是 shell 差异**，
+  别简化成「niubash 的 awk 更好」。
 - **niubash 的路径改写比 MSYS 窄，但不是没有**（2026-12-12 实测同一条命令跑两边）：
   `python -c ... /etc/passwd --out=/etc/y --path=/a/b` →
   - `ops_bash`（niubash）：`…\winuxcmd\etc\passwd`、`--out=/etc/y`（**未改写**）、`--path=/a/b`（未改写）
@@ -617,12 +641,15 @@ Rules of thumb:
   niubash 的 `/usr`、`/etc`、`/opt`、`/var` 是**它自己的**虚拟根（映射到
   `~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/`），不是 Git 的。要真实盘符
   就用 `/c`、`/d`。
-- **`/proc` 不存在，而 `test -e /proc/self/cmdline` 会骗你**（2026-12-12 复测两次）：
-  `ls -d /proc` → `No such file or directory`；`cat /proc/self/cmdline` →
-  `niu: line 1: cat: /proc/self/cmdline: No such file or directory`；但
-  `test -e /proc/self/cmdline` 返回**真**——这是假阳性。2026-12-05 那版报告写的"不存在"
-  是对的；之前据此写下的"依赖 `/proc/self/*` 的脚本可用"已作废。判存在性要看
-  `ls`/`cat`/`stat` 的实际返回值，不要只看 `test -e`（`[ -f ]` 同理）。
+- **`/proc` 两边答案相反，且 `test -e` 会骗你**（2026-12-12 各复测两次）。
+  niubash（`ops_bash`）：`ls -d /proc` → `No such file or directory`；
+  `cat /proc/self/cmdline` → `niu: line 1: cat: /proc/self/cmdline: No such file or directory`；
+  但 `test -e /proc/self/cmdline` 返回**真**——假阳性。Git Bash（`ctx_execute`）里反过来：
+  `ls -d /proc` 成功、`wc -l < /proc/self/status` → 17，**而原生 `python` 的
+  `os.path.isdir('/proc')` → `False`**——MSYS 的 `/proc` 只对 MSYS 编译的程序可见。
+  两处都是同一条规律（虚拟根只对本工具链生效），**别交叉引用结论**。
+  判存在性要看 `ls`/`cat`/`stat` 的实际返回值，不要只看 `test -e`（`[ -f ]` 同理）；
+  2026-12-05 那版报告写的"不存在"仍然成立。
 - **`jq` 在 `ops_bash` 里不在 PATH**（`command -v jq` → 空），`bash -lc` 才把 `D:\jq`
   带进来。`rg` 同理落在 niubash 自己的 `winuxcmd/usr/bin/`。需要它们时用绝对路径或
   `bash -lc`，不要假设 PATH 与 Git Bash 一致。
@@ -632,8 +659,8 @@ Rules of thumb:
   在**启动 DSH 的环境**里设 `LC_CTYPE=C.UTF-8`（不是 `LC_ALL=C`），一行即可。
   在那之前，任何 CJK 长度/截断计算都不要用 `${#v}` / `${v:0:n}`，用 python。
 - **别在 `ops_bash` 里再套一层 Git Bash**：显式调用 `bash.exe` 会把 Git Bash 那套
-  argv 改写（含 `--flag=value` 的值）重新引入，且慢 250 ms（见上表）。要用就写明是
-  哪一层，别假设两层规则相同。
+  argv 改写（含 `--flag=value` 的值）重新引入，还要多付一次解释器启动（量级见上表）。
+  要用就写明是哪一层，别假设两层规则相同。
 - **Non-ASCII output needs an explicit encoding.** `cmd` echo round-trips, but native
   Python printing Chinese through a pipe mojibakes — identically under both shells —
   until `PYTHONIOENCODING=utf-8` is set. Route non-ASCII output through that env var or a
