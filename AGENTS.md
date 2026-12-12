@@ -222,7 +222,7 @@ Two local engines are mounted. Pick **one** per question — the router beats as
 | What fields exist in an index | `xerj_map` | guessing column names |
 | Memory across sessions | `xerj_memory_store` / `xerj_memory_recall` | re-reading everything |
 | Exact literal / regex, or the file is already open | `grep` tool, then `read` | another search engine |
-| More than ~20 lines of output | `ctx_execute` (§4) | dumping the raw result |
+| More than ~20 lines of output | 先 `\| wc -l` / `\| head`；只读才 `ctx_execute`（§4） | 把原始结果整段倒出来 |
 
 Rules of thumb:
 
@@ -429,12 +429,114 @@ Re-running the same command re-indexes only changed files (incremental).
   `node C:\Users\20484\AppData\Roaming\npm\node_modules\context-mode\cli.mjs server --agent codex`.
   Per-project index DB lives in `~/.context-mode`.
 
-## 4. Bulky output: context-mode first, raw dumps last
+## 3B. 两层上下文工具：billion-context 管历史，context-mode 管输出
 
-The `ctx_*` tools exist so a 500-line log never becomes 500 lines of context. Treat
-this as a default, not an option.
+这一节存在的原因：两个插件看起来都能「处理大输出」，于是模型很容易把 `ctx_execute`
+当成 `ops_bash` 的替代，或者对同一份内容先压缩再折叠。它们管的是**不同层**，而且
+DSH 上的实际形态与各自 README 描述并不一致。先看表，再决定用哪个。
 
-Trigger — any one of these means "use `ctx_execute`, do not dump":
+| | **billion-context 0.1.219** | **context-mode 2.2.14** |
+|---|---|---|
+| 压缩对象 | 模型请求里的**对话历史**：已经进上下文的消息与工具结果 | **还没产生**的命令输出 |
+| 时机 | 事后——内容已消耗 → 折叠成摘要 | 事前——子进程里算完，只回一行答案 |
+| 手段 | `compress` / `decompress` / `search_context` / `acp_status`（分层摘要，可逆） | `ctx_execute` / `ctx_batch` / `ctx_index` / `ctx_search` / `ctx_resume` / `ctx_stats` / `ctx_doctor` / `ctx_upgrade` / `ctx_purge` |
+| 恢复 | `decompress`（逐档还原原文）、`search_context`（关键词定位块） | `ctx_search`（全文在本地索引）、`ctx_resume`（跨轮状态） |
+| 代价 | fold 让折叠点之后的前缀缓存失效：当轮**一次性重付** ΔC₁，之后每轮按缩短后的历史计费 | **原始输出**不进上下文（stdout 答案仍进）；且执行路径不在 DSH 权限预设内（§4） |
+| 落盘 | `~/.local/share/billion-context/sessions/index.db` —— 实测 1.06 GiB / 826 sessions / 219 037 messages / 1 279 blocks（**2026-12-12 21:54 采样；此库随会话在线增长，几分钟内就会变，别把数字当恒定值**；同目录旁 `~/.local/state/billion-context/` 只有 `bili.log`） | `~/.context-mode` —— 实测 391 MB / 883 sources / 41 994 chunks（`projects/4e84af6e4a6e3c66/context.db`） |
+
+**bili 的代价是前缀重付，原文在它自己的 dist 里。**
+`dist/chunks/bili-GMQIBOHH.js:263`："Every compress call invalidates the upstream prefix cache
+from the fold point on, so every later turn re-pays the history after that point"。所以 fold 是
+**一次性买断 + 之后按更短的前缀重付**：折完当轮要把折叠点之后的整段前缀重写一遍，之后每轮
+才按缩短后的长度计费。判据不是"有没有重付"，而是这次重付能不能在**剩下的轮数**里摊平（`n*`）。
+
+**DSH 上 bili 是宿主压缩器的替代品，不是补充。** patch 把 `compaction-basic` 顶层置 `auto: false`、
+`command-compact` 置 `disabled: true`
+（`~/.dsh/profiles/desktop/node_modules/billion-context/dsh.bundle.patch.yml:26-39`，恢复办法写在
+`:29-37` 的注释里），并用 `biliBasicCompactionPolicy` 注入
+`preset-standard|preset-ptc|preset-minimal|preset-cordis` **四个** preset。**本机实际跑的是
+`preset-unified`**（`~/.dsh/profiles/desktop/cordis.patch.yml:603`），不在注入名单里 —— 它的嵌套
+`compaction-basic` / `command-compact` / `tool-result-pruner`（同文件 `:682`、`:757`、`:758-763`）
+原文都活着，靠运行期 overlay（`registerCompactionDisable`，`dist/chunks/bili-NO2DZWOB.js`）关掉。
+所以「宿主自动压缩确实关着」成立，「每个 Web preset 都被注入」不成立。
+
+**截断有两个不同来源，都不能当"例行守卫"来指望：**
+
+- bili 的 `guardrails.maxOutputBytes`（默认 50 000）与 `guardrails.repetition` **只管 pi/omp 插件**
+  （`~/.dsh/profiles/desktop/node_modules/billion-context/docs/configuration.zh-CN.md:203-204` 原文带
+  此限定），DSH 车道上没有这一层。
+- **DSH 自带 spill 层**：`maxInlineTokens: 12500`，超限时保留头尾、把完整结果落成 `dsh-spill-*` 文件
+  并回一个指针（本会话见过 `(Omitted … Full result stored at: …)`）。所以「大输出原样进上下文」
+  是错的——它已被 DSH 截过，只是保留了可回读的指针。
+- bili 的 `compress.emergencyThresholdPercent`（默认 `"95%"`，必须 ≥ `maxContextLimit` 75%）属
+  **代理内核**：≥75% 每轮注入 nudge（`maxContextLimit` **不是硬上限**，`configuration.zh-CN.md:1468`）；
+  ≥95% 强制 nudge **并对那条超大工具输出**做紧急截断（`:290`）。被截掉的是那一条工具结果，
+  不可 `decompress`；历史消息本身不由这条机制删除。
+
+**context-mode 在 DSH 上没有 hook，自动节省接近零。** `plugins/context-mode-mcp/docs/DETAIL.md:11-16`
+原文 "no hook is installed here…automatic token savings are close to zero"；`ctx_doctor` 的 D3 报的是
+**codex 宿主配置**不匹配（`Fix: context-mode setup --agents codex`），不是 MCP 不通（D6 PASS），
+D11 显示它跑在 Git Bash（`D:\Git\bin\bash.exe`）。`ctx_*` 的收益完全取决于模型自己伸不伸手。
+
+**顺序规则——本节要养成的习惯：**
+
+1. **先判这次膨胀在哪一层**：历史已经堆了十几万 token → bili；马上要跑一条会吐 500 行的
+   命令 → 先砍量，必要时 `ctx_execute`。**mid-task 不要自行折叠**：当前子任务还在读的段落
+   要保持可见，折叠发生在"该段已被消费"之后；压缩工具的例行 nudge 只是建议，只有 95% 的
+   紧急 nudge 才是必须折。
+2. **同一份内容只走一条通道。** `ctx_execute` 省的是"新内容"（原始输出根本不进上下文），
+   `compress` 省的是"已进上下文的历史"——**两笔账，别混**。两件事不必二选一：先把命令的
+   输出砍小、之后再把这些轮折进摘要，并不用为同一段内容额外付费（fold 的重付是
+   **折叠点之后剩余前缀**的一次性重写，与那条命令的输出多长无关）；真正的浪费是同一件事
+   重复劳动，或把原始输出整段倒进 `ops_bash` 再指望 `ctx_execute` 白捡。
+3. **破坏性操作 / 要写文件 / 要审批 / workspace 之外 → `ops_bash` 或 `pwsh`**，永不
+   `ctx_execute`（与 §4 铁律同一条，措辞也保持一致）。
+4. **已经进上下文的内容只能交给 bili**；`ctx_*` 对历史无能为力，bili 对还没跑的命令无能为力；
+   而 `ctx_execute` 只受它自己的 workspace-root 检查约束，语义与 DSH 不同，不能互为替代。
+
+**怎么验证它们真的在起作用（习惯要可检验，不能只靠感觉）：**
+
+- **bili 侧**：`acp_status` 看块台账（哪些范围进了摘要、est-view vs billed 的 ratio）；
+  `acp_cache` 看钱（hit rate / `compress re-pay` / 未归因 miss / 每次 fold 的 breakeven 与
+  `n*`）。**任何具体数字都只是单次采样**（本会话两次相隔十分钟的调用就给出 62 requests / 5 folds
+  与 18 requests / 2 folds 两套数，连 gap 的方向都能反过来），所以别抄数字、别比绝对值——要判就现调。
+- **fold 的盈亏要算，不是"有重付就亏"。** 一次 fold 的账是 `净 ≈ S × k − ΔC₁`
+  （S=省下的摘要长度，k=之后还剩几轮，ΔC₁=折叠点之后重付一次的整段前缀），`acp_cache` 直接给出
+  `n*`＝回本所需轮数。两条推论才是可复现的：
+  1. **攒着不折也在花钱**——被折叠的内容在折之前每一轮都按全价重付，所以「这段已经被消费了」
+     就该折，不必等它长大；等下去只是多付 S×t 轮。
+  2. **但别折小刀口**——S 太小时 `n*` 会超过你剩下的轮数（本会话见过 S=33.7K 而 `n*`>50 的那次），
+     这才是"折得太碎"的代价。判据是 `n*`，不是"折了没有"。
+- **ctx 侧**：`ctx_stats` 看省下多少字节；`ctx_doctor` 看 MCP 那一半是否真的通
+  （D3 报 hook 缺失是预期，不是故障）。
+- 两者都不产生"自动正确行为"：bili 只在压力带（75%/95%）提醒你，ctx 完全靠模型自己选。
+  所以本节的价值全在**选择顺序**，不在工具本身。
+
+## 4. 大输出：先砍量，再按「谁在管」选通道
+
+`ctx_*` 只解决一件事：让 500 行日志不要变成 500 行上下文。**它不是一个通用 shell。**
+两层上下文工具的分工（bili 管历史、ctx 管输出）见 §3B——先读完那一节再选通道。
+这个工作区同时挂着三条执行通道，选错的代价不是慢，而是把命令送出了 DSH 的策略范围：
+
+| 通道 | 实际引擎 | 谁在管 | 用在哪 |
+|---|---|---|---|
+| `ops_bash` | dsh-ops → niubash（`niu.exe`，BASH 5.3.20） | 宿主 sandbox / approvals / 后台 job | **workspace 内一切 shell 活，默认走这里**（§5） |
+| `pwsh` | PowerShell 7.6.6 | 同上 | Windows 原生语义：cmdlet、注册表、服务、COM |
+| `ctx_execute` | **Git Bash 5.3.15**（`/usr/bin/bash`），自带子进程 | **无**——不受 DSH 权限预设与文件 sandbox 约束 | 只用于「只读计算 + 压缩输出」，见下 |
+
+铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**。
+它们必须走 `ops_bash` / `pwsh` / DSH terminal session，否则 DSH 的策略根本没有机会生效。
+
+而且这三条通道**不是同一个 shell**（2026-12-12 实测）：`ctx_execute` 里 `jq` 缺失、`rg`
+落在 `/c/Tools`。更要紧的是两处会**静默产生错误结果**的缺陷只出现在 `ctx_execute`
+（Git Bash）这一侧：`--flag=value` 的**值**被改写（`--out=/etc/y` → `--out=D:/Git/etc/y`）、
+`awk` 程序文本被破坏（`awk '/x/{print "yes"}'` → 语法错误）。而**位置操作数**的
+`/etc/passwd` 两边都会被改写到各自的虚拟根（Git → `D:/Git/etc/passwd`，
+niubash → `…\winuxcmd\etc\passwd`），这一项不算差异。同一句命令两边结果可以不同，
+所以不要拿 `ctx_execute` 的输出当作 `ops_bash` 的事实。
+
+Trigger——命中任意一条就**先砍量**（`| wc -l`、`| head`、`Select-Object -First N`）；纯只读、
+且输出本身就是负担时，才交给 `ctx_execute`：
 
 - the result will print more than ~20 lines: logs, test/build output, recursive
   listings, generated code, big JSON/CSV, scraped pages;
@@ -444,7 +546,8 @@ Trigger — any one of these means "use `ctx_execute`, do not dump":
 
 | Need | Use | Not |
 |---|---|---|
-| count / sum / filter / find inside >20 lines | `ctx_execute`, print only the answer | `bash` / `pwsh` dumping everything |
+| count / sum / filter / find inside >20 lines，且只读 | `ctx_execute`，只打印答案 | 把原始输出整段倒出来 |
+| 同样的统计，但要写文件 / 要审批 / 在 workspace 外 | `ops_bash` 或 `pwsh`（命令里先 `\| wc -l`、`\| head`） | `ctx_execute` |
 | several commands + several questions in one shot | `ctx_batch` | a parade of separate calls |
 | recover a fragment that got cut out of a big result | `ctx_search` | re-running the command |
 | reference material consulted repeatedly | `ctx_index` once, then `ctx_search` | re-reading the file every turn |
@@ -460,12 +563,12 @@ Rules of thumb:
   and the full text stays indexed for `ctx_search`.
 - Pick the language to fit the job: `shell` for pipeline one-liners, `python` for
   parsing/arithmetic, `javascript`/`typescript` for JSON.
-- **Security boundary — do not forget.** `ctx_execute` spawns its own subprocess and is
-  **not** covered by DSH's permission presets or file sandbox. Use it for read-only or
-  idempotent computation inside the workspace. Anything destructive, anything that
-  should hit an approval prompt, or anything outside the workspace → use `pwsh` (the
-  mounted shell tool) or a DSH terminal session, so the DSH policy actually applies.
-  `bash` is not mounted as a tool here; see §5.
+- **Security boundary — 这一节存在的理由。** `ctx_execute` 自带子进程，**不在** DSH 的
+  权限预设与文件 sandbox 之内。它只接受「只读或幂等、且在 workspace 内」的计算。破坏性
+  操作、应当触发审批的操作、workspace 之外的操作 → `ops_bash` 或 `pwsh`（两者都是 DSH
+  挂载的 shell 工具，带宿主 sandbox / approvals），或 DSH terminal session。
+  `bash` **不是**独立挂载的工具，但 `ops_bash` 本身就是 bash（引擎是 niubash，见 §5）；
+  把「bash 没挂载」读成「只能走 `ctx_execute`」正是绕道的来源，别再这么读。
 - **`Read` refuses non-UTF-8 bytes** — `invalid UTF-8 text` is an error, not a truncation,
   and `ctx_execute(file=…)` hits the same wall. `iconv -f GBK -t UTF-8`, or decode bytes
   inside the subprocess (`open(p,'rb').read().decode('utf-8','replace')`).
@@ -481,50 +584,75 @@ Rules of thumb:
   so `codex` is passed for its CLI-agent semantics; the hook half of context-mode stays
   uninstalled and unused here — only the MCP tools are live.
 
-## 5. Shell habits: pwsh first, bash on demand
+## 5. Shell habits: `ops_bash` is the default; `pwsh` for Windows-native semantics
 
-Measured 2026-11-20 on this box (pwsh 7.6.6, Git Bash 5.3.15). Harness:
-[reports/shell-interop-bench.ps1](reports/shell-interop-bench.ps1); full write-up:
-[reports/shell-bench.md](reports/shell-bench.md). Re-run
-`pwsh -NoProfile -File reports/shell-interop-bench.ps1 -Quick` before trusting a number.
+实测 2026-12-12（本机，从 `ops_bash` 入口内部计时，n=8）。**`ops_bash` 已经不是 Git Bash**：
+它的引擎是 dsh-ops 的 niubash（`niu.exe`，BASH 5.3.20，winuxcmd 工具链），所以下面这条
+整体结论与 2026-11-20 那版相反：
 
-| entry | median spawn |
+| 路径 | 每次 |
 |---|---|
-| `pwsh -NoProfile -NonInteractive` | 162 ms |
-| `bash -lc` (login shell) | 239 ms |
-| `bash -c` + explicit `PATH` (or `bash --noprofile --norc`) | 20 ms |
+| `git` **直接**在 `ops_bash` 里跑 | **54 ms** |
+| 同一条命令再套一层 `bash -lc` | 306 ms |
+| 同一条命令改用 `pwsh -NoProfile -NonInteractive -Command` | 550 ms |
+| `ls \| wc -l` 在 `ops_bash` 里（进程内管道） | 129 ms |
+| 同一个管道套一层 `bash -c` | 154 ms |
 
-- **Default to `pwsh`** for anything that is a Windows-native program (git, node, python,
-  xerj, ffuf, jadx, jeb…): paths pass through unmodified. Do not port commands to bash
-  "for speed" — a login bash is 77 ms *slower* than pwsh, and on this 24k-file tree
-  `find | wc` took 16.2 s against 11.2 s for `Get-ChildItem`.
-- **POSIX pipeline on demand, without profiles**:
-  `bash -c 'export PATH=/usr/bin:/bin:$PATH; …'` (20 ms). Bare `bash --noprofile --norc`
-  is a trap: `tail/grep/sed/awk` are MISSING and `find`/`sort` silently resolve to
-  `C:\WINDOWS\system32\find.exe` / `sort.exe` — Windows' text utilities. Use `bash -lc`
-  (239 ms) only when you need the login `PATH`; that is what puts `D:\jq` on it.
-- **Never hand a `/xxx` argument to a native exe from bash.** MSYS rewrites argv:
-  `/etc/passwd` → `D:/Git/etc/passwd`, `/tmp/x` → `C:/Users/…/Temp/x`, and
-  `--path=/a/b` → `--path=A:/b` (the flag then fails). Pass `C:/forward/slash`, or prefix
-  the command with `MSYS2_ARG_CONV_EXCL='*'` (verified; `MSYS_NO_PATHCONV=1` also works).
-- **Quote paths; backslashes are not literal.** Unquoted `C:\Windows\win.ini` arrives as
-  `C:Windowswin.ini`.
-- **Only argv is converted.** A POSIX path inside program text (`python -c`, heredoc,
-  config value) stays POSIX and will not open on a native Windows tool; the same path as
-  an argument arrives as `C:/Windows/win.ini`.
+结论：**不要为了"用 bash"再嵌一层 bash，也不要为了跑 `git`/`node`/`python` 去换 pwsh。**
+在 `ops_bash` 里直接写命令就是最快的路径；`pwsh` 只留给真正的 Windows 原生语义
+（cmdlet、注册表、服务、COM）。
+
+- **默认 `ops_bash`**：workspace 内的 shell 活（git / node / python / xerj / jadx / jeb /
+  管道 / 循环 / heredoc）都在这里直接写。它的 POSIX 语义比 Git Bash 严格更好：
+  36/39 探针通过，且**不会**改写 `--flag=value` 的值、不会破坏 `awk` 程序文本
+  （见 [reports/shell-engine-comparison.md](reports/shell-engine-comparison.md) §2.1–2.2）。
+  这些正是 Git Bash 会**静默产生错误结果**的地方，而 `ctx_execute` 用的就是 Git Bash。
+- **niubash 的路径改写比 MSYS 窄，但不是没有**（2026-12-12 实测同一条命令跑两边）：
+  `python -c ... /etc/passwd --out=/etc/y --path=/a/b` →
+  - `ops_bash`（niubash）：`…\winuxcmd\etc\passwd`、`--out=/etc/y`（**未改写**）、`--path=/a/b`（未改写）
+  - `ctx_execute`（Git Bash）：`D:/Git/etc/passwd`、`--out=D:/Git/etc/y`、`--path=A:/b`
+
+  即：**位置操作数两边都被映射到各自的虚拟根**（只是根不同），而**只有 Git Bash 还会改写
+  `--flag=value` 里的值**——后者是 `MSYS2_ARG_CONV_EXCL='*'` 存在的原因，niubash 不需要。
+  niubash 的 `/usr`、`/etc`、`/opt`、`/var` 是**它自己的**虚拟根（映射到
+  `~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/`），不是 Git 的。要真实盘符
+  就用 `/c`、`/d`。
+- **`/proc` 不存在，而 `test -e /proc/self/cmdline` 会骗你**（2026-12-12 复测两次）：
+  `ls -d /proc` → `No such file or directory`；`cat /proc/self/cmdline` →
+  `niu: line 1: cat: /proc/self/cmdline: No such file or directory`；但
+  `test -e /proc/self/cmdline` 返回**真**——这是假阳性。2026-12-05 那版报告写的"不存在"
+  是对的；之前据此写下的"依赖 `/proc/self/*` 的脚本可用"已作废。判存在性要看
+  `ls`/`cat`/`stat` 的实际返回值，不要只看 `test -e`（`[ -f ]` 同理）。
+- **`jq` 在 `ops_bash` 里不在 PATH**（`command -v jq` → 空），`bash -lc` 才把 `D:\jq`
+  带进来。`rg` 同理落在 niubash 自己的 `winuxcmd/usr/bin/`。需要它们时用绝对路径或
+  `bash -lc`，不要假设 PATH 与 Git Bash 一致。
+- **`LC_CTYPE` 仍未设置**（实测 `lc=unset`），所以 `${#中文}` = **6**（按字节）、
+  `${v:0:1}` 是乱码。修法见
+  [reports/shell-engine-comparison.md](reports/shell-engine-comparison.md) §4 第 3 条：
+  在**启动 DSH 的环境**里设 `LC_CTYPE=C.UTF-8`（不是 `LC_ALL=C`），一行即可。
+  在那之前，任何 CJK 长度/截断计算都不要用 `${#v}` / `${v:0:n}`，用 python。
+- **别在 `ops_bash` 里再套一层 Git Bash**：显式调用 `bash.exe` 会把 Git Bash 那套
+  argv 改写（含 `--flag=value` 的值）重新引入，且慢 250 ms（见上表）。要用就写明是
+  哪一层，别假设两层规则相同。
 - **Non-ASCII output needs an explicit encoding.** `cmd` echo round-trips, but native
   Python printing Chinese through a pipe mojibakes — identically under both shells —
   until `PYTHONIOENCODING=utf-8` is set. Route non-ASCII output through that env var or a
   file, never a bare pipe. Any character the GBK code page lacks (e.g. `\u01c6`) is worse
   than mojibake: `UnicodeEncodeError: 'gbk' codec can't encode character` kills the call.
-  Under `ctx_execute`, print to a file, or `sys.stdout.reconfigure(encoding='utf-8')`.
-- **Exit codes**: both propagate `exit N`; a missing command is 127 under bash but
-  collapses to 1 under pwsh, so "exit code 1" is not evidence the program ran.
+  进程内的等价做法（`ctx_execute` / `python -c` 里都适用）：开头
+  `sys.stdout.reconfigure(encoding='utf-8')`，或干脆写文件再读。
+- **Exit codes**: `ops_bash` 传播正确（未知命令 127、`false`→1、`sh -c 'exit 42'`→42）；
+  `pwsh` 里缺失命令塌缩成 1，所以 pwsh 下的"exit code 1"不能当作程序跑过的证据。
 - **Do not compare counts across shells.** Same tree: `find . -name "*.md" -type f` =
   24 369, `find -iname` = 24 370, `Get-ChildItem -Recurse -File -Filter *.md` = 24 380 —
   case sensitivity, symlink/reparse entries, directories. Align the predicate first.
-- **No policy dividend:** `bash` and `pwsh` are both `SHELL_TOOLS` in the workspace guard
-  ([v3/out/plugin/index.js:129](v3/out/plugin/index.js#L129)); switching shells changes
-  nothing about approvals or sandbox.
-- Bulk output still belongs to `ctx_execute` (§4) — it runs Git Bash internally
-  (`/usr/bin/bash`), so every interop rule above applies to the commands sent there.
+- **No policy dividend:** 工作区 guard 的 `SHELL_TOOLS` 只登记了 `['bash', 'pwsh']`
+  （[v3/out/plugin/index.js:129](v3/out/plugin/index.js#L129)），**不包含 `ops_bash`**，
+  但这不代表 `ops_bash` 没有策略——它的 sandbox / approvals / job 管控在 dsh-ops 驱动层
+  自己实现（`ops/bash` 的返回里带 `[cwd: resolvedFrom=…]`、`effectState`、`retry` 就是
+  那一层）。换了引擎，换的只是 shell 实现，不是审批链。真正的越界风险在 `ctx_execute`（§4）。
+- **旧基准脚本已不可用**：`reports/shell-interop-bench.ps1`、
+  `reports/shell-compat-probe.sh`、`reports/shell-quality-probe.sh` 现在全是
+  **`.WNCRY` 加密样本**（WannaCry 分析残留），`pwsh -File reports/shell-interop-bench.ps1`
+  会直接报文件不存在。要重测就照 [reports/shell-engine-comparison.md](reports/shell-engine-comparison.md)
+  的探针方法重写，不要引用不存在的路径。
