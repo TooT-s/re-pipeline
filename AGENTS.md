@@ -391,6 +391,42 @@ and `dsh-free-search`'s `github` platform is removed from the profile
 | Code / issues / commits | same verbs with `--kind code` / `issues` / `commits` |
 | Quota and token state | `python ops/gh-batch.py rate` |
 
+### 1A.0 MCP 入口（`mcp__gh__*`，6 个工具）
+
+同一个内核还有第二种调用形态：`ops/gh-mcp.py` 把它包成 stdio MCP server，注册在
+`~/.claude.json` 的 `mcpServers.gh`（`overall_mcp_scan` 实时发现，无需重启 DSH）。
+**必须用 `D:\python.exe`** —— 系统 python 没有 `mcp` 包（实测 `ModuleNotFoundError`），
+而 `gh-batch.py` 本身纯 stdlib，两个解释器都能跑。
+
+| 工具 | 对应 CLI | 什么时候用它而不是 CLI |
+|---|---|---|
+| `gh_plan` | `plan` | 纯本地估算窗口/请求数，零网络。最安全，先探路。 |
+| `gh_search` | `search` | 要结构化返回（rows 已归一、默认截断自曝）时 |
+| `gh_crawl` | `crawl` | 同上；**但要先算时间**（见下） |
+| `gh_clone` | `clone` | 要 `status/via/files/caveats` 逐仓库结果时 |
+| `gh_fetch` | `fetch` | 要看 README 但不想落盘 |
+| `gh_rate` | `rate` | 查配额。**别循环调**，看 `retry_after_ms` |
+
+外壳只做参数翻译 + 结果归一化，一条判定逻辑都没搬（阈值/退避/窗口二分仍在
+`gh_batch_lib`）。所以 **`verdict` 与 `stop_reason` 是 CLI 的原判**，不是外壳算的：
+真机验证 `gh_fetch` 不存在的仓库 → `verdict=partial exit=2`，因为 404 既可能是
+「仓库不存在」也可能是「私有库没权限」，CLI 判 `unknown` 是对的。
+
+**MCP 客户端的超时比 crawl 短。** 实测 `language:python --min-stars 5000` 收到
+2382 个唯一仓库、25 个窗口、0 次截断，**耗时 131.4 秒**；同样的调用走 MCP 会被
+客户端自己的请求超时掐断（`Error: Request timed out`）。所以：
+
+- 小爬取（十几秒内，如 `language:zig --min-stars 9000` → 0.9 s / 5 条）走 MCP 没问题；
+- 大爬取先 `gh_plan` 看 `eta_seconds`，超过约 60 秒就用 **CLI + 后台 job**
+  （`ops_bash` 的 `run_in_background`，再 `job_output` 收），别指望 MCP 扛住。
+
+判据：`tmp/gate_gh_mcp.py`（PASS 35 / FAIL 0，不碰网络）与
+`tmp/mut/run_mutants_gh_mcp.py`（KILLED 7 / SURVIVED 0）。后者有两个变异体第一轮
+存活，处置不同，别当成一回事：`false-becomes-flag` 是**等价变异**（去掉
+`or val is False` 后 `False` 仍走 `isinstance(val,bool)` 分支、`if val:` 为假而不追加；
+实测 9 种取值 0 差异）→ 换成针对 bool 分支的变异；`drop-stderr` 是 **gate 的真缺口**
+（只在空 stdout 路径验 stderr，正常路径 case 全是 `stderr=""`）→ 补判据后杀掉。
+
 Always add `--envelope` when a script will read the result: it prints
 `{verdict, payload, envelope}` and `payload.stop_reason` distinguishes
 `complete` from `quota` / `secondary_limit` / `transport` / `capped` — never report a
