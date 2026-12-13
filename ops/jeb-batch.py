@@ -199,6 +199,47 @@ def jeb_version(jeb_dir, java):
     return ver
 
 
+# ── 判据（提成纯函数，便于 gate 与变异体直接测）─────────────────────────
+
+def assert_disasm(ev, payload):
+    """把一次 `disasm` 的产出折成断言。
+
+    为什么单独成函数：这段判据此前埋在 `main()` 尾部，只有真跑一次 JEB（约 9 s）
+    才能执行，所以写错也没人发现 —— 第一版就把「传错 target 类型」记成了
+    `assert_not_applicable`（恒 pass，语义是"工具结构上不适用"），于是一个**没有
+    任何产出**的调用在信封里显示 `verdict=pass`。提出来之后可以喂假 payload 做
+    正/负对照与变异体。
+
+    四种"没有指令"必须分开，混成一句就分不清谁的问题：
+      applicable=False  → target 类型不对（传了类/字段）。这是**调用方的错**：
+                          工具没坏、样本没问题，是 target 给错了。必须 fail，
+                          否则 gating 的调用方会把"没产出"读成"通过"。
+      reason 无 body     → 抽象/native 方法，结构上没有指令，是**结论**。
+      指令非空但无操作数  → 渲染降级（JEB 的 toString() 只回助记符），记 unknown。
+      其它空             → 真不知道，才记 unknown。
+    """
+    if not payload.get("ok"):
+        return
+    if payload.get("applicable") is False:
+        ev.record("指令可取", payload.get("disasm_err") or "applicable=False",
+                  "方法签名", verdict="fail")
+        return
+    ins = payload.get("instructions") or []
+    if not ins:
+        if payload.get("reason"):
+            ev.assert_not_applicable("指令可取", payload["reason"])
+        else:
+            ev.assert_unknown("指令可取", payload.get("disasm_err") or "空")
+        return
+    ev.assert_count(len(ins), 1, "至少 1 条指令")
+    rw = payload.get("render_warning")
+    if rw:
+        ev.assert_unknown("操作数已渲染", rw)
+    else:
+        ev.record("操作数已渲染", "有空格分隔的操作数", "有",
+                  mode="contains", verdict="pass")
+
+
 # ── 执行 ────────────────────────────────────────────────────────────────
 
 def _ascii_workdir():
@@ -1103,11 +1144,27 @@ def main(argv=None):
                              "事件数未减少（%s -> %s）" % (eb, ea))
 
         if args.verb == "unpack" and payload.get("ok"):
+            # 判据不能是「attemptUnpack 返回 True」—— 那是「商业版功能是否
+            # 解锁」的问法，与「这个包有没有加壳」无关。实测（2026-12-13）：
+            # 壳样本与**无壳对照**都返回 False，只有异常类名不同，所以
+            # 把 attempt_unpack 当壳判据等于「任何非空 APK 都判壳」。
+            #
+            # 改判两件事，都有区分力：
+            #   1. 驱动必须给出 unpack_signal（成功 / 哪条路径失败），
+            #      而不是只给一个 Bool。
+            #   2. 恢复到的产物计数必须与 before 可比（after 结构完整），
+            #      否则「没解出东西」和「根本没跑」无法区分。
+            sig = payload.get("unpack_signal")
             if payload.get("attempt_unpack") is False:
                 ev.assert_unknown("attemptUnpack",
-                                  "返回 False（多为商业版功能缺失）")
+                                  "返回 False；信号=%s（该布尔本身不区分壳与无壳，"
+                                  "见驱动 unpack_signal_note）" % sig)
             else:
-                ev.assert_eq(bool(bool(payload.get("attempt_unpack"))), True, "attemptUnpack 返回 True")
+                ev.assert_eq(bool(payload.get("attempt_unpack")), True,
+                             "attemptUnpack 返回 True")
+            ev.assert_eq(bool(sig), True,
+                         "驱动必须给出 unpack_signal（否则失败路径不可归因）")
+            ev.assert_note("unpack_signal", str(sig))
             ev.assert_note("before", str(payload.get("before")))
             ev.assert_note("after", str(payload.get("after")))
 
@@ -1230,10 +1287,7 @@ def main(argv=None):
                               payload["dst_package"] in rb else "fail"))
 
         if args.verb == "disasm" and payload.get("ok"):
-            if not payload.get("instructions"):
-                ev.assert_unknown("指令可取", payload.get("disasm_err") or "空")
-            else:
-                ev.assert_count(len(payload.get("instructions") or []), 1, "至少 1 条指令")
+            assert_disasm(ev, payload)
 
     if not args.envelope:
         if payload is None:

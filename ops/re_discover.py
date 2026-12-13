@@ -82,22 +82,36 @@ CACHE_PATH = os.environ.get("RE_DISCOVER_CACHE") or os.path.join(HERE, ".re_disc
 PROBE_CONNECT_TIMEOUT = float(os.environ.get("RE_PROBE_CONNECT_TIMEOUT", "0.12"))
 
 # ── 后端发现规格 ────────────────────────────────────────────────────────────
-# proc:   进程名（小写，不带 .exe）
-# cmdline: 命令行正则（区分 headless/GUI 等托管形态时用）
-# ranges: 兜底扫描的端口段（只在进程反查失败时使用）
-# path:   MCP 端点路径
-# note:   给人看的说明
+# proc:     进程名（小写，不带 .exe）
+# cmdline:  命令行正则（区分 headless/GUI 等托管形态时用）
+# ranges:   兜底扫描的端口段（只在进程反查失败时使用）
+# port_file: 服务自己写的端口文件（形如 "127.0.0.1:18425/mcp"），最可靠的一路
+# path:     MCP 端点路径
+# note:     给人看的说明
 SPECS: dict[str, dict] = {
     "jeb": {
         # 两种托管：headless = jebmcp.cmd <port>；GUI = jeb-gui-mcp.ps1
-        # 端口在启动参数里，所以 cmdline 正则优先于 ranges
+        # 端口在启动参数里，所以 cmdline 正则优先于 ranges；port_file 又在两者之前。
+        #
+        # 2026-12-12 实测的两条硬事实（改这些常量前先读）：
+        # 1. **8425 与 9425 在这台机器上永远 bind 不了。** Windows 保留了
+        #    8361-8460 与 9411-9610 两个 excluded TCP 段
+        #    （`netsh int ipv4 show excludedportrange protocol=tcp`），
+        #    bind() 报 "Address already in use" 而 netstat 一个监听都没有。
+        #    旧 ranges 正好整个落在保留段里，所以 JEB 永远 DISCOVER 不到。
+        #    现在的默认端口是 18425，ranges 换成不含保留段的块。
+        # 2. 进程反查依赖 psutil：PATH 上的 `python` 是 3.14.4 且**没装 psutil**，
+        #    只有 D:\python.exe (3.13.14) 有。psutil 缺失时这里只会走 ranges，
+        #    所以 port_file 是主路径而不是优化。
         "proc": "java",
         "cmdline": r"(JebMcpBoot|jebmcp|jeb-gui-mcp)",
-        "ranges": ((8400, 8500), (9400, 9500)),
+        "port_file": r"jeb-tools\jeb-mcp-port.txt",
+        "ranges": ((18400, 18499), (28400, 28499)),
         "path": "/mcp",
         "note": ("JEB 有两种托管：headless（jebmcp.cmd，27 工具，无 open_project）与 "
-                 "GUI（jeb-gui-mcp.ps1，33 工具含 open_project）。端口由启动参数决定，"
-                 "本机历史上出现过 8425 与 9425，将来可能再变。"),
+                 "GUI（jeb-gui-mcp.ps1，33 工具含 open_project）。默认端口 18425 —— "
+                 "JEB 自带的 8425/9425 在本机属于 Windows 保留端口段，bind 必失败。"
+                 "JebMcpBoot 起来后会写 jeb-tools\\jeb-mcp-port.txt，优先读它。"),
     },
     "jadx": {
         # jadx-ai-mcp 插件跑在 jadx-gui 的 JVM 里；端口存 Java 偏好
@@ -715,6 +729,31 @@ def _name_matches(expected, got) -> bool:
     return any(w.lower() in got for w in want)
 
 
+def ports_from_port_file(rel_path: str | None) -> list[int]:
+    """读服务自己写的端口文件（`host:port/path`，一行）。
+
+    2026-12-12 新增。为什么需要它：JEB 的 pid 硬编码成端口会在 Windows 保留端口段上
+    永远 bind 失败，而进程反查依赖 psutil —— 这台机器的 PATH `python` (3.14.4) 没装
+    psutil，反查会返回空，只剩端口段扫描。让服务自己写下真实端口是最省事也最准的一路：
+    文件在 listen 之后才写、退出时删除，内容就是 server 的 host/port/endpoint。
+    读不到、格式不对、端口不在 1024-65535 都当没有（返回空表），绝不猜。
+    """
+    if not rel_path:
+        return []
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = rel_path if os.path.isabs(rel_path) else os.path.join(root, rel_path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            txt = f.read(256).strip()
+    except OSError:
+        return []
+    m = re.match(r"^[^:\s]*:(\d{4,5})(?:/|$)", txt)
+    if not m:
+        return []
+    port = int(m.group(1))
+    return [port] if 1024 <= port <= 65535 else []
+
+
 def discover(name: str, attempts: int = 3, retry_wait: float = 1.0,
              snapshot: dict | None = None) -> Endpoint:
     """发现某个后端的 MCP 端点。永不写死端口。
@@ -774,20 +813,26 @@ def discover(name: str, attempts: int = 3, retry_wait: float = 1.0,
 
     last: Endpoint = Endpoint(name, how="none")
     for attempt in range(1, max(1, attempts) + 1):
-        # 3a) 命令行里的端口（JEB `JebMcpBoot 9425`）
+        # 3a) 服务自己写的端口文件（最权威：只在 listen 之后写、退出即删）
         cands: list[int] = []
+        for p in ports_from_port_file(spec.get("port_file")):
+            if p not in cands:
+                cands.append(p)
+        # 3b) 命令行里的端口（JEB `JebMcpBoot 9425`）
         for p in ports_from_cmdline(spec["proc"], spec.get("cmdline")):
             if p not in cands:
                 cands.append(p)
-        # 3b) 该进程真正 LISTEN 的端口
+        # 3c) 该进程真正 LISTEN 的端口
         for p in listening_ports_of(spec["proc"], spec.get("cmdline"), snapshot):
             if p not in cands:
                 cands.append(p)
 
+        pf_ports = ports_from_port_file(spec.get("port_file"))
         for p in cands:
             hit = _accept(p)
             if hit:
-                ep = Endpoint(name, p, f"http://127.0.0.1:{p}{path}", "process",
+                ep = Endpoint(name, p, f"http://127.0.0.1:{p}{path}",
+                              "port_file" if p in pf_ports else "process",
                               hit.get("serverInfo"), attempt)
                 _save_cache(name, ep)
                 return ep

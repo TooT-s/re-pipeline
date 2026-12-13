@@ -1304,6 +1304,21 @@ def cmd_yara(name, args, ev):
             "已二分隔离 %d 个坏文件后重扫"
             % (len(failed), len(rule_dirs), err_total, miss_total, len(isolated)))
         payload["failed_dirs"] = failed
+        # `payload["error"]` 是**下游唯一能看出「规则集坏了」的字段**。
+        #
+        # 2026-12-12 实测：整库扫时 `rule_errors=1 / missing_includes=1440`、
+        # `failed_dirs=['...yara-rules']` 全都报出来了，而 `error` 仍是 None。
+        # 后果是 `main()` 尾部 `if payload.get("fatal") or payload.get("error")`
+        # 判不出异常，退出码落回 0；消费方看到的是「扫完了，0 命中」——
+        # 而真相是「规则集根本编不过，0 命中不构成结论」。
+        # 这正是本栈要治的病：把「前提没建立」冒充成「阴性结论」。
+        #
+        # 空（可编译）的情况保持不写，避免把正常运行标成故障。
+        payload["failure_kind"] = "rule_set"
+        payload["error"] = (
+            "%d/%d 个规则目录编译失败（%d error / %d 缺 include）——"
+            "命中数只来自能编过的目录，0 命中不构成「样本没有这些能力」的结论"
+            % (len(failed), len(rule_dirs), err_total, miss_total))
     else:
         ev.assert_eq(last_run.exit_code, 0, "yr scan 正常结束")
     ev.assert_note("yara 命中条数(0 是合法结论)", len(all_hits))

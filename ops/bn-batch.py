@@ -481,10 +481,77 @@ def _hlil_ok(func):
     return True, text
 
 
-def build_payload(bn, bv, mode, target, args):
+def _container_kind(path):
+    """按 magic 判断这是不是一个**可执行映像**，而不是容器/归档。
+
+    为什么需要它（2026-12-13 实测）：把一个 APK（`PK\\x03\\x04`，2.2 MB zip）
+    喂给 `cli-bn info`，BN 6.0.10601 的反应是 `view_type="Mapped"`、
+    `arch="x86"`，然后报出 488 个「函数」、24575 条「字符串」，信封
+    `verdict=pass`（断言只有一句「函数数 >= 1」）。同一份 APK 上
+    ghidra 与 idalib 各自走 DEX 加载器，都报 14997 —— 而 androguard
+    独立数出「有 code_item 的方法」正是 14997。
+
+    也就是说 BN 不是"解析失败"，是**解析成功但对象错了**：它对 zip 的
+    原始字节猜了一个指令集。`view_type="Mapped"` 已经是它自己的诚实
+    自述，但 payload 里的 `arch` 与 `function_count` 会把这句话淹掉。
+
+    返回 (kind, detail)：
+      "image"   可执行映像（ELF / PE / Mach-O）→ 正常路径
+      "archive" zip/apk/jar 等容器 → 调用方必须报 not_applicable
+      "other"   其它 → 交给 BN 自己判断，不在这里下结论
+    """
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(8)
+    except OSError as exc:
+        return "other", "read failed: %s" % exc
+    if head[:4] in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"):
+        # 再确认它真的是 zip 而不是恰好以 PK 开头的二进制
+        try:
+            import zipfile as _zf
+            if _zf.is_zipfile(path):
+                return "archive", "zip container (magic %s)" % head[:4].hex()
+        except Exception:
+            pass
+        return "other", "PK magic 但不是可读 zip"
+    if head[:4] == b"\x7fELF":
+        return "image", "ELF"
+    if head[:2] == b"MZ":
+        return "image", "PE/MZ"
+    if head[:4] in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf",
+                    b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe",
+                    b"\xca\xfe\xba\xbe"):
+        return "image", "Mach-O"
+    return "other", "magic %s" % head[:4].hex()
+
+
+def build_payload(bn, bv, mode, target, args, binary=None):
     payload = {"mode": mode, "target": target or "", "provider": "binaryninja",
                "version": _bn_version(bn), "view": bv.view_type,
                "arch": str(bv.arch), "platform": str(bv.platform)}
+
+    # 容器（zip/apk/jar）在 BN 里会被当成裸字节流猜一个 arch，产出的
+    # function_count / string_count 全部是猜出来的。把这件事**显式标注**，
+    # 而不是让下游从 view="Mapped" 自己去推断。
+    #
+    # 路径来源顺序很重要：`target` 是**第二个位置参数**（decompile 的函数名、
+    # script 的脚本路径），对 info/funcs 等动词它是空串 —— 2026-12-13 第一次
+    # 修这里时就是拿了 `target`，于是 `_container_kind("")` 报
+    # `read failed: No such file or directory: ''`，缺陷原地不动。
+    # 真路径在 `binary`（args.binary）里。
+    kind, detail = "other", "no binary path"
+    for cand in (binary, getattr(getattr(bv, "file", None), "filename", None)):
+        if cand and os.path.isfile(str(cand)):
+            kind, detail = _container_kind(str(cand))
+            break
+    if kind != "image":
+        payload["container"] = {"kind": kind, "detail": detail}
+        if kind == "archive" and str(bv.view_type) == "Mapped":
+            payload["not_an_image"] = (
+                "%s 是被 BN 当作裸字节流映射的（view_type=Mapped），"
+                "下面的 arch / function_count / string_count 是对原始字节"
+                "猜测的产物，不是可执行映像的结构。用 cli-jeb / cli-jadx / "
+                "cli-ghidra / cli-idalib 读容器。" % detail)
 
     if mode == "info":
         # 坑:BinaryView 没有 get_analysis_info() 方法 —— analysis_info 是属性
@@ -2582,10 +2649,20 @@ def evaluate(ev, mode, payload, out_dir=None):
 
 
     elif mode == "info":
-        ev.assert_count(payload.get("function_count"), 1, "函数数 >= 1")
-        # info 不分页, function_count 是上游全量。returned 写自己 ->
-        # truncated 是确定的 False 而不是 None(不知道)。
-        ev.cap(payload.get("function_count"), payload.get("function_count"))
+        # 容器不是可执行映像 —— 「函数数 >= 1」这个断言在这里不适用。
+        # 2026-12-13：APK 上 BN 报 488 个「函数」并把信封判 pass，而同一份
+        # APK 上 ghidra/idalib 各走 DEX 加载器报 14997（androguard 独立印证
+        # 14997 = 有 code_item 的方法数）。所以这里必须按**上限**分档，
+        # 不能让「非零计数」冒充「结构成立」。
+        if payload.get("not_an_image"):
+            ev.assert_not_applicable(
+                "作为可执行映像解析", payload["not_an_image"])
+            ev.cap(0, 0)
+        else:
+            ev.assert_count(payload.get("function_count"), 1, "函数数 >= 1")
+            # info 不分页, function_count 是上游全量。returned 写自己 ->
+            # truncated 是确定的 False 而不是 None(不知道)。
+            ev.cap(payload.get("function_count"), payload.get("function_count"))
 
     elif mode == "funcs":
         # filter 未匹配 ≠ 二进制没有函数（2026-12-08）：三档见 ghidra-batch.py
@@ -2928,7 +3005,8 @@ def main(argv=None):
                 backend_args["re_out"] = out_json
                 payload = _run_user_script(bv, bn, args.target, backend_args)
             else:
-                payload = build_payload(bn, bv, args.mode, args.target, backend_args)
+                payload = build_payload(bn, bv, args.mode, args.target,
+                                        backend_args, binary=args.binary)
         except Exception as exc:
             import traceback
             payload = {"mode": args.mode, "provider": "binaryninja",

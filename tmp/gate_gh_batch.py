@@ -1017,6 +1017,59 @@ try:
     check("tar: 绝对路径没有在目标下被当作相对路径落地",
           not os.path.exists(os.path.join(out8, "abs", "first.txt")))
 
+    # ── 两道越界闸各自独立生效（2026-12-13 补：原来这两处是「判别力缺口」）──
+    #
+    # `safe_extract_tar` 有两道互不覆盖的越界闸：
+    #   ① 字面 `..` 检查（`any(p == ".." for p in parts)`）
+    #   ② 落点 `_inside(target)`（realpath 归一后再比）
+    #
+    # 原先的四条阴性对照（`myrepo-main/../evil.txt` 等）**两道都命中**，
+    # 所以任删其一都还有另一道兜住 → 对应的两个变异体长期 SURVIVED。
+    # 「杀不掉」不等于「判据够强」，只等于**这组样本分不出两者**。
+    # 下面两个场景各自恰好只命中一道：
+    #
+    #   A. `r/a/../b.txt` —— 含 `..`（① 拒）；归一后仍是 `<dest>/r/b.txt`
+    #      （② 放行）。删掉 ① 这条就会被写下去。
+    #   B. 目标目录里**预先存在**一条指向外部的软链 `esc`，成员写
+    #      `r/esc/pwn.txt` —— 路径里没有 `..`（① 放行），但 realpath 落在
+    #      目标目录之外（② 拒）。删掉 ② 就能写到 OUTSIDE 里去。
+    #
+    # B 必须真造软链；Windows 无特权时建不出来，那种情况记 SKIP 而不是 PASS
+    # —— 没造出前提就声称「拦住了」是假绿。
+
+    out_dd2 = os.path.join(_root, "dotdot-inside")
+    w_dd2, s_dd2, _r_dd2 = L.safe_extract_tar(
+        _mk_tar([("r/a/../b.txt", "file", "x")]), out_dd2)
+    eq("tar: 归一后仍在目标内的 `..` 也应被拒（只靠 _inside 拦不住的那条）",
+       len(w_dd2), 0)
+    check("tar: 上述 `..` 有具名拒绝理由",
+          any("路径逃逸" in (s.get("why") or "") for s in s_dd2),
+          "skipped=%r" % (s_dd2,))
+    check("tar: 上述成员没有落到 r/b.txt",
+          not os.path.exists(os.path.join(out_dd2, "r", "b.txt")))
+
+    out_pre = os.path.join(_root, "presymlink")
+    outside = os.path.join(_root, "OUTSIDE-presymlink")
+    os.makedirs(out_pre, exist_ok=True)
+    os.makedirs(outside, exist_ok=True)
+    planted = True
+    try:
+        os.symlink(outside, os.path.join(out_pre, "esc"),
+                   target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        planted = False
+        skip("tar: 预置越界软链（只靠 `..` 检查拦不住的那条）—— "
+             "OS 拒绝建链: %s" % exc)
+    if planted:
+        w_pre, s_pre, _r_pre = L.safe_extract_tar(
+            _mk_tar([("r/esc/pwn.txt", "file", "OWNED")]), out_pre)
+        eq("tar: 穿过预置软链的写入必须被拒（路径里没有 `..`）", len(w_pre), 0)
+        check("tar: 上述越界有具名拒绝理由",
+              any("越出目标目录" in (s.get("why") or "") for s in s_pre),
+              "skipped=%r" % (s_pre,))
+        eq("tar: OUTSIDE 目录里没有出现被写入的文件",
+           sorted(os.listdir(outside)), [])
+
     # ── 上限：文件数 ──
     out4 = os.path.join(_root, "many")
     many = _mk_tar([("r/" + ("f%d.txt" % i), "file", "x") for i in range(30)])

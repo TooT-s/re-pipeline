@@ -59,6 +59,19 @@ GATE_ARGS = {
     "sweep_json": ["diff", "tmp/sweep_base.json"],
 }
 
+# 每 gate 墙钟预算，单位秒。默认 2400。
+#
+# 为什么需要这张表：单一上限会把**跑得完的 gate 判成 TIMEOUT**，而 TIMEOUT
+# 在台账里与「判据失败」无法区分。2026-12-13 实测 `triage_hard` 3480s 跑完、
+# PASS 70 / FAIL 0，却在基线 `tmp/_all_gates.log` 与 run4/run5 里连续三次
+# 被记成 TIMEOUT —— 一个从不被看红的 gate 等于不存在。
+#
+# 加新条目之前**必须先单独跑一次并记下实测耗时**，不要凭感觉给数
+# （AGENTS.md §0.4.3：阈值必须标定）。
+GATE_TIMEOUT = {
+    "triage_hard": 5400,        # 实测 3480s（PASS 70 / FAIL 0），留 55% 余量
+}
+
 # 顺序：轻 -> 重
 ORDER = """
 decode_selfcheck de4dot_selfcheck note_run_selfcheck proc_tree_selfcheck
@@ -223,10 +236,35 @@ def classify(rc, out):
         return "GREEN", good[:110]
 
     # R5：第一列最后一个判定行
+    #
+    # 这里有一个**通用陷阱**（2026-12-13 实测 gate_sturb_verdict）：
+    #   四象限：8 个 case，失败 0 个 -> PASS
+    # 含「失败」二字，但意思是零失败。原来的实现只看子串在不在，于是把它判红。
+    # 判据必须是**数量**，不是子串：`失败 0` / `0 个失败` / `FAIL 0` 都是绿。
+    # 同一句话里既有「失败 0」又有 PASS 时更明确，先认它。
+    def _zero_count(s):
+        """句中所有「失败/FAIL」都紧跟 0 时返回 True（即零失败）。"""
+        hits = list(re.finditer(r"(?:失败|FAIL)\s*[:=]?\s*(\d+)", s))
+        if not hits:
+            return False
+        return all(int(h.group(1)) == 0 for h in hits)
+
+    def _nz_count(s):
+        """句中出现的第一个非零失败数，没有则 None。"""
+        for h in re.finditer(r"(?:失败|FAIL)\s*[:=]?\s*(\d+)", s):
+            if int(h.group(1)) != 0:
+                return int(h.group(1))
+        return None
+
     v = last(re.compile(r"PASS|FAIL|SKIP|通过|失败"), col0)
     if v:
         if "FAIL" in v or "失败" in v:
-            return "RED", v[:110]
+            nz = _nz_count(v)
+            if nz is not None:
+                return "RED", v[:110]
+            if _zero_count(v):
+                # 零失败：与 rc 一致才算绿（rc 非零说明退出码另有话说）
+                return ("GREEN" if rc in (0, "0") else "RED"), v[:110]
         if "SKIP" in v and "PASS" not in v:
             return "SKIP-ONLY", v[:110]
         if "PASS" in v or "通过" in v:
@@ -239,6 +277,13 @@ def classify(rc, out):
 rows = []
 for name, path in todo:
     t0 = time.time()
+    # 每 gate 预算 —— 单一 2400s 上限是错的：
+    #   `triage_hard` 实测 **3480s 跑完且 PASS 70 / FAIL 0**，却因为超过
+    #   2400s 被记成 TIMEOUT。基线 `tmp/_all_gates.log` 里它同样是 TIMEOUT，
+    #   于是这个假红被固化了整整一轮 —— 一个跑得完的 gate 被判成没跑完，
+    #   与「判据失败」在台账里长得一样（AGENTS.md §0.4.2 同一类错误）。
+    # 预算按**实测**给，且只对已知慢的 gate 放宽；其余仍是 2400s。
+    budget = GATE_TIMEOUT.get(name, 2400)
     try:
         r = subprocess.run([GATE_PY.get(name, PY), path]
                            + GATE_ARGS.get(name, []),
@@ -246,7 +291,7 @@ for name, path in todo:
                            text=True,
                            encoding="utf-8", errors="replace",
                            env=dict(os.environ, PYTHONIOENCODING="utf-8"),
-                           cwd=ROOT, timeout=2400)
+                           cwd=ROOT, timeout=budget)
         rc, out = r.returncode, (r.stdout or "") + (r.stderr or "")
     except subprocess.TimeoutExpired as e:
         rc = "TIMEOUT"
@@ -258,6 +303,8 @@ for name, path in todo:
     with open(os.path.join(LOG, "g_%s.log" % name), "w", encoding="utf-8") as f:
         f.write(out)
     status, verdict = classify(rc, out)
+    if rc == "TIMEOUT":
+        verdict = "超时（%ds 预算；实测改预算前请先单独跑一次）" % budget
     rows.append((name, rc, dt, status, verdict))
     print("%-26s rc=%-8s %6.1fs  %-9s %s" % (name, rc, dt, status, verdict),
           flush=True)

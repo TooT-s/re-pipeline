@@ -42,6 +42,7 @@ CLI 约定
 """
 
 import argparse
+import itertools
 import json
 import os
 import shutil
@@ -358,27 +359,69 @@ def _reap_orphans(parent_pid, since=0.0, settle=0.25):
 # 登记，Evidence 在构造时**自动认领**同一线程最近的那次 run。
 # 手工调用 note_run(run) 仍然有效并优先（它可能带 runs= 重试序列）。
 _LAST_RUN = threading.local()
+_CLAIM_SEQ = threading.local()
+_RUN_SEQ = itertools.count(1)
 
 
 def _register_run(run):
     """记下本次 run，供同线程随后构造的 Evidence 认领。"""
     try:
-        _LAST_RUN.value = run
+        _LAST_RUN.value = (next(_RUN_SEQ), run)
     except Exception:                                            # noqa: BLE001
         pass
     return run
 
 
-def take_last_run():
-    """取走并清空本线程最近一次 run（Evidence 构造时用）。
+def _current_run_seq():
+    """本线程已登记的最高序号；没有则 0。"""
+    v = getattr(_LAST_RUN, "value", None)
+    return v[0] if v else 0
+
+
+def _last_claim_seq():
+    """本线程最后一次**被认领走**的 run 序号；没有则 0。
+
+    这是自动认领的起点，不能用「已登记的最高序号」（`_current_run_seq()`）：
+    后者在「先跑后端、再建 Evidence」的顺序下恰恰等于那个待认领 run 自己的
+    序号，于是 `seq > after_seq` 不成立，认领被当成陈旧数据丢掉 ——
+    2026-12-13 实测 H2/H4 两条判据就是这么红的。
+    用「上次认领的序号」则两种顺序都正确：Evidence 之前登记的 run 仍可认领，
+    而被上一个信封取走的 run 不会被重复认领。
+    """
+    return getattr(_CLAIM_SEQ, "value", 0)
+
+
+def take_last_run(after_seq=0):
+    """取走并清空本线程最近一次 run（Evidence 落盘时用）。
 
     取走而不是只读：一次 run 只该被一个信封认领。否则重试序列里
     "上一次的 timed_out=True" 会渗进下一个无关信封，制造假超时 ——
     比漏记更坏，因为它是一句确定的错话。
+
+    `after_seq` 是**陈旧性护栏**：只有序号大于它的 run 才会被认领。
+    为什么必须有它：原实现在 `Evidence.__init__` 里无条件 take_last_run()，
+    而调用方普遍是「先建 Evidence、再 run_backend」——
+      2026-12-12 实测 gate_note_run 的 D 段：
+      `ev2 = Evidence(...)` 认领了 **C 段遗留的 run**（8.0 s），
+      随后 `ev2.note_run(run2)` 又记了真正的 8.0 s，
+      信封里出现 16.0 s 的记录，而总墙钟只有 12.5 s，覆盖率 128%。
+      单次记录超过总墙钟，物理上不可能。
+
+    **after_seq 必须传「上次被认领的序号」`_last_claim_seq()`，不能传
+    `_current_run_seq()`**：后者是已登记的最高序号，在「先跑后端、再建
+    Evidence」的顺序下正好等于待认领 run 自己的序号，`seq > after_seq`
+    不成立 → 认领被当成陈旧数据丢掉。2026-12-13 实测就是这样：
+    机制在位、判据有、变异体全杀，而 `timing.timed_out` 仍然是恒 False。
     """
-    run = getattr(_LAST_RUN, "value", None)
+    v = getattr(_LAST_RUN, "value", None)
+    if v is None:
+        return None
+    seq, run = v
+    if seq <= after_seq:
+        return None                     # 陈旧：属于更早的一次操作
     try:
         _LAST_RUN.value = None
+        _CLAIM_SEQ.value = seq
     except Exception:                                            # noqa: BLE001
         pass
     return run
@@ -617,6 +660,10 @@ class Evidence(object):
         # 计时与阶段标记：没有它们，「后端跑了 300 s 才超时」和「后端立刻崩了」
         # 在信封里长得一模一样（2026-12-06 实测 capa 超时被报成 duration 0）。
         self._t0 = time.time()
+        # 认领窗口的起点 = 上次被认领走的序号，**不是**已登记的最高序号。
+        # 见 _last_claim_seq() 的 docstring：用最高序号会让「先跑后端、
+        # 再建 Evidence」这种顺序永远认领不到，`timing.timed_out` 恒 False。
+        self._birth_seq = _last_claim_seq()
         self._stage = None
         # timed_out 的唯一来源是 note_run()。但 note_run 是**手动的** ——
         # 全仓 11 个驱动里 7 个从没调用过（jeb/jadx/uc/angr/kuna/android/
@@ -631,9 +678,35 @@ class Evidence(object):
         # 自动认领本线程最近一次 run：take_last_run() 会**取走**它，
         # 保证一次 run 只归属一个信封（否则上一次的 timed_out 会渗进
         # 下一个无关信封，制造假超时 —— 比漏记更坏）。
-        _auto = take_last_run()
-        if _auto is not None:
-            self.note_run(_auto)
+        #
+        # 但**不能在这里就把 limitation 写死**：2026-12-12 实测，
+        # `ev = Evidence(...)`（自动认领 run A，label="backend"）之后
+        # `ev.note_run(runA, label="probe", runs=[...])` 又会追加一遍，
+        # 于是同一次 run 的 duration 被累加两次。gate_note_run 的 D 段
+        # 因此报出 `唯一记录=16.0s / elapsed=12.4s / 覆盖率 129.3%` ——
+        # 单次记录超过总墙钟，物理上不可能。
+        # 更坏的是上面这句注释原本就写着「且会覆盖这里」，而实现只追加：
+        # 注释描述的契约与代码不一致，是最难被发现的一种缺陷。
+        #
+        # 修法：认领时只**挂起**，等到 envelope() 落盘那一刻，如果同一
+        # 个 run 没被任何手工 note_run 认走，才补记。timed_out 仍然在
+        # 构造时立即置位 —— 那是 timing 的语义，不依赖 limitation 文本。
+        # 自动认领本线程最近一次 run。
+        #
+        # 2026-12-13 修正：原实现只在 __init__ 里 take_last_run(after_seq=birth)
+        # 认领一次，而 `_birth_seq` 取的是**构造时的当前序号**，take_last_run
+        # 却要求 `seq > after_seq` —— 于是「构造时没有更新的 run」恒成立，
+        # **自动认领永远返回 None**。加上 8 个驱动全是「先建 Evidence、
+        # 再 run_backend」的顺序（E-first），这个机制从一开始就是死代码：
+        # `timing.timed_out` 仍然恒 False，也就是它本该治的那个病。
+        # 实测（2026-12-13）：H2/H4 两条判据红了，而 gate_envelope_mutations
+        # 的 20 个变异体仍全 KILLED —— 因为没有一个变异体碰这条路径。
+        #
+        # 修法：把认领推迟到真正知道「这次操作做过哪些 run」的时刻，
+        # 即 envelope() 落盘前（见 _flush_auto_run）。构造时只记下起点序号。
+        self._auto_seq_floor = self._birth_seq
+        self._auto_pending = False
+        self._recorded_runs = []      # 已被手工 note_run 记过的 run 身份
 
     # ── 计时 ───────────────────────────────────────────────────────────
 
@@ -660,6 +733,10 @@ class Evidence(object):
             return self
         if getattr(run, "timed_out", False):
             self._timed_out = True
+
+        # 记进 _recorded_runs：envelope() 最后会自动认领本窗口内的那次 run，
+        # 凡是被手工记过的就不再补一遍（否则同一次 duration 计两次）。
+        self._recorded_runs.append(run)
 
         seq = [r for r in (runs or []) if r is not None]
         if seq and run not in seq:
@@ -1022,7 +1099,34 @@ class Evidence(object):
     def exit_code(self):
         return _VERDICT_TO_EXIT[self.verdict]
 
+    def _flush_auto_run(self):
+        """在 envelope() 落盘前认领本信封窗口内的那次 run。
+
+        窗口 = (构造本 Evidence 时的序号, 落盘时的序号]。
+        run_backend 自己登记，所以「先建 Evidence、再跑后端」的驱动
+        （8/8 全是这个顺序）也能拿到 timed_out，不需要任何手工 note_run。
+
+        只认领**没被手工 note_run 记过**的那一次：手工记账可能带 runs= 重试
+        序列，自动补记再追加一遍会让同一次 run 的 duration 计两次 ——
+        2026-12-12 实测 gate_note_run 的 D 段因此报出覆盖率 129.3%
+        （单次记录超过总墙钟，物理上不可能）。
+
+        已知边界：两个 Evidence 同时存活且各自之间都跑过后端时，后者可能
+        认领到前者的 run。全仓 8 个驱动都是「建 Evidence → 跑 → emit」
+        串行使用，没有嵌套；真出现嵌套时这条注释会被翻出来。
+        """
+        run = take_last_run(after_seq=self._auto_seq_floor)
+        if run is None:
+            return
+        if any(r is run for r in self._recorded_runs):
+            return                      # 已被手工 note_run 记过，不重复追加
+        if getattr(run, "timed_out", False):
+            self._timed_out = True
+        self.note_run(run)
+
     def envelope(self, payload=None):
+        # 落盘前认领自动 run：此时才知道这次操作到底跑过什么。
+        self._flush_auto_run()
         return {
             "evidence_id": "ev-" + uuid.uuid4().hex[:12],
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

@@ -240,7 +240,39 @@ def main(argv):
     print("分母取错后，这句话的真实含义变成")
     print("  '工具必须把 1000 万个随机字节报告成字符串'")
     print("—— 那不是覆盖域要求，那是要求工具产生假阳性。")
-    return 0
+
+    # ── 判据 ────────────────────────────────────────────────────────────
+    # 到此为止全是论证与报告。runner 按 R6 把「没有结论行」记 CRASH，
+    # 与「判据失败」无法区分 —— 而本脚本要立的是一个**可被回归守住**的事实：
+    # 旧分母 ≈ 随机字节流的期望（即它数的不是字符串），而修正后的分母
+    # 把噪声块判掉。
+    #
+    # 三条判据：
+    #   D1 旧分母与随机期望的比值落在 0.9–1.1（"它在数随机字节"这个论断）
+    #   D2 噪声块占比 > 50%（修正后的分母确实把压缩载荷判成噪声）
+    #   D3 至少有一个 >= 50MB 的样本参与（小样本上这个论断没有意义）
+    big = [x for x in out if x[2] >= 50 * 1048576]
+    checks = []
+    for tag, path, size, old, a, b in big:
+        exp_rand = random_reference(size, 4)
+        rel = old / max(1, exp_rand)
+        tot_blk = a["blocks_real"] + a["blocks_noise"]
+        noise_pct = 100.0 * a["blocks_noise"] / max(1, tot_blk)
+        checks.append(("D1 %s 旧分母/随机期望≈1" % tag, 0.9 <= rel <= 1.1,
+                       "%.3f×" % rel))
+        checks.append(("D2 %s 噪声块>50%%" % tag, noise_pct > 50.0,
+                       "%.1f%%" % noise_pct))
+    checks.append(("D3 至少一个 >=50MB 样本", len(big) > 0,
+                   "big=%d / 全部=%d" % (len(big), len(out))))
+
+    print("\n=== 判据 ===")
+    bad = 0
+    for name, ok, detail in checks:
+        print("  %-4s %-40s %s" % ("PASS" if ok else "FAIL", name, detail))
+        if not ok:
+            bad += 1
+    print("\nPASS %d   FAIL %d" % (len(checks) - bad, bad))
+    return 0 if bad == 0 else 1
 
 
 if __name__ == "__main__":

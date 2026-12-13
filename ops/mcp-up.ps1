@@ -14,7 +14,7 @@
 #   .\mcp-up.ps1 -HeadlessJeb     # JEB 不抢前台按键，直接起 headless
 #   .\mcp-up.ps1 -IdaDb "C:\path\x.i64"
 param(
-  [int]$JebPort = 0,          # 0 = 自动：8425 已在听就用它，否则起 headless 9425
+  [int]$JebPort = 0,          # 0 = 自动：JEB_MCP_PORT 环境变量，否则 18425
   [switch]$HeadlessJeb,
   [int]$IdaPort = 8737,
   [string]$IdaDb = "$PSScriptRoot\..\ida-tests\hv.exe.i64",
@@ -28,7 +28,10 @@ $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot -Parent
 $jebTools = Join-Path $root 'jeb-tools'
 $idaTools = Join-Path $root 'ida-tools'
-$jebHome = Join-Path $root 'jeb'
+# 2026-12-12: the in-repo `jeb` tree is a WannaCry wreck (every jar is *.jar.WNCRY).
+# The clean 5.48.0 install lives at D:\jeb. JEB_HOME overrides both.
+$jebHome = if ($env:JEB_HOME) { $env:JEB_HOME } else { 'D:\jeb' }
+if (-not $JebPort -gt 0) { $JebPort = if ($env:JEB_MCP_PORT) { [int]$env:JEB_MCP_PORT } else { 18425 } }
 $idaHome = 'C:\Users\20484\ida95'
 $logDir = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Force $logDir | Out-Null
@@ -67,48 +70,31 @@ function Clear-StaleNexus {
 . "$PSScriptRoot\ui.ps1"
 
 Write-Host '== 1/6 JEB MCP =='
-# 8425(GUI,33 工具含 open_project) 优先复用；都没有才动手。默认走 headless 9425：
-# GUI 那条要抢前台 + 发 F10/方向键，无人值守时是危险动作，只有显式不加 -HeadlessJeb
-# 且没有等价 GUI 时才尝试。
-$jebGui = Test-Port 8425
-$jebHead = Test-Port 9425
-if ($JebPort -gt 0) {
-  if (Test-Port $JebPort) { Write-Host ("  [skip] {0} already listening" -f $JebPort) }
-  elseif ($HeadlessJeb -or $JebPort -eq 9425) {
-    Start-Process -FilePath (Join-Path $jebTools 'jebmcp.cmd') -ArgumentList "$JebPort" `
-      -WorkingDirectory $jebTools -WindowStyle Hidden `
-      -RedirectStandardOutput (Join-Path $logDir 'jeb-mcp.log') `
-      -RedirectStandardError (Join-Path $logDir 'jeb-mcp.err.log') | Out-Null
-    Wait-Port $JebPort 90 'JEB MCP' | Out-Null
-  }
-  else {
-    Write-Host '  [gui] 走 GUI 托管（含 open_project）'
-    & pwsh -NoProfile -File (Join-Path $jebTools 'jeb-gui-mcp.ps1') -Port $JebPort -TimeoutSec 150
-    if (-not (Test-Port $JebPort)) { Write-Warning "  JEB GUI MCP 未就绪（端口 $JebPort）" }
-  }
-}
-elseif ($jebGui) {
-  Write-Host '  [skip] JEB GUI MCP 8425 already listening（33 工具）'
-}
-elseif ($jebHead) {
-  Write-Host '  [skip] JEB headless MCP 9425 already listening（27 工具）'
-}
-elseif ($HeadlessJeb) {
-  Start-Process -FilePath (Join-Path $jebTools 'jebmcp.cmd') -ArgumentList '9425' `
-    -WorkingDirectory $jebTools -WindowStyle Hidden `
-    -RedirectStandardOutput (Join-Path $logDir 'jeb-mcp.log') `
-    -RedirectStandardError (Join-Path $logDir 'jeb-mcp.err.log') | Out-Null
-  Wait-Port 9425 90 'JEB MCP (headless)' | Out-Null
+# 2026-12-12 重写。原来是 "8425 GUI / 9425 headless 二选一"，但**这两个端口在这台
+# 机器上永远 bind 不了**：`netsh int ipv4 show excludedportrange protocol=tcp` 把
+# 8361-8460 与 9411-9610 两段都保留给了别的用途，bind() 报 "Address already in use"
+# 而 netstat 上没有任何监听。所以 8425/9425 不是"可选端口"，是"死端口"。
+# 现在只有一条 headless 路径，端口 = -JebPort > JEB_MCP_PORT > 18425，
+# 起不来就直说，不再猜别的端口。
+if (Test-Port $JebPort) {
+  Write-Host ("  [skip] JEB MCP already listening on {0}" -f $JebPort)
 }
 else {
-  # 默认也走 headless：GUI 的按键自动化需要前台独占，不适合当默认路径。
-  # 要 33 工具（open_project/run_script）就显式 .\mcp-up.ps1 -JebPort 8425。
-  Write-Host '  [headless] 默认不抢前台，起 9425；要 GUI 托管请 -JebPort 8425'
-  Start-Process -FilePath (Join-Path $jebTools 'jebmcp.cmd') -ArgumentList '9425' `
+  # GUI 托管那条路径要抢前台 + 发 F10/方向键，无人值守时是危险动作，已不在默认路径里。
+  # 要 33 工具（open_project/run_script）请手动跑 jeb-tools\jeb-gui-mcp.ps1。
+  $portFile = Join-Path $jebTools 'jeb-mcp-port.txt'
+  Remove-Item $portFile -Force -ErrorAction SilentlyContinue
+  Write-Host ("  [headless] starting JEB MCP on {0} (JEB_HOME={1})" -f $JebPort, $jebHome)
+  Start-Process -FilePath (Join-Path $jebTools 'jebmcp.cmd') -ArgumentList "$JebPort" `
     -WorkingDirectory $jebTools -WindowStyle Hidden `
     -RedirectStandardOutput (Join-Path $logDir 'jeb-mcp.log') `
     -RedirectStandardError (Join-Path $logDir 'jeb-mcp.err.log') | Out-Null
-  Wait-Port 9425 90 'JEB MCP (headless)' | Out-Null
+  if (-not (Wait-Port $JebPort 120 'JEB MCP (headless)')) {
+    Write-Warning ("  JEB MCP 未起来。见 {0}\jeb-mcp.log；端口被 Windows 保留段占用时 JebMcpBoot 会指名该段。" -f $logDir)
+  }
+  elseif (Test-Path $portFile) {
+    Write-Host ("  [port-file] {0}" -f (Get-Content $portFile -Raw).Trim())
+  }
 }
 
 Write-Host '== 2/6 jadx MCP =='

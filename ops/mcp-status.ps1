@@ -4,7 +4,7 @@
 # jadx(18650 插件 / 18651 桥)、Binary Ninja(24642 MCP / 24643 插件桥)、Burp(9876 SSE)
 # 全报成 DOWN —— 那些后端其实在跑。JEB 现在两种托管都列，GUI 那行标出来。
 param(
-  [int]$JebPort = 0,          # 0 = 自动：9425 优先，其次 8425
+  [int]$JebPort = 0,          # 0 = 自动：JEB_MCP_PORT 环境变量，否则 18425
   [int]$IdaPort = 8737,
   [int]$JadxPort = 18650,
   [int]$JadxMcpPort = 18651,
@@ -17,6 +17,14 @@ param(
 $root = Split-Path $PSScriptRoot -Parent
 $probe = Join-Path $root 'jeb-tools\mcp.ps1'
 $nexusDir = Join-Path $env:APPDATA 'Hex-Rays\IDA Pro\nexus\instances'
+# 2026-12-12: 8425/9425 在本机是 Windows 保留段（bind 必失败），JEB 现在默认 18425，
+# 并把真实端口写进 jeb-tools\jeb-mcp-port.txt。优先读那个文件，读不到才用默认值。
+if (-not $JebPort -gt 0) { $JebPort = if ($env:JEB_MCP_PORT) { [int]$env:JEB_MCP_PORT } else { 18425 } }
+$jebPortFile = Join-Path $root 'jeb-tools\jeb-mcp-port.txt'
+if ($JebPort -le 8192 -and (Test-Path $jebPortFile)) {
+  $m = [regex]::Match((Get-Content $jebPortFile -Raw), ':(\d{4,5})')
+  if ($m.Success) { $JebPort = [int]$m.Groups[1].Value }
+}
 
 function Get-PortPid([int]$p) {
   $c = Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -33,18 +41,16 @@ function Get-ToolCount([int]$p) {
 }
 
 Write-Host '--- MCP endpoints ---'
-# JEB：9425 headless(27 工具) 与 8425 GUI(33 工具，含 open_project) 都算在线，
-# 行尾标出是哪种托管 —— 只看端口号会误判"降级"。
-if ($JebPort -gt 0) { $jebPorts = @($JebPort) } else { $jebPorts = @(9425, 8425) }
-foreach ($p in $jebPorts) {
+# JEB：2026-12-12 起只有 headless 一条路径（8425/9425 是 Windows 保留段，bind 必失败）。
+# 端口来自 -JebPort / JEB_MCP_PORT / jeb-mcp-port.txt / 18425 回退，见文件头。
+foreach ($p in @($JebPort)) {
   $procId = Get-PortPid $p
-  $mode = if ($p -eq 8425) { 'gui' } else { 'headless' }
   if ($procId) {
     $n = Get-ToolCount $p
-    Write-Host ("  {0,-4} 127.0.0.1:{1,-5} pid={2,-7} tools={3} ({4})" -f 'JEB', $p, $procId, $n, $mode)
+    Write-Host ("  {0,-4} 127.0.0.1:{1,-5} pid={2,-7} tools={3} ({4})" -f 'JEB', $p, $procId, $n, 'headless')
   }
   else {
-    Write-Host ("  {0,-4} 127.0.0.1:{1,-5} DOWN ({2})" -f 'JEB', $p, $mode)
+    Write-Host ("  {0,-4} 127.0.0.1:{1,-5} DOWN ({2})" -f 'JEB', $p, 'headless')
   }
 }
 foreach ($item in @(

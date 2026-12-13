@@ -1106,6 +1106,15 @@ def _audit_funcs_against_pdata(path, parsed):
 
     # 真实 call/jmp 目标: 只在权威函数边界内反汇编, 避免逐字节扫 e8/e9
     # (4 MB 可执行段上会造出上万条假目标 —— 第一版 gate 就是这么错的)。
+    #
+    # 两处性能修正（2026-12-13 实测，都是为了 P8b 那条计时判据真的能过）：
+    #  1. `disasm_lite` 而不是 `disasm`。后者每条指令都构造一个 capstone
+    #     Python 对象（`cs_insn.__init__` → `copy_ctypes`），在本样本 392 万条
+    #     指令上是 **8.26 s**，而 `disasm_lite` 只回 `(addr, size, mnemonic,
+    #     op_str)` 元组，同样 392 万条 / 同样 210115 个命中，只要 **3.14 s**。
+    #     两者结果逐条相同 —— 这不是"用精度换速度"。
+    #  2. 段查找移出循环。原来对每个目标地址线性扫 `sect_ranges` 找所在段，
+    #     每轮 2 次，2737 个函数 → 上万次区间比较，全在白跑。
     call_t = set()
     try:
         from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -1116,26 +1125,22 @@ def _audit_funcs_against_pdata(path, parsed):
                 sect_ranges.append((IB + s.VirtualAddress,
                                     IB + s.VirtualAddress + s.SizeOfRawData,
                                     s.PointerToRawData))
+        # 先把每个 .pdata 起始地址解析成 (va, 文件偏移, 可读长度) 三元组。
+        # 这一步本来就是每函数一次，但原来写成两层嵌套线性查找，且长度与
+        # 偏移各扫一遍；合并成一次扫描。
+        jobs = []
         for a in starts:
-            end = None
             for lo, hi, rp in sect_ranges:
                 if lo <= a < hi:
-                    end = hi
+                    ln = min(hi - a, 0x1000)   # 每函数最多看 4 KB
+                    if ln > 0:
+                        jobs.append((a, rp + (a - lo), ln))
                     break
-            ln = min((end - a) if end else 0, 0x1000)   # 每函数最多看 4 KB
-            if ln <= 0:
-                continue
-            off = None
-            for lo, hi, rp in sect_ranges:
-                if lo <= a < hi:
-                    off = rp + (a - lo)
-                    break
-            if off is None:
-                continue
-            for ins in md.disasm(raw[off:off + ln], a):
-                if ins.mnemonic in ("call", "jmp") and ins.op_str.startswith("0x"):
+        for a, off, ln in jobs:
+            for _addr, _size, mne, ops in md.disasm_lite(raw[off:off + ln], a):
+                if (mne == "call" or mne == "jmp") and ops.startswith("0x"):
                     try:
-                        t = int(ins.op_str, 16)
+                        t = int(ops, 16)
                     except ValueError:
                         continue
                     if IB <= t < IB + img:

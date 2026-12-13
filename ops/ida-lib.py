@@ -391,13 +391,51 @@ def _funcs(db, args, target):
         return {"count": 1, "functions": [row], "single": True, "ok": True}
 
     rx, lim = _filter(args), _limit(args)
+
+    # 段表先建一次：by_section 需要「某个 ea 属于哪个段」。
+    # 这里不能省 —— `cli-ida` 与 `cli-ghidra` 都报 by_section，只有
+    # `cli-idalib` 报 `{}`，于是**同一个二进制、同一个 IDA 内核**，
+    # 两条路径给出的段分布一个是 794/615/136/43、另一个是空。
+    # 那个空不是「这个二进制没有段」，而是「这条路径没算」——
+    # 正是 AGENTS.md §0.4 第 2 条要防的形态：结论看似成立，
+    # 而判据的输入量是 0。交叉核对靠 by_section 对齐段，缺了它
+    # cli-idalib 就只能验总数、验不了分布。
+    _segs = []
+    try:
+        for r in db.segments.get_all():
+            try:
+                _segs.append((int(getattr(r, "start_ea", 0)),
+                              int(getattr(r, "end_ea", 0)),
+                              str(db.segments.get_name(
+                                  db.segments.get_at(getattr(r, "start_ea", 0)))
+                                  or "")))
+            except Exception:  # noqa: BLE001
+                _segs.append((int(getattr(r, "start_ea", 0)),
+                              int(getattr(r, "end_ea", 0)), ""))
+
+        def _sect_of(ea):
+            for s, e, nm in _segs:
+                if s <= ea < e:
+                    return nm
+            return None
+    except Exception:  # noqa: BLE001
+        def _sect_of(ea):
+            return None
+
     # 先数全、再截断（同 ghidra-batch.py 的理由）：凑够 lim 就 break 会让
     # 驱动不知道总数，而信封仍会声称一个 total —— 那是假信息，不是 unknown。
+    scanned_bs = {}
+    rows = []
     for fa in db.functions.get_all():
         nm = str(getattr(fa, "name", ""))
+        ea = int(getattr(fa, "start_ea", 0))
+        # by_section 按**扫描面**统计（filter 之前）—— 否则 filter 不匹配时
+        # 整张表塌成 {}，与「整个程序没有函数」不可区分。
+        _k = str(_sect_of(ea))
+        scanned_bs[_k] = scanned_bs.get(_k, 0) + 1
         if rx is not None and not rx.search(nm):
             continue
-        rec = {"ea": hex(getattr(fa, "start_ea", 0)), "name": nm}
+        rec = {"ea": hex(ea), "name": nm, "section": _sect_of(ea)}
         try:
             sz = getattr(fa, "size")
             rec["size"] = sz() if callable(sz) else sz
@@ -405,10 +443,20 @@ def _funcs(db, args, target):
             rec["size"] = None
         rows.append(rec)
     total = len(rows)
+    matched = total                       # filter 之后的匹配数
+    # by_section_matched：本次返回（含 filter+limit）里的分布，与扫描面分开报
+    matched_bs = {}
+    for r in rows:
+        k = str(r.get("section"))
+        matched_bs[k] = matched_bs.get(k, 0) + 1
+    scanned_bs = dict(sorted(scanned_bs.items(), key=lambda x: -x[1]))
+    matched_bs = dict(sorted(matched_bs.items(), key=lambda x: -x[1]))
     if lim:
         rows = rows[:lim]
     return {"count": len(rows), "functions": rows, "single": False,
-            "total": total, "ok": True}
+            "total": total, "matched": matched,
+            "by_section": scanned_bs, "by_section_matched": matched_bs,
+            "filter": args.get("filter") or None, "ok": True}
 
 
 def _disasm(db, args, target):
@@ -1807,6 +1855,19 @@ def _batch_decompile(db, args):
 
 
 def main(argv=None):
+    # idapro 只装在 D:\python.exe 与 re-venv 里，系统 Python310 没有。
+    # 用别的解释器敲这个脚本时自己换过去 —— 环境错不该变成使用者的知识负担，
+    # 也不该让 `cli-idalib` 在系统解释器下报 `No module named 'idapro'`
+    # 而看起来像「IDALIB 后端坏了」。必须早于 argparse 与任何 IDA import。
+    #
+    # 2026-12-12 实测：系统 python 下 `cli-idalib info` 返回
+    # `verdict=partial / fatal="idalib 不可用" / detail="No module named 'idapro'"`，
+    # 而同一台机器的 `D:\python.exe` 与 `re-venv` 都能 `import idapro`。
+    # ghidra-batch.py 早就这么做了（`reexec_with(KNOWN_PYGHIDRA_PYTHON[0], ...)`），
+    # idalib 缺这一步是**同一个缺陷的另一处未修**。
+    for _py in (r"D:\python.exe",
+                r"C:\Users\20484\tools\re-venv\Scripts\python.exe"):
+        recli.reexec_with(_py, "idapro", "RECLI_REEXEC_IDALIB")
     ap = recli.UsageParser(
         description="IDA Pro 驱动 (idalib / ida_domain) —— 26 动词 + 脚本逃生舱")
     ap.add_argument("mode", choices=list(VERBS))

@@ -89,8 +89,13 @@ BACKENDS: dict[str, dict] = {
         "kind": "http",
         "discover": "jeb",
         "timeout": 180,
-        "note": ("JEB MCP：headless(jebmcp.cmd, 27 工具) 或 GUI(jeb-gui-mcp.ps1, 33 工具含 "
-                 "open_project)；端口由启动参数决定，自动发现"),
+        # 2026-12-12 实测更正：headless 就报 **32 个工具且含 open_project**，
+        # 不再是旧文档写的「headless 27 / GUI 33」。JebMcpServer 用 bind 主机名
+        # 是否回环决定注册那 5 个写工具，headless 绑 127.0.0.1 因此全都在。
+        # 真正的分支是 **回环 vs 非回环**，不是 headless vs GUI —— 写端口和工具数
+        # 之前先 `python jeb-tools/jeb.py --port <p> tools` 数一遍。
+        "note": ("JEB MCP：实测 32 工具含 open_project（headless 与 GUI 同；真正分支是 "
+                 "bind 是否回环而非启动形态）；端口由启动参数决定，自动发现"),
     },
     "jadx": {
         "kind": "http",
