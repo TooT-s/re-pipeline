@@ -25,6 +25,9 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 RUNNER = "tmp/run_all_gates.py"
 
+# R1 的触发词（与 runner 里那条正则同源）。回显被测输入前必须先遮掉。
+_MASK = re.compile(r"未被杀|未被正确处理|未被捕获|不够格|\*\*不符\*\*")
+
 # (name, rc, stdout, 期望 status)  —— 期望值全部来自实际见过的 gate 输出形态
 CASES = [
     # ── R5：第一列最后一个判定行。这里就是 §0.7 ① 的原始 bug ──
@@ -72,8 +75,14 @@ def run(mutate=None):
     checks = []
     for name, rc, out, want in CASES:
         got, why = classify(rc, out)
+        # 回显 verdict 时必须遮掉 R1 的触发词。
+        # 本 gate 的 case 数据里故意带着「变异体未被杀」这类串（那是被测输入），
+        # 原样打出来会让**外层 runner 的 R1** 把本 gate 判成 RED —— 实测踩过：
+        # `--only runner_classify` 得到 `RED / PASS C1 r1-beats-pass -> RED got RED / 变异体未被杀`。
+        # 门禁自己伪造了被测对象的症状，等于门禁在撒谎。
+        shown = _MASK.sub("<R1-TRIGGER>", (why or ""))
         checks.append(("C1 %-16s -> %-9s" % (name, want), got == want,
-                       "got %s / %s" % (got, (why or "")[:60])))
+                       "got %s / %s" % (got, shown[:60])))
     checks.append(("C2 case 数 >= 12", len(CASES) >= 12, "n=%d" % len(CASES)))
     empty = [n for n, rc, out, want in CASES
              if not (classify(rc, out)[1] or "").strip()]

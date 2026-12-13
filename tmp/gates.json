@@ -1,0 +1,564 @@
+{
+ "by_tier": {
+  "fast": 30,
+  "medium": 20,
+  "slow": 14,
+  "unknown": 0
+ },
+ "count": 64,
+ "gates": {
+  "aggregator_bytes": {
+   "cost": 10.6,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "gate: 聚合器在驱动输出非 JSON 时不得自己崩掉",
+   "tier": "fast"
+  },
+  "aggregator_collision": {
+   "cost": 104.4,
+   "deps": [
+    "ops/stack_mcp.py"
+   ],
+   "desc": "聚合器碰撞 —— 聚合层不得改写驱动说的话。",
+   "tier": "medium"
+  },
+  "apk_collision": {
+   "cost": 40.8,
+   "deps": [
+    "ops/jadx-batch.py",
+    "ops/jeb-batch.py"
+   ],
+   "desc": "jeb vs jadx 类表碰撞（APK 侧，对应 .so 侧的 gate_backend_collision）。",
+   "tier": "medium"
+  },
+  "backend_collision": {
+   "cost": 51.3,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "gate: 五个反编译后端的 funcs 交叉核对（碰撞）。",
+   "tier": "medium"
+  },
+  "bn_readside_limit": {
+   "cost": 465.5,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "bn 读侧三个动词的 limit 契约: relocs / segments / sections。",
+   "tier": "slow"
+  },
+  "cached_builduc": {
+   "cost": 2.5,
+   "deps": [
+    "ops/uc-batch.py",
+    "ops/uc_batch_lib.py"
+   ],
+   "desc": "gate：缓存路径 vs 原 build_uc，执行结果必须逐函数一致。",
+   "tier": "fast"
+  },
+  "callees_caps": {
+   "cost": 35.1,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "K1 单独验证: callees 的 caps 在 limit 下是否撒谎。",
+   "tier": "medium"
+  },
+  "capa_rules_shape": {
+   "cost": 0.1,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate: capa 驱动必须能把 capa 10.x 的 `rules`-only 输出解析成命中能力。",
+   "tier": "fast"
+  },
+  "capa_selfcheck": {
+   "cost": 0.5,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate 自检：往驱动的副本里注入已知错误，确认 gate 会报 FAIL。",
+   "tier": "fast"
+  },
+  "caps_contract": {
+   "cost": 272.2,
+   "deps": [
+    "ops/cli_backends.py",
+    "ops/recli.py"
+   ],
+   "desc": "gate: caps{returned,total,truncated} 必须是可用的截断信号。",
+   "tier": "slow"
+  },
+  "caps_nonpaged": {
+   "cost": 231.7,
+   "deps": [
+    "ops/cli_backends.py",
+    "ops/recli.py"
+   ],
+   "desc": "gate: B 类 6 处 caps 的 returned/维度必须正确。",
+   "tier": "slow"
+  },
+  "caps_rest": {
+   "cost": 29.5,
+   "deps": [
+    "ops/angr-batch.py",
+    "ops/cli_backends.py",
+    "ops/ida-batch.py",
+    "ops/kuna-batch.py"
+   ],
+   "desc": "gate: kuna/angr/ida 的 cap 也要能表达截断。",
+   "tier": "medium"
+  },
+  "caps_xref_family": {
+   "cost": 234.7,
+   "deps": [
+    "ops/bn-batch.py"
+   ],
+   "desc": "gate-bench: caps.total 不许把 min(limit, real) 当成「上游一共这么多」。",
+   "tier": "slow"
+  },
+  "coverage_denominator": {
+   "cost": 251.1,
+   "deps": [
+    "ops/cli_backends.py",
+    "ops/jadx-batch.py"
+   ],
+   "desc": "gate_coverage_denominator.py —— 修正 C4 的分母，并据此重判 coverage。",
+   "tier": "slow"
+  },
+  "de4dot_argv": {
+   "cost": 9.3,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate: de4dot 驱动的两种调用形态都必须真的作用到样本上。",
+   "tier": "fast"
+  },
+  "de4dot_selfcheck": {
+   "cost": 26.8,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate 自检：确认 gate_de4dot_argv.py 能抓到\"参数顺序写错\"这个 bug。",
+   "tier": "medium"
+  },
+  "decode": {
+   "cost": 0.1,
+   "deps": [
+    "ops/recli.py"
+   ],
+   "desc": "gate: recli._decode 在混合编码流上是否保住多数派。",
+   "tier": "fast"
+  },
+  "decode_parity": {
+   "cost": 0.1,
+   "deps": [
+    "ops/recli.py"
+   ],
+   "desc": "gate: 两份 _decode 必须给出同一个答案。",
+   "tier": "fast"
+  },
+  "decode_selfcheck": {
+   "cost": 0.6,
+   "deps": [
+    "ops/recli.py"
+   ],
+   "desc": "gate_decode.py 的自我审查：判据会不会因为「选错编码」而变红？",
+   "tier": "fast"
+  },
+  "dex_legal": {
+   "cost": 54.5,
+   "deps": [
+    "ops/jadx-batch.py"
+   ],
+   "desc": "gate: `legal = hsize + d_size` 少算整个 ID 表区 —— appended_bytes 系统性虚报。",
+   "tier": "medium"
+  },
+  "diff_sig": {
+   "cost": 0.1,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "GATE 2：比对两份执行签名，给出 gate 判定。",
+   "tier": "fast"
+  },
+  "envelope_mutations": {
+   "cost": 2.4,
+   "deps": [
+    "ops/recli.py"
+   ],
+   "desc": "gate_envelope_semantics 的自证伪器 —— 证明那 30 条判据真的会红",
+   "tier": "fast"
+  },
+  "envelope_semantics": {
+   "cost": 0.1,
+   "deps": [
+    "ops/recli.py"
+   ],
+   "desc": "gate: recli 的断言原语与聚合语义 —— 48 个 gate 共同踩的那块地板",
+   "tier": "fast"
+  },
+  "filter_total": {
+   "cost": 150.1,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "filter 下的 total 语义 —— 第三例「报的量不是要报的量」。",
+   "tier": "medium"
+  },
+  "five_way_collision": {
+   "cost": 259.6,
+   "deps": [
+    "ops/bn-batch.py",
+    "ops/cli_backends.py",
+    "ops/ghidra-batch.py",
+    "ops/ida-batch.py",
+    "ops/jadx-batch.py",
+    "ops/jeb-batch.py"
+   ],
+   "desc": "五路 CLI 碰撞：ida / idalib / bn / ghidra / jeb / jadx 在同一批输入上的可比量。",
+   "tier": "slow"
+  },
+  "format_family_collision": {
+   "cost": 226.4,
+   "deps": [
+    "ops/bn-batch.py"
+   ],
+   "desc": "格式家族碰撞：zip 容器喂给 native 前端，谁诚实、谁在猜。",
+   "tier": "slow"
+  },
+  "funcs_coverage": {
+   "cost": 3.4,
+   "deps": [
+    "ops/bn-batch.py",
+    "ops/ghidra-batch.py",
+    "ops/ida-batch.py"
+   ],
+   "desc": "gate: funcs 的 total 对「自定义可执行段」是否诚实 / 函数表是否内部自洽",
+   "tier": "fast"
+  },
+  "funcs_pdata_audit": {
+   "cost": 345.0,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "gate: funcs_audit —— 用 .pdata 核对函数表, 不把幻觉当事实",
+   "tier": "slow"
+  },
+  "gh_batch": {
+   "cost": 7.2,
+   "deps": [
+    "ops/gh-batch.py"
+   ],
+   "desc": "tmp/gate_gh_batch.py — 离线判据 gate（不打网络）。",
+   "tier": "fast"
+  },
+  "gh_mcp": {
+   "cost": 2.26,
+   "deps": [
+    "ops/gh-mcp.py"
+   ],
+   "desc": "tmp/gate_gh_mcp.py —— `ops/gh-mcp.py` 外壳的判据门禁。",
+   "tier": "fast"
+  },
+  "ghidra_hard": {
+   "cost": 42.7,
+   "deps": [
+    "ops/cli_backends.py",
+    "ops/ghidra-batch.py"
+   ],
+   "desc": "gate: ghidra 在 rsize=0 / 加密段 / VMP 节上的函数识别判据",
+   "tier": "medium"
+  },
+  "ghidra_readside_caps": {
+   "cost": 1575.2,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "ghidra 五个读动词的 caps 契约: 一律走聚合器 call, 不直连驱动。",
+   "tier": "slow"
+  },
+  "heavy_timeout": {
+   "cost": 201.6,
+   "deps": [
+    "ops/android-batch.py",
+    "ops/angr-batch.py",
+    "ops/bn-batch.py",
+    "ops/cli_backends.py",
+    "ops/ghidra-batch.py",
+    "ops/ida-batch.py",
+    "ops/jadx-batch.py",
+    "ops/jeb-batch.py",
+    "ops/kuna-batch.py",
+    "ops/samples-batch.py",
+    "ops/triage-batch.py",
+    "ops/uc-batch.py"
+   ],
+   "desc": "gate_heavy_timeout.py —— 超重样本上的「超时 / 截断 / OOM」判据审计。",
+   "tier": "slow"
+  },
+  "hunt_hit_criteria": {
+   "cost": 0.8,
+   "deps": [
+    "ops/uc-batch.py"
+   ],
+   "desc": "hunt 命中判据的 gate: 阴性(误报必须消失) + 阳性(真串必须留下)。",
+   "tier": "fast"
+  },
+  "jadx_caps": {
+   "cost": 97.6,
+   "deps": [
+    "ops/jadx-batch.py"
+   ],
+   "desc": "gate: cli-jadx 的截断必须可表达。",
+   "tier": "medium"
+  },
+  "jeb_disasm": {
+   "cost": 32.7,
+   "deps": [
+    "ops/jeb-batch.py",
+    "ops/recli.py"
+   ],
+   "desc": "gate: `cli-jeb disasm` 的判据与操作数渲染。",
+   "tier": "medium"
+  },
+  "limit_effective": {
+   "cost": 1237.1,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "gate: 聚合器宣传的 --limit 必须真的生效, 且 caps 必须如实描述。",
+   "tier": "slow"
+  },
+  "magic_kind": {
+   "cost": 0.4,
+   "deps": [
+    "ops/samples-batch.py"
+   ],
+   "desc": "gate for `_magic_kind` + `cmd_stat`：PE 桶 150x 虚高那件事的判据。",
+   "tier": "fast"
+  },
+  "manifest_check": {
+   "cost": 0.09,
+   "deps": [
+    "tmp/build_gate_manifest.py",
+    "tmp/gates.json",
+    "tmp/run_all_gates.py"
+   ],
+   "desc": "gate_manifest_check —— 防止 gate 无限增殖、且防止「加了但没人管」。",
+   "tier": "fast"
+  },
+  "mlil_truth": {
+   "cost": 116.4,
+   "deps": [
+    "ops/bn-batch.py"
+   ],
+   "desc": "gate: bn mlil 的 block_count 必须是不随 --limit 缩水的真值。",
+   "tier": "medium"
+  },
+  "note_run": {
+   "cost": 36.0,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate: 信封里的耗时必须可对账。",
+   "tier": "medium"
+  },
+  "note_run_selfcheck": {
+   "cost": 146.0,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "变异自检：证明 gate_note_run 的四段判据真的会红。",
+   "tier": "medium"
+  },
+  "proc_tree": {
+   "cost": 18.9,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "gate: run_backend 超时后，后端派生的**子进程树**是否被清掉。",
+   "tier": "fast"
+  },
+  "proc_tree_selfcheck": {
+   "cost": 115.9,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "自检：gate_proc_tree 的判据能不能真的抓到缺陷？",
+   "tier": "medium"
+  },
+  "re_discover": {
+   "cost": 15.7,
+   "deps": [
+    "ops/re_discover.py"
+   ],
+   "desc": "gate: re_discover 的发现耗时、--help、编码、TCP 预检",
+   "tier": "fast"
+  },
+  "re_discover_selfcheck": {
+   "cost": 1.1,
+   "deps": [
+    "ops/re_discover.py"
+   ],
+   "desc": "gate 自检（re_discover）：把修复逐个退回，确认 gate 真的会红。",
+   "tier": "fast"
+  },
+  "reloc_stats": {
+   "cost": 0.8,
+   "deps": [
+    "ops/uc_batch_lib.py"
+   ],
+   "desc": "gate 1：reloc 统计与改动前基线逐项比对。",
+   "tier": "fast"
+  },
+  "runner_classify": {
+   "cost": 0.11,
+   "deps": [
+    "tmp/run_all_gates.py"
+   ],
+   "desc": "runner 的 classify() 判据 —— AGENTS.md §0.7 ① 的那条，第一次有 gate 守。",
+   "tier": "fast"
+  },
+  "shell_apk": {
+   "cost": 479.0,
+   "deps": [
+    "ops/cli_backends.py",
+    "ops/jadx-batch.py"
+   ],
+   "desc": "gate_shell_apk.py — 壳 APK 上「dex 缺失」判据的判据审计门",
+   "tier": "slow"
+  },
+  "sturb_corpus_verdict": {
+   "cost": 41.5,
+   "deps": [
+    "ops/uc-batch.py"
+   ],
+   "desc": "全库 verdict 分布回归：修复前后各库 sturb 的 verdict 应该怎么变？",
+   "tier": "medium"
+  },
+  "sturb_equiv": {
+   "cost": 0.5,
+   "deps": [
+    "ops/sturb_pure.py",
+    "ops/uc_batch_lib.py"
+   ],
+   "desc": "gate：sturb_pure.scan_words 与生产 sturb_scan 的 capstone 取槽结果是否等价。",
+   "tier": "fast"
+  },
+  "sturb_full": {
+   "cost": 6.6,
+   "deps": [
+    "ops/uc-batch.py"
+   ],
+   "desc": "gate: sturb 的 Cs 提升后，**核心结论**必须与 master 完全一致。",
+   "tier": "fast"
+  },
+  "sturb_full_selfcheck": {
+   "cost": 0.1,
+   "deps": [
+    "ops/uc_batch_lib.py"
+   ],
+   "desc": "gate: gate_sturb_full.py 的比对判据必须真的能抓回归。",
+   "tier": "fast"
+  },
+  "sturb_golden": {
+   "cost": 1.5,
+   "deps": [
+    "ops/uc_batch_lib.py"
+   ],
+   "desc": "端到端阳性对照：libsaasCorePlayer.so 上人工确认的 7 条明文。",
+   "tier": "fast"
+  },
+  "sturb_score": {
+   "cost": 28.9,
+   "deps": [
+    "ops/uc_batch_lib.py"
+   ],
+   "desc": "gate for fix/sturb-score：改判据前后必须同时满足三件事。",
+   "tier": "medium"
+  },
+  "sturb_verdict": {
+   "cost": 10.5,
+   "deps": [
+    "ops/uc-batch.py"
+   ],
+   "desc": "sturb 判据的四象限回归：每一种前提组合都必须落到正确的 verdict。",
+   "tier": "fast"
+  },
+  "sturb_verdict_selfcheck": {
+   "cost": 34.4,
+   "deps": [
+    "ops/uc-batch.py"
+   ],
+   "desc": "gate 的判据自检：本 gate 必须能**抓到**一次真正的 fail/partial。",
+   "tier": "medium"
+  },
+  "sweep_json": {
+   "cost": 14.8,
+   "deps": [
+    "ops/uc-batch.py"
+   ],
+   "desc": "gate 3：sweep/hunt 全量 JSON 逐字节比对（on_code 改动必须有此 gate）。",
+   "tier": "fast"
+  },
+  "taplmatch": {
+   "cost": 5.2,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate: 「证据文本截断后当判据」扫描器的判据有效性。",
+   "tier": "fast"
+  },
+  "timeout_evidence": {
+   "cost": 10.0,
+   "deps": [
+    "ops/cli_backends.py"
+   ],
+   "desc": "gate: 超时不能等于\"什么都没发生\"。",
+   "tier": "fast"
+  },
+  "triage_hard": {
+   "cost": 3620.6,
+   "deps": [
+    "ops/cli_backends.py",
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate_triage_hard.py —— `cli-triage` 判据回归门。",
+   "tier": "slow"
+  },
+  "xrefs_limit": {
+   "cost": 824.5,
+   "deps": [
+    "ops/ghidra-batch.py",
+    "ops/ida-batch.py"
+   ],
+   "desc": "gate: ghidra/ida 的 xrefs 必须让 --limit 生效, 且 caps 双参。",
+   "tier": "slow"
+  },
+  "yara_rules": {
+   "cost": 25.9,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate: yara 驱动必须区分「规则集编不过」与「跑完了没命中」。",
+   "tier": "medium"
+  },
+  "yara_selfcheck": {
+   "cost": 89.6,
+   "deps": [
+    "ops/triage-batch.py"
+   ],
+   "desc": "gate 自检：确认 gate_yara_rules.py 能抓到\"规则集编不过却被当成没命中\"。",
+   "tier": "medium"
+  }
+ },
+ "generated_by": "tmp/build_gate_manifest.py",
+ "tiers": {
+  "fast": "<=20s",
+  "medium": "20~200s",
+  "slow": ">200s"
+ },
+ "total_cost": 11650.7
+}

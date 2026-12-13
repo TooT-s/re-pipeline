@@ -11,6 +11,7 @@
 现在：完整输出里数 PASS/FAIL/SKIP 令牌，并单独识别汇总行；
       新增状态列 GREEN / RED / SKIP-ONLY / TIMEOUT / CRASH。
 """
+import json
 import os
 import re
 import subprocess
@@ -103,6 +104,7 @@ ORDER += [
     "aggregator_collision",  # cli_call 通道 == 直跑 argv 通道（11 后端）
     "gh_mcp",              # PASS 35 / FAIL 0；变异体 KILLED 7 / SURVIVED 0
     "runner_classify",     # PASS 14 / FAIL 0；变异体 zero-substring 被杀
+    "manifest_check",      # PASS 7 / FAIL 0；守 gates.json 自身（防增殖）
 ]
 
 # 2026-12-14：`gh_mcp` 是 `tmp/` 下唯一「盘上有、ORDER 里没有」的 gate。
@@ -162,9 +164,158 @@ ORDER += ["five_way_collision"]
 # container={"kind":"archive"} + assert_not_applicable。
 ORDER += ["format_family_collision"]
 
+# ── 按需选择 ────────────────────────────────────────────────────────────────
+# 全量 63 条实测 **11651 秒（194 分钟）**，其中前 15 条占 89.1%，27 条 <=20s
+# 的合计只占 1.1%。所以「每次都全量」不是更安全，而是更不可能被真的执行 ——
+# 一个跑不动的套件等于不存在（AGENTS.md §0.7 ③ 同一类错误）。
+#
+# 默认只跑 **fast 档（<=20s，29 条，约 2 分钟）**；慢档要么用 --full 显式要，
+# 要么用 --changed 按改动映射。**但选择必须留痕**：从不执行的 gate 会腐烂，
+# 所以每条 gate 的最近执行时间记在 tmp/gate_runs.json，--stale-days 把
+# 「太久没跑」的报出来（默认 14 天，只警告不判红 —— 它说的是台账陈旧，不是判据失败）。
+ARGS = sys.argv[1:]
+MANIFEST_PATH = os.path.join(ROOT, "tmp", "gates.json")
+
+
+def _arg(flag, default=None):
+    """取 --flag 的值。**后面紧跟另一个 --flag 时不算值** —— 否则
+    `--changed --list` 会让 git 收到 `git diff --name-only --list`，
+    调用静默失败 → 改动集为空 → 退回 fast 档，然后「看起来正常」。
+    实测踩过：这就是 --changed 一开始只选 2 条的原因。"""
+    for i, a in enumerate(ARGS):
+        if a == flag:
+            if i + 1 < len(ARGS) and not ARGS[i + 1].startswith("--"):
+                return ARGS[i + 1]
+            return default
+        if a.startswith(flag + "="):
+            return a.split("=", 1)[1]
+    return default
+
+
+def _flag_present(flag):
+    return flag in ARGS or any(a.startswith(flag + "=") for a in ARGS)
+
+
+def load_manifest():
+    if not os.path.isfile(MANIFEST_PATH):
+        return {}
+    try:
+        return json.load(open(MANIFEST_PATH, encoding="utf-8"))["gates"]
+    except Exception:
+        return {}
+
+
+MANIFEST = load_manifest()
+
+MODE = "fast"                     # 默认：只跑快档
+if _flag_present("--full"):
+    MODE = "full"
+if _flag_present("--changed"):
+    MODE = "changed"
+if _flag_present("--tier"):
+    MODE = "tier"
+ONLY = _arg("--only")
+
+selection_note = ""
+
+
+def _tier_of(g):
+    return (MANIFEST.get(g) or {}).get("tier", "unknown")
+
+
+def _deps_of(g):
+    return set((MANIFEST.get(g) or {}).get("deps") or [])
+
+
+# --changed 的噪声边界：`tmp/` 下随时有几百个未跟踪的运行产物（本次实测 385 个 `??`），
+# 把它们算进「改动」会让 `--changed` 退化成「永远选中一堆不相干的 gate」。
+# 所以未跟踪文件**只在它本身就是 gate 或清单**时才计入；
+# 已跟踪的修改不受此限（那是真的改了源）。
+_TRACKED_ONLY_DIRS = ("tmp/",)
+
+
+def _git_changed(ref):
+    """改动集：已跟踪的修改 + 暂存 + 相关目录下未跟踪的新文件。"""
+    files = set()
+    for cmd in (["diff", "--name-only", ref], ["diff", "--cached", "--name-only"]):
+        try:
+            r = subprocess.run(["git"] + cmd, cwd=ROOT, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace",
+                               timeout=60)
+            files |= {ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()}
+        except Exception:
+            pass
+    try:
+        r = subprocess.run(["ls-files", "--others", "--exclude-standard"], cwd=ROOT,
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=60)
+        for ln in (r.stdout or "").splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            if ln.startswith(_TRACKED_ONLY_DIRS) and not (
+                    ln.startswith("tmp/gate_") or ln in ("tmp/gates.json",)):
+                continue     # tmp/ 下的运行产物不是改动
+            files.add(ln)
+    except Exception:
+        pass
+    return files
+
+
+if ONLY:
+    picked = [g.strip() for g in ONLY.split(",") if g.strip()]
+    unknown = [g for g in picked if g not in set(ORDER)]
+    if unknown:
+        print("--only 里有 ORDER 不认识的 gate：%s" % unknown, flush=True)
+        sys.exit(2)
+    SELECTED = [g for g in ORDER if g in set(picked)]
+    selection_note = "--only %s" % ONLY
+elif MODE == "full":
+    SELECTED = list(ORDER)
+    selection_note = "--full（全部 %d 条，实测约 %.0f 分钟）" % (len(ORDER), 11651 / 60)
+elif MODE == "tier":
+    want = _arg("--tier", "fast")
+    SELECTED = [g for g in ORDER if _tier_of(g) == want]
+    selection_note = "--tier %s" % want
+elif MODE == "changed":
+    ref = _arg("--changed", "HEAD")
+    if ref == "":
+        ref = "HEAD"
+    touched = _git_changed(ref)
+    if not touched:
+        SELECTED = [g for g in ORDER if _tier_of(g) == "fast"]
+        selection_note = "--changed：无改动，退回 fast 档"
+    else:
+        # 依赖相交就选；依赖为空的 gate 无法判定，**保守地跑掉**
+        # —— 「因为它没声明依赖所以跳过」会让门禁静默失效。
+        SELECTED, orph = [], []
+        for g in ORDER:
+            d = _deps_of(g)
+            if not d:
+                orph.append(g)
+                SELECTED.append(g)
+            elif d & touched:
+                SELECTED.append(g)
+            elif ("tmp/gate_%s.py" % g) in touched:
+                # 改门禁自己也要跑它 —— 改坏了判据却没人重跑，是最常见的一种腐烂。
+                SELECTED.append(g)
+        SELECTED += [g for g in orph if g not in SELECTED]
+        selection_note = ("--changed=%s：改动 %d 个文件，选中 %d 条"
+                          "（其中 %d 条无 deps 声明，保守全跑）"
+                          % (ref, len(touched), len(SELECTED), len(orph)))
+else:
+    SELECTED = [g for g in ORDER if _tier_of(g) == "fast"]
+    slow_n = sum(1 for g in ORDER if _tier_of(g) != "fast")
+    selection_note = ("默认 fast 档（<=20s）%d 条；另外 %d 条中/慢档未跑 —— "
+                      "要全量用 --full，要按改动用 --changed" % (len(SELECTED), slow_n))
+
+if not SELECTED:
+    print("选择结果为空（%s）—— 什么都没跑，不要当作通过。" % selection_note, flush=True)
+    sys.exit(2)
+
 seen, todo = set(), []
 missing = []
-for g in ORDER:
+for g in SELECTED:
     if g in seen:
         continue
     seen.add(g)
@@ -174,8 +325,51 @@ for g in ORDER:
     else:
         missing.append(g)
 
+print("选择方式：%s" % selection_note, flush=True)
+
+if _flag_present("--list"):
+    print("\n--list：只列选择结果，不执行。%d 条（预计 %.1f 分钟）："
+          % (len(todo), sum((MANIFEST.get(g) or {}).get("cost") or 0
+                            for g, _ in todo) / 60), flush=True)
+    for g, _ in todo:
+        m = MANIFEST.get(g) or {}
+        print("  %-26s %-7s %7.1fs  %s"
+              % (g, m.get("tier", "?"), m.get("cost") or 0,
+                 (m.get("desc") or "")[:60]), flush=True)
+    sys.exit(0)
+print("", flush=True)
 if missing:
     print("ORDER 里列了但文件不存在（不参与本轮）：%s\n" % missing, flush=True)
+
+# 陈旧检查：只警告，不判红 —— 它说的是「台账很久没更新」，不是「判据失败」。
+RUNS_PATH = os.path.join(ROOT, "tmp", "gate_runs.json")
+try:
+    RUNS = json.load(open(RUNS_PATH, encoding="utf-8"))
+except Exception:
+    RUNS = {}
+STALE_DAYS = float(_arg("--stale-days", "14"))
+if STALE_DAYS > 0:
+    now = time.time()
+    stale = []
+    for g in ORDER:
+        last = RUNS.get(g)
+        if last is None:
+            stale.append((g, None))
+        elif now - last > STALE_DAYS * 86400:
+            stale.append((g, (now - last) / 86400))
+    if stale:
+        print("陈旧门禁（%d 天没执行过，共 %d 条）—— 从不被跑红的 gate 等于不存在："
+              % (int(STALE_DAYS), len(stale)), flush=True)
+        never = [g for g, a in stale if a is None]
+        print("  %s%s" % (", ".join(g for g, a in stale[:6] if a is not None),
+                          "…" if len(stale) > 6 else ""), flush=True)
+        if never:
+            print("  从未执行过 %d 条（首次运行后会填上）：%s%s"
+                  % (len(never), ", ".join(never[:6]),
+                     "…" if len(never) > 6 else ""), flush=True)
+        print("  明细：`--list --stale-days 0` 关掉本段，"
+              "或读 tmp/gate_runs.json", flush=True)
+        print("", flush=True)
 
 
 # ── 结论分类 ────────────────────────────────────────────────────────────────
@@ -303,7 +497,15 @@ for name, path in todo:
     #   于是这个假红被固化了整整一轮 —— 一个跑得完的 gate 被判成没跑完，
     #   与「判据失败」在台账里长得一样（AGENTS.md §0.4.2 同一类错误）。
     # 预算按**实测**给，且只对已知慢的 gate 放宽；其余仍是 2400s。
-    budget = GATE_TIMEOUT.get(name, 2400)
+    # 预算按**实测**给：固定 2400 会把「跑得完但慢」判成 TIMEOUT，
+    # 而 TIMEOUT 与「判据失败」在台账里长得一样。实测的三倍留出机器抖动。
+    measured = (MANIFEST.get(name) or {}).get("cost")
+    if name in GATE_TIMEOUT:
+        budget = GATE_TIMEOUT[name]
+    elif measured:
+        budget = max(120.0, float(measured) * 3.0)
+    else:
+        budget = 2400
     try:
         r = subprocess.run([GATE_PY.get(name, PY), path]
                            + GATE_ARGS.get(name, []),
@@ -326,6 +528,13 @@ for name, path in todo:
     if rc == "TIMEOUT":
         verdict = "超时（%ds 预算；实测改预算前请先单独跑一次）" % budget
     rows.append((name, rc, dt, status, verdict))
+    # 逐条落盘「最近一次执行时间」—— 中途崩了也不丢已经跑过的部分。
+    try:
+        RUNS[name] = time.time()
+        with open(RUNS_PATH, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(RUNS, f, ensure_ascii=False, indent=1, sort_keys=True)
+    except Exception:
+        pass
     print("%-26s rc=%-8s %6.1fs  %-9s %s" % (name, rc, dt, status, verdict),
           flush=True)
 
@@ -369,4 +578,12 @@ if missing:
           "在别人的 clone 上等于不存在。", flush=True)
     sys.exit(1)
 
-print("全部 GREEN（%d 个全部在场并执行）" % len(rows), flush=True)
+not_run = [g for g in ORDER if g not in {r[0] for r in rows} and g not in missing]
+if not_run:
+    print("本轮 GREEN %d 条，未执行 %d 条（%s）—— 未执行的不是绿。"
+          % (len(rows), len(not_run), selection_note), flush=True)
+    print("  未执行清单：%s" % ", ".join(not_run[:40]), flush=True)
+    if len(not_run) > 40:
+        print("  …另有 %d 条" % (len(not_run) - 40), flush=True)
+else:
+    print("全部 GREEN（%d 个全部在场并执行）" % len(rows), flush=True)

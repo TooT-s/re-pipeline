@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+"""生成 tmp/gates.json —— gate 的机器可读台账（替代在 AGENTS.md 里写散文描述）。
+
+为什么要它：AGENTS.md 是**每一轮都注入**的文件（实测注入上限 65244 字节），
+把 63 条 gate 的描述写进去，每轮都付一次钱，而且没人能对它做校验。
+gate 的描述属于**按需查询**的数据，不属于注入路径。
+
+字段：
+  tier   fast(<=20s) / medium(20~200s) / slow(>200s)，按**实测**耗时切档
+  cost   实测秒数（来自 run7 的真实日志；新增 gate 必须实测，不许估）
+  deps   这个 gate 守护的源文件（相对仓库根）。空 = 不知道守护什么 = 门禁没有意义
+  desc   一句话说清「它判什么」
+
+`deps` 是所有按需选择的基础：`--changed` 靠它把 git diff 映射成该跑的 gate。
+所以空 deps 不是缺省值，是缺陷 —— `tmp/gate_manifest_check.py` 会把它判红。
+"""
+import ast
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TMP = os.path.join(ROOT, "tmp")
+OUT = os.path.join(TMP, "gates.json")
+
+# run7 的实测墙钟（61 条）。新建的两条手工实测补上。
+COST_LOG = os.path.join(TMP, "_all_gates_run7.log")
+MANUAL_COST = {
+    "runner_classify": 0.11,   # 2026-12-14 实测 112ms
+    "manifest_check": 0.09,    # 2026-12-14 实测 92ms
+    "gh_mcp": 2.26,            # 2026-12-14 实测 2258ms
+}
+
+# 静态抽不出 deps 的 gate，逐个补上它真正守护的东西。
+# 依据是自己的 docstring —— 不知道就留空，让 check 判红，不要瞎填。
+MANUAL_DEPS = {
+    "apk_collision": ["ops/jeb-batch.py", "ops/jadx-batch.py"],
+    "backend_collision": ["ops/cli_backends.py"],
+    "cached_builduc": ["ops/uc-batch.py", "ops/uc_batch_lib.py"],
+    "callees_caps": ["ops/cli_backends.py"],
+    "caps_nonpaged": ["ops/cli_backends.py", "ops/recli.py"],
+    "caps_rest": ["ops/cli_backends.py", "ops/kuna-batch.py",
+                  "ops/angr-batch.py", "ops/ida-batch.py"],
+    "decode": ["ops/recli.py"],
+    "decode_parity": ["ops/recli.py"],
+    "diff_sig": ["ops/cli_backends.py"],
+    "filter_total": ["ops/cli_backends.py"],
+    # funcs_coverage 不 spawn 后端，它读 tmp/_gh_funcs.json / _ida_funcs_all.json /
+    # _bn_funcs_all.json 三份缓存 —— 缓存是这三个驱动写出来的，所以它守的还是它们。
+    "funcs_coverage": ["ops/ghidra-batch.py", "ops/ida-batch.py",
+                       "ops/bn-batch.py"],
+    "five_way_collision": ["ops/cli_backends.py", "ops/ida-batch.py",
+                           "ops/bn-batch.py", "ops/ghidra-batch.py",
+                           "ops/jeb-batch.py", "ops/jadx-batch.py"],
+    "format_family_collision": ["ops/bn-batch.py"],
+    "jadx_caps": ["ops/jadx-batch.py"],
+    "mlil_truth": ["ops/bn-batch.py"],
+    "note_run_selfcheck": ["ops/triage-batch.py"],
+    "proc_tree": ["ops/cli_backends.py"],
+    "proc_tree_selfcheck": ["ops/cli_backends.py"],
+    "runner_classify": ["tmp/run_all_gates.py"],
+    "manifest_check": ["tmp/gates.json", "tmp/build_gate_manifest.py"],
+    "sturb_equiv": ["ops/sturb_pure.py", "ops/uc_batch_lib.py"],
+    "sturb_full_selfcheck": ["ops/uc_batch_lib.py"],
+    "sturb_score": ["ops/uc_batch_lib.py"],
+    "xrefs_limit": ["ops/ghidra-batch.py", "ops/ida-batch.py"],
+}
+
+# 这些 gate 判的不是某个 ops 文件，而是「runner 自己」或「台账本身」。
+# 任何改动都必须跑它们，与改了哪个文件无关。
+RUNNER_LEVEL = {"runner_classify", "manifest_check"}
+
+
+def read_costs():
+    cost = dict(MANUAL_COST)
+    if os.path.isfile(COST_LOG):
+        for line in open(COST_LOG, encoding="utf-8", errors="replace"):
+            m = re.match(r"^([a-z0-9_]+)\s+rc=(\S+)\s+([\d.]+)s", line)
+            if m:
+                cost[m.group(1)] = float(m.group(3))
+    return cost
+
+
+def order_of():
+    """从 runner 源码里取 ORDER —— 单一事实来源，不另抄一份。"""
+    src = open(os.path.join(TMP, "run_all_gates.py"), encoding="utf-8").read()
+    order = re.search(r'^ORDER = """(.*?)"""\.split\(\)', src, re.S | re.M)
+    names = order.group(1).split()
+    for m in re.finditer(r"^ORDER \+= \[(.*?)\]", src, re.S | re.M):
+        names += re.findall(r'"([a-z0-9_]+)"', m.group(1))
+    for m in re.finditer(r"^ORDER \+= \[\"([a-z0-9_]+)\"\]", src, re.M):
+        names.append(m.group(1))
+    seen, out = set(), []
+    for n in names:
+        if n not in seen:
+            seen.add(n)
+            out.append(n)
+    return out
+
+
+def probe(name):
+    path = os.path.join(TMP, "gate_%s.py" % name)
+    if not os.path.isfile(path):
+        return None
+    src = open(path, encoding="utf-8", errors="replace").read()
+    try:
+        doc = ast.get_docstring(ast.parse(src)) or ""
+        desc = next((l.strip() for l in doc.splitlines() if l.strip()), "")
+    except SyntaxError:
+        desc = ""
+    deps = set(re.findall(r"(ops/[\w\-]+\.py)", src))
+    deps |= {"ops/%s.py" % d for d in re.findall(r"([\w\-]+-batch)\.py", src)}
+    deps |= set(MANUAL_DEPS.get(name, []))
+    if name in RUNNER_LEVEL:
+        deps.add("tmp/run_all_gates.py")
+    return {"desc": desc[:160], "deps": sorted(d for d in deps
+                                               if os.path.isfile(os.path.join(ROOT, d)))}
+
+
+def tier(cost):
+    if cost is None:
+        return "unknown"
+    if cost <= 20:
+        return "fast"
+    if cost <= 200:
+        return "medium"
+    return "slow"
+
+
+def main():
+    costs = read_costs()
+    order = order_of()
+    disk = sorted(f[5:-3] for f in os.listdir(TMP)
+                  if f.startswith("gate_") and f.endswith(".py"))
+    entries, problems = {}, []
+    for name in sorted(set(order) | set(disk)):
+        p = probe(name)
+        if p is None:
+            problems.append("%s: ORDER 里有、盘上无文件" % name)
+            continue
+        c = costs.get(name)
+        entries[name] = {"tier": tier(c), "cost": c,
+                         "deps": p["deps"], "desc": p["desc"]}
+        if name not in order:
+            problems.append("%s: 盘上有、ORDER 里没登记" % name)
+        if not p["deps"]:
+            problems.append("%s: 没有 deps —— 不知道守什么" % name)
+        if not p["desc"]:
+            problems.append("%s: 没有 docstring 一句话描述" % name)
+        if c is None:
+            problems.append("%s: 没有实测耗时" % name)
+    meta = {
+        "generated_by": "tmp/build_gate_manifest.py",
+        "tiers": {"fast": "<=20s", "medium": "20~200s", "slow": ">200s"},
+        "count": len(entries),
+        "by_tier": {t: sum(1 for v in entries.values() if v["tier"] == t)
+                    for t in ("fast", "medium", "slow", "unknown")},
+        "total_cost": round(sum(v["cost"] or 0 for v in entries.values()), 1),
+        "gates": entries,
+    }
+    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=1, sort_keys=True)
+        f.write("\n")
+    print("写出 %s：%d 条 / %.0fs / %s" % (
+        os.path.relpath(OUT, ROOT), len(entries),
+        meta["total_cost"], meta["by_tier"]))
+    if problems:
+        print("\n待处理（这些就是 gate_manifest_check 会判红的）:")
+        for p in problems:
+            print("  " + p)
+        return 1
+    print("无问题：ORDER / 盘上 / deps / 描述 / 耗时 五项齐全")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

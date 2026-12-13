@@ -50,6 +50,10 @@
 !/tmp/
 /tmp/*
 !/tmp/*.py
+# 门禁清单是**契约**：gate_manifest_check 要读它，全新 clone 上也得在。
+# 它的每一个 cost 都能追到下面那份日志，所以日志一起入库 —— 数字要可复核。
+!/tmp/gates.json
+!/tmp/_all_gates_run*.log
 
 # `tmp/mut/` 是判据的变异测试套件：AGENTS.md §1A.2 让人跑
 # `python tmp/mut/run_mutants2.py`，而 `/tmp/*` 不进入子目录，
