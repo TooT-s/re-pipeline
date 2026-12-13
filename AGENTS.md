@@ -236,22 +236,24 @@ Ghidra 与 IDA 各自走 **DEX 加载器**（段名是加载器自己起的）�
 （decompile 的函数名 / script 的脚本路径），对 info/funcs 是空串 —— `_container_kind("")`
 报 `read failed: No such file or directory: ''`，缺陷原地不动。真路径在 `args.binary`。
 
-### 0.7 门禁台账自身的四类缺陷（2026-12-13，全量 66 gate 跑出 7 个非绿）
+### 0.7 门禁台账自身的七类缺陷（2026-12-13；run5 报 8 非绿 → run7 全绿）
 
-一轮全量回归 61→66 个 gate，7 个非绿。逐个查下来，**没有一个是「被测工具坏了」**，
-六类是判据/runner 自己的问题，一类是真缺陷。记在这里是因为每一类都会复发。
+一轮回归 60 gate 报 8 非绿（`tmp/_all_gates_run5.log`），修后 61 全绿（`_all_gates_run7.log`）。
+逐个查下来**没有一个是「被测工具坏了」**：六类是判据/runner 自身问题，一类是真缺陷。
 
 **① runner 的分类器把「零失败」读成失败。** `gate_sturb_verdict` 印
 `四象限：8 个 case，失败 0 个 -> PASS`，R5 只看子串「失败」在不在 → 判红。
 修法（`tmp/run_all_gates.py` 的 `_zero_count` / `_nz_count`）：判**数量**不判子串，
 `失败 0`/`FAIL 0`/`0 failed` 都是绿，零失败时再与 rc 对齐。七例自检 7/7。
+判据数 = 展开去重后的 ORDER：2026-12-14 实测 62，与 `tmp/gate_*.py` 62 个逐一对齐
+（两侧互缺都是 0）；通配 `tmp/*gate*.py` 的 90 个不算。
 
 **② gate 只印报告、不印判据。** `sturb_golden` / `sturb_corpus_verdict` /
 `sturb_equiv` 三个都只打人读的分布，`classify` 落到 R6 记 `CRASH` ——
 **与「判据通过」在台账里长得一模一样**。三个都补了 `PASS n   FAIL m` 结论行。
 
 **③ 单一超时上限把跑得完的 gate 判成 TIMEOUT。** `triage_hard` 实测 **3480 s
-跑完、PASS 70 / FAIL 0**，却因为 runner 的 `timeout=2400` 连续三次被记 TIMEOUT
+跑完、PASS 70 / FAIL 0**，却因为 runner 的 `timeout=2400` 连续两轮被记 TIMEOUT
 （基线 `tmp/_all_gates.log` 里就是）。改为 `GATE_TIMEOUT` 表按实测给预算
 （`{"triage_hard": 5400}`，留 55% 余量）。加条目必须先单独跑一次记实测耗时。
 
@@ -769,9 +771,9 @@ JSON/CSV、抓来的页面）；只需要一个计数/求和/top-N/「X 到底�
   missing.`。DSH 没有自己的 id，故用 `codex` 取其 CLI-agent 语义；hook 那一半从未安装也未被使用——只有
   MCP 工具是活的。
 
-## 5. Shell habits: `ops_bash` is the default; `pwsh` for Windows-native semantics
+## 5. Shell habits: `ops_bash` first, `pwsh` only for Windows-native
 
-实测 2026-12-12（本机，从 `ops_bash` 入口内部计时，n=8×3 轮，**报范围不报点值**）。
+实测 2026-12-12（从 `ops_bash` 内部计时，n=8×3 轮，**报范围不报点值**）。
 **`ops_bash` 已经不是 Git Bash**：它的引擎是 dsh-ops 的 niubash（`niu.exe`，BASH 5.3.20，
 winuxcmd 工具链），所以下面这条整体结论与 2026-11-20 那版相反：
 
