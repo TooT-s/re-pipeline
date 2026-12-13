@@ -19,10 +19,20 @@ import json, os, subprocess, sys
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = r"C:\Users\20484\Documents\Default Project"
 PY = r"D:/python.exe"
+# 样本换人（2026-12-13）。原来用 ACE-BASE.sys（4 MB 内核驱动）：
+# ghidra ≈70 s / bn ≈117 s / ida **>20 min**（实测 828 s CPU 后仍在跑，
+# 被 job_kill 掐掉两次）。那条 gate 问的是「filter 与 total 的语义」，
+# 与二进制多大完全无关 —— 拿 4 MB 驱动当样本，等于把"能不能在超时内
+# 跑完"变成了判据的一部分，而它本来不该是。IDA 慢不是缺陷，是工作量。
+#   libsodium（174 KB，arm64）实测: ghidra 23.3 s / bn 12.4 s / ida 10.5 s，
+#   三后端全部 pass，total = 797 / 751 / 794（already 被 backend_collision
+#   gate 交叉核对过）。用它在 10 分钟内能把全部判据跑完两遍。
+SAMPLE = r"C:/Users/20484/Documents/Default Project/corpus/native/arm64-v8a/app.tice.TICE.production__libsodium.so"
 ACE = r"D:/Wuthering Waves/Wuthering Waves Game/Client/Binaries/Win64/AntiCheatExpert/ACE-BASE.sys"
 HRK = r"C:/Users/20484/Downloads/hrkill-1.0.0.201.exe"
 
 P = F = 0
+_CACHE = {}
 
 
 def check(name, cond, detail, fail_detail=""):
@@ -40,7 +50,17 @@ def check(name, cond, detail, fail_detail=""):
 
 
 def call(be, mode, args):
-    """直接调 driver，绕开 cli_backends 的 schema 校验。"""
+    """直接调 driver，绕开 cli_backends 的 schema 校验。
+
+    结果**按 (后端, 动词, 参数) 记忆**：本 gate 对同一 (backend, filter, limit)
+    组合要问两次 —— F2 看 total、F3 看 verdict，F1/F3b 同理。每次都是
+    4 MB 驱动的重扫描（ACE-BASE.sys 上 ghidra ≈70 s、bn ≈117 s、ida 数分钟），
+    12 次里只有 7 次是真正不同的。缓存不改任何判据，只去掉重复劳动；
+    2026-12-12 首次跑这个 gate 就是被 2400 s 硬超时掐断的。
+    """
+    key = (be, mode, json.dumps(args, sort_keys=True, ensure_ascii=False))
+    if key in _CACHE:
+        return _CACHE[key]
     # 动词名由 CLI 的第二个位置参数给出，**不能**再塞进 args —— 塞了会被
     # driver 当成未知键，输出退化成空 payload（第一版就是这么自伤的：
     # 13 条全红，而同一调用在 CLI 上手工跑是 3348）。
@@ -53,8 +73,10 @@ def call(be, mode, args):
     try:
         d = json.loads(pr.stdout)
     except Exception:
-        return None
-    return d.get("json") or {}
+        d = None
+    res = (d or {}).get("json") or {}
+    _CACHE[key] = res
+    return res
 
 
 def env(j):
@@ -70,7 +92,7 @@ print("=" * 78)
 print("\n## F1 基线：无 filter 时 total == 真实函数数")
 for be in ("cli-ghidra", "cli-bn", "cli-ida"):
     try:
-        j = call(be, "funcs", {"binary": ACE, "limit": 3})
+        j = call(be, "funcs", {"binary": SAMPLE, "limit": 3})
     except Exception as e:
         check("F1 %s 无 filter 基线" % be, False, "", str(e)[:120])
         continue
@@ -79,15 +101,17 @@ for be in ("cli-ghidra", "cli-bn", "cli-ida"):
         continue
     p, c = env(j)
     tot = p.get("total")
-    check("F1 %s 无 filter 时 total > 1000" % be,
-          isinstance(tot, int) and tot > 1000,
+    # 阈值跟着样本走：libsodium 上三家是 797 / 751 / 794，>500 足够区分
+    # "报告了真实扫描面"与"塌成 0 或塌成 limit"。
+    check("F1 %s 无 filter 时 total > 500" % be,
+          isinstance(tot, int) and tot > 500,
           "total=%s returned=%s truncated=%s"
           % (tot, c.get("returned"), c.get("truncated")))
 
 print("\n## F2 filter 不匹配时 total 不得塌成 0")
 for be in ("cli-ghidra", "cli-bn", "cli-ida"):
     try:
-        j = call(be, "funcs", {"binary": ACE, "filter": "ZZZ_NO_SUCH_FN_ZZZ",
+        j = call(be, "funcs", {"binary": SAMPLE, "filter": "ZZZ_NO_SUCH_FN_ZZZ",
                                "limit": 3})
     except Exception as e:
         check("F2 %s filter 不匹配" % be, False, "", str(e)[:120])
@@ -98,9 +122,9 @@ for be in ("cli-ghidra", "cli-bn", "cli-ida"):
     p, c = env(j)
     tot = p.get("total")
     matched = p.get("count")
-    # 关键：total 必须仍是全量扫描面（3348），不是匹配数（0）
+    # 关键：total 必须仍是全量扫描面（libsodium 上约 750-800），不是匹配数（0）
     check("F2 %s total 仍报告扫描面（不是匹配数）" % be,
-          isinstance(tot, int) and tot > 1000,
+          isinstance(tot, int) and tot > 500,
           "total=%s count=%s caps.returned=%s"
           % (tot, matched, c.get("returned")),
           "total=%s 塌成匹配数 ⇒ 消费者会读成「这个二进制没有函数」" % tot)
@@ -108,7 +132,7 @@ for be in ("cli-ghidra", "cli-bn", "cli-ida"):
 print("\n## F3 filter 不匹配不得判 fail（合法结论）")
 for be in ("cli-ghidra", "cli-bn", "cli-ida"):
     try:
-        j = call(be, "funcs", {"binary": ACE, "filter": "ZZZ_NO_SUCH_FN_ZZZ",
+        j = call(be, "funcs", {"binary": SAMPLE, "filter": "ZZZ_NO_SUCH_FN_ZZZ",
                                "limit": 3})
     except Exception:
         j = None
@@ -121,7 +145,7 @@ for be in ("cli-ghidra", "cli-bn", "cli-ida"):
 print("\n## F3b 阳性对照：filter 匹配到东西时必须 pass（防「什么都不判」作弊）")
 for be in ("cli-ghidra", "cli-bn", "cli-ida"):
     try:
-        j = call(be, "funcs", {"binary": ACE, "filter": "", "limit": 3})
+        j = call(be, "funcs", {"binary": SAMPLE, "filter": "", "limit": 3})
     except Exception:
         j = None
     v = (j or {}).get("verdict")

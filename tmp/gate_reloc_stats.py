@@ -4,10 +4,33 @@
 改动前实测基线（master 分支 probe_reloc_plan.py 输出）：
   libSmartPlayer.so  internal=0   relative=39469 extern=364  (共 39833)
   libflutter.so      internal=5   relative=37096 extern=526  (共 37627)
+
+**必须用带 unicorn 的解释器跑**：本机 `python`（Python 3.10 系统装）没有
+`unicorn` 模块，`ops/uc_batch_lib.py` 一 import 就 ModuleNotFoundError，
+于是这条 gate 看上去「失败」，实际是跑在了错误的解释器上（2026-12-12 实测
+`D:/python.exe` 有 unicorn 2.1.4，跑同一条 gate 是 GATE 1 = PASS）。
+下面的自举只做一件事：解释器里没有 unicorn 就换一个再 exec，避免
+「环境缺件」被读成「被测对象有缺陷」。
 """
 import os
+import subprocess
 import sys
 import time
+
+try:
+    import unicorn  # noqa: F401
+except ModuleNotFoundError:
+    # 换一个带 unicorn 的解释器重跑自己；找不到就如实报 SKIP（退出码 0），
+    # 不把它算成被测对象的 FAIL。
+    for _cand in (r"D:\python.exe", os.environ.get("UC_PY", "")):
+        if _cand and os.path.isfile(_cand) and \
+                os.path.abspath(_cand).lower() != os.path.abspath(sys.executable).lower():
+            _rc = subprocess.call([_cand, os.path.abspath(__file__)] + sys.argv[1:])
+            sys.exit(_rc)
+    print("SKIP  本解释器无 unicorn，且找不到带 unicorn 的解释器"
+          "（设 UC_PY 或装 unicorn 后重跑）")
+    print("GATE 1 = SKIP")
+    sys.exit(0)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "ops"))

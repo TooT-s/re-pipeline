@@ -54,7 +54,15 @@ open(c, "w").write(str(n + 1))
 step = plan[n] if n < len(plan) else plan[-1]
 kind = step[0]
 if kind == "crash":
-    time.sleep(step[1]); sys.exit(0xC0000005)
+    # 必须走 ExitProcess 才能产生**真的** 0xC0000005：实测 (Python 3.10/Windows)
+    #   sys.exit(0xC0000005)      -> returncode 4294967295 = 0xFFFFFFFF  ← 不在 _CRASH_CODES
+    #   os._exit(0xC0000005)      -> returncode 1                        ← 被截断
+    #   ExitProcess(0xC0000005)   -> returncode 3221225477 = 0xC0000005  ← 正确
+    # 用 sys.exit 会让 run_with_retry 的崩溃判定永不命中，于是 B/C/D 三条
+    # 一起红（2026-12-12 实测），而真正要测的「逐次记账」根本没被执行到。
+    time.sleep(step[1])
+    import ctypes
+    ctypes.windll.kernel32.ExitProcess(0xC0000005)
 if kind == "hang":
     time.sleep(300)
 time.sleep(step[1] if len(step) > 1 else 0)

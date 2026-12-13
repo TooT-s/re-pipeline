@@ -136,16 +136,26 @@ def case_c():
 # ── D: TCP 预检 ───────────────────────────────────────────────────────────
 def case_d():
     print("\n[D] 死端口上，HTTP 探测必须一次都不发生（TCP 预检生效）")
+    # 本段必须让 `_accept()` **真的被调用**，否则「有预检」与「没预检」
+    # 两种形态都会得到 http=0，判据对变异毫无区分能力。
+    #
+    # 2026-12-12 实测原实现：`R.CACHE_PATH` 被指向一个**不存在**的文件，
+    # 于是 `discover()` 跳过「2) 缓存」整支，直接走端口段扫描；
+    # 而端口段扫描走的是 `scan_ports()`，它在调 `_accept` 之前就已用
+    # `tcp_open` 过滤过。结果 `_accept` 一次没进，M2（去掉 TCP 预检）
+    # 与未变异形态给出**完全相同**的 http=0/tcp=0 —— 自检报「M2 未被杀」，
+    # 而那是这条 gate 没有测到预检，不是预检不存在。
+    #
+    # 现在：写一个**真实缓存文件**，把 jeb/burp 都指向一个确定没人监听的端口。
+    # `discover()` 走「2) 缓存」→ 调 `_accept(p)`：
+    #   有预检 → tcp_open=False → return None，http=0     （PASS）
+    #   无预检 → 直接 probe_mcp → http+=1                 （FAIL）
     code = r'''
-import sys, json
+import sys, json, os, socket
 sys.path.insert(0, r"%s")   # 被测对象的目录，不是 ops/
 import re_discover as R
 
 calls = {"http": 0, "tcp": 0}
-_orig_mcp = R.probe_mcp
-_orig_bridge = R._probe_bridge_http
-_orig_rest = R._probe_rest_jadx
-_orig_tcp = R.tcp_open
 
 def spy_mcp(*a, **k):
     calls["http"] += 1
@@ -165,18 +175,34 @@ R._probe_bridge_http = spy_bridge
 R._probe_rest_jadx = spy_rest
 R.tcp_open = spy_tcp
 
-# 缓存指向一个不存在的文件，逼 discover() 走端口段扫描（死端口最多的路径）
-R.CACHE_PATH = r"%s"
-import tempfile, os
-R.CACHE_PATH = os.path.join(tempfile.mkdtemp(), "nostale.json")
+# 找一个确定没人监听的端口（bind 成功即证明空闲，随即释放）
+_s = socket.socket()
+_s.bind(("127.0.0.1", 0))
+dead_port = _s.getsockname()[1]
+_s.close()
+
+import tempfile
+cache = os.path.join(tempfile.mkdtemp(), "stale.json")
+with open(cache, "w", encoding="utf-8") as f:
+    json.dump({n: {"port": dead_port,
+                   "url": "http://127.0.0.1:%%d/mcp" %% dead_port,
+                   "how": "cache", "server": "stale", "at": 1}
+               for n in ("jeb", "burp")}, f)
+R.CACHE_PATH = cache
+
+# 只要缓存这一支的结果；端口段扫描会稀释判据，所以把 SPECS 的 ranges 清空，
+# 确保 calls 里统计到的每一次 http 都来自「缓存里那个死端口」。
+for _n in ("jeb", "burp"):
+    if _n in R.SPECS:
+        R.SPECS[_n] = dict(R.SPECS[_n], ranges=())
 
 snap = R.listening_ports_snapshot()
 out = {}
 for name in ("jeb", "burp"):
     R.discover(name, attempts=1, snapshot=snap)
     out[name] = dict(calls)
-print(json.dumps({"calls": calls, "per": out}))
-''' % (os.path.dirname(SCRIPT), os.path.join(OPS, "_gate_never_written.json"))
+print(json.dumps({"calls": calls, "per": out, "dead_port": dead_port}))
+''' % (os.path.dirname(SCRIPT),)
     with open(os.path.join(HERE, "_probe_tcp_gate.py"), "w", encoding="utf-8") as f:
         f.write(code)
     p, dt = run([PY, os.path.join(HERE, "_probe_tcp_gate.py")], timeout=180)

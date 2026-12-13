@@ -380,20 +380,25 @@ def run_all():
     take_last_run()
     _register_run(BackendRun(['x'], -1, '', '', 1000.0, timed_out=True))
     e = ev()
+    # 认领发生在 envelope() 落盘前，不是构造时 —— 构造时还不知道这次操作
+    # 跑过哪些 run。判据因此看**信封**，不看构造瞬间的私有字段：
+    # 原来的写法 `(e._timed_out, len(e._limitations))` 把「实现细节的时机」
+    # 当成了契约，2026-12-13 修好自动认领后它反而恒红。
+    env_h2 = e.envelope()
     check('H2 run_backend 登记的超时被自动认领',
-          (e._timed_out, len(e._limitations)), (True, 1),
+          (env_h2['timing']['timed_out'], len(env_h2['limitations'])), (True, 1),
           'timed_out=True 必须自动进信封，不需要驱动手工 note_run')
 
-    e2 = ev()
+    env_h3 = ev().envelope()
     check('H3 认领是取走语义（一次 run 只归一个信封）',
-          e2._timed_out, False,
+          (env_h3['timing']['timed_out'], len(env_h3['limitations'])), (False, 0),
           '否则上一次的 timed_out=True 会渗进下一个无关信封 = 假超时，比漏记更坏')
 
     take_last_run()
     _register_run(BackendRun(['x'], 0, 'ok', '', 500.0, timed_out=False))
-    e = ev()
+    env_h4 = ev().envelope()
     check('H4 正常结束的 run 也进 limitations（供对账）',
-          (e._timed_out, len(e._limitations)), (False, 1),
+          (env_h4['timing']['timed_out'], len(env_h4['limitations'])), (False, 1),
           'exit=0 duration=0.5s timed_out=False')
 
     # 手工 note_run 仍然优先，且能带重试序列

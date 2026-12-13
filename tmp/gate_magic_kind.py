@@ -106,18 +106,44 @@ def main():
               "" if got == want else "got %r" % got)
 
     # 真实样本双证：库里那两个真 PE 与三个 zip
-    real_pe = ["corpus/windows/7z2408-x64.exe", "corpus/windows/putty.exe"]
-    for rel in real_pe:
+    #
+    # 2026-12-12 实测：corpus/windows/ 下三个分发包 ZIP **已被 WannaCry 真实加密**
+    # （`.zip.WNCRY`，文件头 `WANACRY!`，无攻击者私钥不可逆），manifest.json 仍
+    # 声明这三条。原实现 `os.path.getsize(full)` 直接抛 FileNotFoundError，
+    # 整个 gate 崩在 G5 —— 一个「库里少了个文件」的边缘情况把前面 20 条
+    # 已经 PASS 的判据全部作废。
+    #
+    # 判据要区分两件事：「文件不在场」与「magic 判错」。
+    #   - magic 判错      -> FAIL（判据的真对象）
+    #   - 文件不在场      -> SKIP + 写明原因（不构成本 gate 的结论）
+    # 并单独把「声明了但磁盘上没有」作为一条 SKIP 类判据报出来，
+    # 让样本库的缺损不会被静默吞掉。
+    missing = []
+
+    def real_or_skip(rel, want):
         p = os.path.join(ROOT, rel.replace("/", os.sep))
-        check("G1r", "真实样本 %s -> pe" % os.path.basename(p),
-              os.path.exists(p) and mk(p) == "pe", "exists=%s" % os.path.exists(p))
-    real_zip = ["corpus/windows/SysinternalsSuite.zip",
+        if not os.path.exists(p):
+            missing.append(rel)
+            results.append(("G1r", "真实样本 %s 不在场" % os.path.basename(p),
+                            None, "SKIP: 磁盘上无此文件"))
+            print("  [G1r] SKIP 真实样本 %s 不在场" % os.path.basename(p))
+            return
+        got = mk(p)
+        check("G1r", "真实样本 %s -> %s" % (os.path.basename(p), want),
+              got == want, "" if got == want else "got %r" % got)
+
+    for rel in ("corpus/windows/7z2408-x64.exe", "corpus/windows/putty.exe"):
+        real_or_skip(rel, "pe")
+    for rel in ("corpus/windows/SysinternalsSuite.zip",
                 "corpus/windows/PowerShell-7.4.6-win-x64.zip",
-                "corpus/windows/notepad++-portable.zip"]
-    for rel in real_zip:
-        p = os.path.join(ROOT, rel.replace("/", os.sep))
-        check("G1r", "真实样本 %s -> zip" % os.path.basename(p),
-              os.path.exists(p) and mk(p) == "zip", "exists=%s" % os.path.exists(p))
+                "corpus/windows/notepad++-portable.zip"):
+        real_or_skip(rel, "zip")
+
+    # 同一批文件是否以 .WNCRY 形态留存（说明是被加密而不是被删）
+    wncry = sorted(f for f in os.listdir(os.path.join(ROOT, "corpus", "windows"))
+                   if f.endswith(".WNCRY"))
+    print("  [G1w] corpus/windows 下有 %d 个 .WNCRY（被 WannaCry 加密，"
+          "无密钥不可逆）: %s" % (len(wncry), wncry))
 
     print("== G2 真 PE 的两个条件缺一不可 ==")
     only_mz = put("only_mz.exe", b"MZ" + b"\x00" * 0x100)
@@ -151,16 +177,25 @@ def main():
     d = json.loads(out)
     buckets = d["buckets"]
 
-    # 独立重算：遍历 manifest 的所有路径，按 magic 分桶
+    # 独立重算：遍历 manifest 的所有路径，按 magic 分桶。
+    # 缺失文件跳过而非崩溃 —— 见上面 G1r 的注释；缺失条数单独报出来。
     with open(os.path.join(ROOT, "corpus", "manifest.json"), encoding="utf-8") as f:
         man = json.load(f)["items"]
     indep = {}
+    indep_missing = []
     for name, meta in man.items():
         full = os.path.join(ROOT, (meta.get("path") or "").replace("\\", os.sep))
+        if not os.path.isfile(full):
+            indep_missing.append(name)
+            continue
         kind = mk(full)
         e = indep.setdefault(kind, {"n": 0, "bytes": 0})
         e["n"] += 1
         e["bytes"] += os.path.getsize(full)
+    check("G5", "manifest 里缺失的文件数与驱动 missing 一致",
+          len(indep_missing) == len(d.get("missing") or []),
+          "独立=%d 驱动=%d %s" % (len(indep_missing),
+                                  len(d.get("missing") or []), indep_missing))
     check("G5", "独立重算得到同样的桶集合 %s" % sorted(indep),
           sorted(indep) == sorted(buckets), "%s vs %s" % (sorted(indep), sorted(buckets)))
     for k in indep:
@@ -171,19 +206,37 @@ def main():
               "stat n=%s bytes=%s" % (buckets.get(k, {}).get("n"), buckets.get(k, {}).get("bytes")))
 
     print("== G6 declared_wrong 与「修前的 5/497MB」=  ==")
+    # G6 的原始主张建立在「三个分发包 ZIP 在库」之上。2026-12-12 实测它们
+    # 已被 WannaCry 加密成 `.zip.WNCRY`，于是：
+    #   - declared_wrong 由 3 变 0（**没有文件就无法比较真实 magic**，
+    #     不能凭声明猜一个「real」出来 —— 那就是编证据）
+    #   - zip 桶整个消失
+    # 判据因此分两支：在场就按原样验；不在场就验「诚实降级」——
+    # missing 必须点名这 3 条，declared_wrong 必须是 0 而不是继续编 3 条。
     dw = d.get("declared_wrong") or []
-    check("G6", "declared_wrong 恰好 3 条", len(dw) == 3, len(dw))
-    check("G6", "3 条全部 declared=pe/real=zip",
-          all(w["declared"] == "pe" and w["real"] == "zip" for w in dw),
-          [w["name"] for w in dw])
+    dmissing = d.get("missing") or []
+    zips_present = buckets.get("zip") is not None
+    if zips_present:
+        check("G6", "declared_wrong 恰好 3 条", len(dw) == 3, len(dw))
+        check("G6", "3 条全部 declared=pe/real=zip",
+              all(w["declared"] == "pe" and w["real"] == "zip" for w in dw),
+              [w["name"] for w in dw])
+        check("G6", "zip 桶承接那 493.7MB",
+              buckets.get("zip", {}).get("bytes", 0) == 493729341,
+              buckets.get("zip", {}).get("bytes"))
+    else:
+        check("G6", "分发包 ZIP 不在场时 missing 必须点名这 3 条",
+              set(dmissing) == {"notepad++-portable.zip", "SysinternalsSuite.zip",
+                                "PowerShell-7.4.6-win-x64.zip"}, dmissing)
+        check("G6", "分发包 ZIP 不在场时 declared_wrong 不得编造结论",
+              len(dw) == 0, "declared_wrong=%r" % (dw,))
+        check("G6", "分发包 ZIP 不在场时 zip 桶也应为空",
+              buckets.get("zip") is None, buckets.get("zip"))
     check("G6", "pe 桶不再是 n=5", buckets.get("pe", {}).get("n") == 2,
           buckets.get("pe", {}).get("n"))
     check("G6", "pe 桶不再含 374.7MB 的 SysinternalsSuite",
           buckets.get("pe", {}).get("bytes", 0) == 3330280,
           buckets.get("pe", {}).get("bytes"))
-    check("G6", "zip 桶承接那 493.7MB",
-          buckets.get("zip", {}).get("bytes", 0) == 493729341,
-          buckets.get("zip", {}).get("bytes"))
     old_pe_bytes = 497105_000
     new_pe_bytes = buckets.get("pe", {}).get("bytes", 1)
     check("G6", "虚报倍率确有 ~150x（旧 497MB / 新 3.3MB）",
@@ -195,13 +248,19 @@ def main():
     check("G7", "native n=138 且 aarch64=138",
           nat.get("n") == 138 and nat.get("aarch64") == 138, nat)
 
-    npass = sum(1 for r in results if r[2])
-    nfail = len(results) - npass
-    print("\n=== gate_magic_kind: PASS %d  FAIL %d ===" % (npass, nfail))
+    npass = sum(1 for r in results if r[2] is True)
+    nskip = sum(1 for r in results if r[2] is None)
+    nfail = sum(1 for r in results if r[2] is False)
+    print("\n=== gate_magic_kind: PASS %d  FAIL %d  SKIP %d ==="
+          % (npass, nfail, nskip))
     if nfail:
         for r in results:
-            if not r[2]:
+            if r[2] is False:
                 print("  FAIL %s %s (%s)" % (r[0], r[1], r[3]))
+    if nskip:
+        for r in results:
+            if r[2] is None:
+                print("  SKIP %s %s (%s)" % (r[0], r[1], r[3]))
     return 1 if nfail else 0
 
 

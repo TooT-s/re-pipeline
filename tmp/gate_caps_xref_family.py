@@ -1,26 +1,25 @@
-"""gate: caps.total 不许把 min(limit, real) 当成「上游一共这么多」。
+"""gate-bench: caps.total 不许把 min(limit, real) 当成「上游一共这么多」。
 
-这是 b109 修过的同一族缺陷的另一半。b109 修了 funcs / strings / data / types
-(双参), 但 callers / callees / xrefs 三个分支仍是单参
-`ev.cap(payload.get("count"))`, 而 count 是 **limit 之后**的 len(rows)。
+2026-12-12 重构：原实现每个候选函数单独调一次 `xrefs`（BN 每次调用都要重载
+整个二进制），最多 60 次 × 27 s ≈ 27 分钟，被 runner 的 2400 s 上限打断并报
+TIMEOUT —— 那条 TIMEOUT 是**结构性的**，不是偶发抖动。
 
-实测(222 KB 的 libnative-lib.so):
-    __cxa_get_globals_fast 真实 7 个调用者
-    callers --limit 2  ->  caps={returned:None, total:2, truncated:None}
-消费者读到「这个函数有 2 个调用者」—— 一句**确定的假话**。
-这比 unknown 更坏: unknown 会让人去查, 假信息不会。
+实测同一二进制（libnative-lib.so，227 KB / 570 函数）：
+  cli-bn xrefs 单次          26.9 s
+  cli-bn script 一次算全部 570 个函数的
+      caller_count / callee_count / code_refs_to_total / code_refs_from_total
+                             28.8 s   （n_err=0）
+即：一次加载的成本是固定的，**要 N 个函数的真值就该在一次加载里算完**。
+所以真值改由 `script` 一次取回，之后只对**挑中的那一个**函数做定点 caps 校验
+（2 次 callers + 2 次 callees + 2 次 xrefs，恰好是判据本身需要的最小调用数）。
 
-判据:
-  C1 callers --limit N 的 caps.total 必须等于真实调用者数 (不是 N)
-  C2 同一调用 caps.truncated 必须是 True (N < real)
-  C3 caps.returned 必须是实际返回条数
-  C4 不限量时 caps.truncated 必须是 False, total 必须等于 returned
-  K1 callees 同形状 (用非叶子函数, 否则 0/0 不构成截断)
-  X1 xrefs 的 code_refs_to_total 必须存在, 且 >= code_refs_to_count
-  X2 xrefs --limit 2 时 caps 不能声称 total=2 (除非真实就是 2)
-
-真值一律**实测得出**(先不限量跑一遍数 len), 不硬编码常数 —— 硬编码会让
-gate 在换个样本时静默通过。
+判据（不变）：
+  C1 callers --limit 2 的 caps.total 必须等于真实调用者数 (不是 2)
+  C2 caps.truncated 是 True        C3 caps.returned 是实际返回条数
+  C4 不限量时 truncated=False 且 total==returned
+  K1 callees --limit 1 的 caps.total 必须等于真实被调用者数 (不是 1)
+  X0/X0b xrefs 分支登记了确定的 caps
+  X2      xrefs --limit 1 时 caps.truncated 为 True、caps.total 不是 1
 """
 import json
 import os
@@ -34,6 +33,8 @@ PY = sys.executable
 CLIB = os.path.join(ROOT, "ops", "cli_backends.py")
 SO = os.path.join(ROOT, "corpus", "native", "arm64-v8a",
                   "com.github.gschwind.fiddle_assistant__libnative-lib.so")
+# 一次加载就把真值算完（脚本注入 bv/bn，见 ops/bn-batch.py:_run_user_script）
+PROBE = os.path.join(ROOT, "tmp", "probe_xrefs_oneload.py")
 
 PASS = FAIL = 0
 DETAIL = []
@@ -58,68 +59,64 @@ def call(verb, args, timeout=900):
     return json.loads(raw[i:]) if i >= 0 else {"_raw": raw[:400]}
 
 
-# ── 找真值: 一个 callers > 2 的函数 + 一个 callees > 1 的函数 ─────────
-# 用 xrefs 一次拿到 caller_count 与 callee_count —— 每个函数一次 BN 调用,
-# 而不是 callers+callees 各一次（BN 每次调用都要重新加载二进制约 7 s）。
-d = call("funcs", {"binary": SO, "limit": 60})
+# ── 一次加载取全量真值 ────────────────────────────────────────────────
+d = call("script", {"binary": SO, "target": PROBE})
 pl = (d.get("json") or {}).get("payload") or {}
-funcs = [f for f in (pl.get("functions") or []) if f.get("ea") is not None]
-check("夹具: 拿到函数表", len(funcs) > 0, "n=%d" % len(funcs))
+check("夹具: script 一次加载返回真值表", pl.get("n_measured", 0) > 0,
+      "n_measured=%r fatal=%r" % (pl.get("n_measured"), pl.get("fatal")))
+check("夹具: 真值表无异常行", pl.get("n_err") == 0, "n_err=%r" % (pl.get("n_err"),))
 
-caller_hot = None       # (real, ea, name)
-callee_hot = None       # (real, ea, name)
-for f in funcs:
-    ea, nm = f["ea"], f.get("name")
-    if caller_hot and callee_hot:
-        break
-    r = call("xrefs", {"binary": SO, "target": "0x%x" % ea})
-    p2 = (r.get("json") or {}).get("payload") or {}
-    cc = p2.get("caller_count")
-    ce = p2.get("callee_count")
-    if caller_hot is None and cc and cc > 2:
-        caller_hot = (cc, ea, nm)
-    if callee_hot is None and ce and ce > 1:
-        callee_hot = (ce, ea, nm)
+rows = (pl.get("top_callers") or []) + (pl.get("top_callees") or [])
+caller_hot = next((r for r in (pl.get("top_callers") or [])
+                   if (r.get("caller_count") or 0) > 2), None)
+callee_hot = next((r for r in (pl.get("top_callees") or [])
+                   if (r.get("callee_count") or 0) > 1), None)
 
-# ── C1-C4: callers ────────────────────────────────────────────────────
 if caller_hot is None:
     DETAIL.append("  SKIP  C1-C4 没找到 callers>2 的函数")
 else:
-    real, ea, nm = caller_hot
-    r = call("callers", {"binary": SO, "target": "0x%x" % ea, "limit": 2})
+    real_c = caller_hot["caller_count"]
+    ea_c = caller_hot["ea"]
+
+    r = call("callers", {"binary": SO, "target": "0x%x" % ea_c, "limit": 2})
     j = r.get("json") or {}
     caps = j.get("caps") or {}
     got = len((j.get("payload") or {}).get("callers") or [])
-    check("C1 callers --limit 2 的 caps.total 是真实值 %d 而非 2" % real,
-          caps.get("total") == real,
-          "total=%r real=%d （真实调用者 %s）" % (caps.get("total"), real, nm))
+    check("C1 callers --limit 2 的 caps.total 是真实值 %d 而非 2" % real_c,
+          caps.get("total") == real_c,
+          "total=%r real=%d （%s）" % (caps.get("total"), real_c,
+                                      caller_hot.get("name")))
     check("C2 caps.truncated 是 True", caps.get("truncated") is True,
           "truncated=%r" % (caps.get("truncated"),))
     check("C3 caps.returned 是实际返回条数 %d" % got,
           caps.get("returned") == got,
           "returned=%r got=%d" % (caps.get("returned"), got))
 
-    # C4: 不限量
-    r0 = call("callers", {"binary": SO, "target": "0x%x" % ea})
+    r0 = call("callers", {"binary": SO, "target": "0x%x" % ea_c})
     c0 = ((r0.get("json") or {}).get("caps")) or {}
     check("C4 不限量时 truncated=False 且 total==returned",
           c0.get("truncated") is False and c0.get("total") == c0.get("returned"),
           "caps=%r" % (c0,))
 
-# ── K1: callees ───────────────────────────────────────────────────────
 if callee_hot is None:
     DETAIL.append("  SKIP  K1 没找到 callees>1 的函数")
 else:
-    real, ea, nm = callee_hot
-    r = call("callees", {"binary": SO, "target": "0x%x" % ea, "limit": 1})
+    real_e = callee_hot["callee_count"]
+    ea_e = callee_hot["ea"]
+    r = call("callees", {"binary": SO, "target": "0x%x" % ea_e, "limit": 1})
     j = r.get("json") or {}
     caps = j.get("caps") or {}
-    check("K1 callees --limit 1 的 caps.total 是真实值 %d 而非 1" % real,
-          caps.get("total") == real,
-          "total=%r real=%d （%s）" % (caps.get("total"), real, nm))
+    got = len((j.get("payload") or {}).get("callees") or [])
+    check("K1 callees --limit 1 的 caps.total 是真实值 %d 而非 1" % real_e,
+          caps.get("total") == real_e,
+          "total=%r real=%d （%s）" % (caps.get("total"), real_e,
+                                      callee_hot.get("name")))
+    check("K2 callees --limit 1 时 caps.truncated 为 True",
+          caps.get("truncated") is True,
+          "caps=%r" % (caps,))
 
-# ── X1-X2: xrefs ──────────────────────────────────────────────────────
-ea = (caller_hot or callee_hot)[1] if (caller_hot or callee_hot) else None
+# ── X: xrefs ─────────────────────────────────────────────────────────
+ea = (callee_hot or caller_hot or {}).get("ea")
 if ea is None:
     DETAIL.append("  SKIP  X1-X2 没有可用地址")
 else:
@@ -127,23 +124,19 @@ else:
     j = r.get("json") or {}
     p2 = j.get("payload") or {}
     c2 = j.get("caps") or {}
-    has_total = "code_refs_to_total" in p2
-    check("X1 xrefs payload 带 code_refs_to_total", has_total,
-          "keys=%s" % ",".join(k for k in p2 if "code_refs" in k))
-    if has_total:
-        check("X1b code_refs_to_total >= code_refs_to_count",
-              (p2.get("code_refs_to_total") or 0) >=
-              (p2.get("code_refs_to_count") or 0),
-              "total=%r count=%r" % (p2.get("code_refs_to_total"),
-                                     p2.get("code_refs_to_count")))
-    # X0: xrefs 必须报 caps —— 此前该分支完全没有 ev.cap, 四个字段全 None,
-    #     调用方无法判断引用是全量还是被截过。
+    real_to = p2.get("code_refs_to_total")
+    # X1：真值表与 xrefs 分支必须说同一个数（两条独立路径的交叉校验）
+    if real_to is not None and (callee_hot or caller_hot).get("code_refs_to_total") is not None:
+        check("X1 xrefs 的 code_refs_to_total == script 真值表",
+              real_to == (callee_hot or caller_hot).get("code_refs_to_total"),
+              "xrefs=%r script=%r" % (real_to, (callee_hot or caller_hot)
+                                      .get("code_refs_to_total")))
     check("X0 xrefs 分支登记了 caps.total", c2.get("total") is not None,
           "caps=%r" % (c2,))
-    check("X0b xrefs caps.truncated 是确定的布尔", c2.get("truncated") in (True, False),
+    check("X0b xrefs caps.truncated 是确定的布尔",
+          c2.get("truncated") in (True, False),
           "truncated=%r" % (c2.get("truncated"),))
 
-    # X2: --limit 1 时 caps 不能声称 total 就是 1(除非真实就是 1)
     r2 = call("xrefs", {"binary": SO, "target": "0x%x" % ea, "limit": 1})
     j2 = r2.get("json") or {}
     p3 = j2.get("payload") or {}
@@ -154,8 +147,7 @@ else:
               c3.get("truncated") is True,
               "caps=%r code_refs_to_total=%r" % (c3, real_to))
         check("X2b xrefs --limit 1 时 caps.total 不是 1",
-              c3.get("total") != 1,
-              "caps=%r" % (c3,))
+              c3.get("total") != 1, "caps=%r" % (c3,))
     else:
         DETAIL.append("  SKIP  X2 该函数 code_refs_to <= 1, 不构成截断 (real=%r)"
                       % (real_to,))

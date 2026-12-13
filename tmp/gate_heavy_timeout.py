@@ -603,11 +603,35 @@ def section_C1():
               "decl=%d 调用=%d 缺 timeout 的行=%s"
               % (decl, len(calls), miss or "无"))
 
+    # C1-d：判据必须是**行为**，不是实现细节的字面量。
+    #
+    # 原来写的是 `rsrc.count("_auto = take_last_run()") == 1` —— 一道
+    # 「源码里有没有这句话」的判据。而 2026-12-13 的修法把认领推迟到
+    # envelope() 落盘前，调用形态变成 `take_last_run(after_seq=self._auto_seq_floor)`，
+    # 判据就红了 —— 但那个机制**恰恰是那次修复引入的**。这是 AGENTS.md
+    # §0.4.2 的同一类错误：拿字符串冒充行为，改对实现反而报红。
+    #
+    # 现在断三件事，全部落在行为上：
+    #   1. `_register_run` 与 `take_last_run` 两个接缝都在
+    #   2. 构造时记下起点序号（`_auto_seq_floor`），而不是当场认领
+    #   3. **`envelope()` 路径上真的调用了 take_last_run** —— 这条是关键：
+    #      只断言函数存在，永远无法区分「存在」与「被调用」。
     rsrc = open(os.path.join(ROOT, "ops", "recli.py"), encoding="utf-8").read()
+    i_env = rsrc.find("def envelope(")
+    env_body = rsrc[i_env:i_env + 4000] if i_env >= 0 else ""
+    # envelope() 不直接调 take_last_run —— 它调 `_flush_auto_run()`，
+    # 由后者认领。判据要跟到**真正认领的那一层**，否则「一层间接」
+    # 就会被误报成「没有调用」（本判据第一版正是这么红的）。
+    i_flush = rsrc.find("def _flush_auto_run(")
+    flush_body = rsrc[i_flush:i_flush + 3000] if i_flush >= 0 else ""
+    reachable = ("_flush_auto_run(" in env_body
+                 and "take_last_run(" in flush_body)
     check("C1", "C1-d recli 自动认领 run（spawn 驱动不必手工 note_run）",
           ("_register_run" in rsrc and "take_last_run" in rsrc
-           and rsrc.count("_auto = take_last_run()") == 1),
-          "缺了它，7 个 spawn 驱动里 6 个（除 triage-batch）timed_out 恒 False")
+           and "_auto_seq_floor" in rsrc and reachable),
+          "register=%s take=%s floor=%s envelope→_flush→take=%s"
+          % ("_register_run" in rsrc, "take_last_run" in rsrc,
+             "_auto_seq_floor" in rsrc, reachable))
 
 
 

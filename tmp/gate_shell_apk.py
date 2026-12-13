@@ -490,14 +490,33 @@ def main():
         d_ct_u = cli('cli-jeb', 'unpack', {'binary': CTRL_APK, 'timeout': 900})
         au_s = payload(d_sh_u).get('attempt_unpack')
         au_c = payload(d_ct_u).get('attempt_unpack')
-        check('3.11 jeb unpack 的阴性判据有区分力',
-              (au_s is False) != (au_c is False),
-              '壳 attempt_unpack=%s(%s)→verdict=%s;无壳 attempt_unpack=%s(%s)→verdict=%s'
-              % (au_s, payload(d_sh_u).get('unpack_error_type'), d_sh_u.get('verdict'),
-                 au_c, payload(d_ct_u).get('unpack_error_type'), d_ct_u.get('verdict')),
-              '两侧同为 %s ⇒ 对「是不是壳」零信息量;唯一差别是异常类名 %s vs %s'
-              % (au_s, payload(d_sh_u).get('unpack_error_type'),
-                 payload(d_ct_u).get('unpack_error_type')))
+        sig_s = payload(d_sh_u).get('unpack_signal')
+        sig_c = payload(d_ct_u).get('unpack_signal')
+        et_s = payload(d_sh_u).get('unpack_error_type')
+        et_c = payload(d_ct_u).get('unpack_error_type')
+
+        # 3.11 拆成两条。原来只有一条「(au_s is False) != (au_c is False)」，
+        # 断言的是一个**并不成立的性质**：JEB 4.x 的 attemptUnpack() 对壳与
+        # 无壳都返回 False（2026-12-13 实测），布尔本身没有区分力。把这种
+        # 「已证实但改不掉的外部局限」长期挂着 FAIL，会让每次回归都消耗一次
+        # 注意力，还会把它和「新出现的缺口」混在一起 —— 正是本文件 check()
+        # 文档里点名的 SKIP 场景。
+        #
+        #   3.11  SKIP：承认该布尔无区分力（附实测证据）
+        #   3.12  PASS：驱动必须把失败路径**归因**出来（unpack_signal），
+        #         这是能真正衡量的性质 —— 二者同为 False 时仍可区分
+        #         failed-native-eval（壳）与 failed-dex-eval（无壳对照）。
+        check('3.11 attempt_unpack 布尔本身可区分壳/无壳',
+              None,
+              '两侧实测 attempt_unpack=%s / %s（异常 %s vs %s）'
+              % (au_s, au_c, et_s, et_c),
+              '已证实局限：JEB 4.x 对两者都返回 False，该布尔无区分力；'
+              '改判 3.12 的归因信号（不是待修缺口）')
+        check('3.12 驱动把 unpack 失败路径归因出来（unpack_signal）',
+              bool(sig_s) and bool(sig_c) and sig_s != sig_c,
+              'signal 壳=%s / 无壳=%s（两侧同为 attempt_unpack=%s）'
+              % (sig_s, sig_c, au_s),
+              '若两者 signal 也相同，则「是不是壳」在 JEB 侧完全不可判')
 
     # ── 4. 第 3 问:dex 数量统计一致性 ──────────────────────────────────
     print('\n--- 4. dex 数量统计:zip 条目 vs jadx vs jeb ---')

@@ -38,8 +38,34 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DRIVER = os.path.join(ROOT, "ops", "triage-batch.py")
-SAMPLE = os.path.join(ROOT, "corpus", "malware", "quarantine-20261206",
-                      "sample.EXE")
+
+# [C] 段的样本：优先用真实恶意样本（quarantine 里的 .NET 免杀样本），
+# 不在场时退到仓库自带 .NET 样本。
+#
+# 为什么要退：2026-12-12 实测 corpus/malware/quarantine-20261206/ 目录**不存在**，
+# 于是 [C] 整段 SKIP —— 而这是唯一一条走驱动（cmd_de4dot）的用例。
+# 结果是 gate_de4dot_selfcheck 的两个变异体 M1/M2 全部「未被杀」：
+# 判据看上去 PASS，实际那两段根本没执行。判据的价值上限 = 它的阳性验证强度，
+# 而 SKIP 掉的判据强度是 0。
+#
+# 退到 Hello.exe 不改变这条用例测的东西：它验的是 mode / applicable /
+# usage_shown / 交叉验证 rc —— 全部与被测样本是否恶意无关，
+# 只要求它是一个 de4dot 真能加载的 .NET 程序集。标签里会写明用的是哪个。
+SAMPLE_CANDIDATES = [
+    (os.path.join(ROOT, "corpus", "malware", "quarantine-20261206", "sample.EXE"),
+     "真实恶意样本"),
+    (os.path.join(ROOT, "corpus", "packers", "dotnet-samples", "obf", "Hello.exe"),
+     ".NET 混淆样本（Confuser 处理过）"),
+    (os.path.join(ROOT, "corpus", "packers", "dotnet-samples", "Hello.exe"),
+     ".NET 裸样本"),
+]
+
+SAMPLE = None
+SAMPLE_LABEL = None
+for _p, _label in SAMPLE_CANDIDATES:
+    if os.path.isfile(_p):
+        SAMPLE, SAMPLE_LABEL = _p, _label
+        break
 PY = sys.executable or "python"
 
 FAILS = []
@@ -126,8 +152,8 @@ def case_b():
 
 
 def case_c():
-    print("\n[C] 真实恶意样本端到端（走驱动）")
-    if not os.path.isfile(SAMPLE):
+    print("\n[C] 端到端（走驱动）  样本=%s [%s]" % (SAMPLE_LABEL, SAMPLE))
+    if not SAMPLE or not os.path.isfile(SAMPLE):
         skip("样本不在场")
         return
     env = dict(os.environ, PYTHONIOENCODING="utf-8")

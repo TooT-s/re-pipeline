@@ -68,6 +68,14 @@ MUTANTS = [
     ('M9 未知 mode 当成立', 'B7',
      '    except Exception:\n        return False\n    return False',
      '    except Exception:\n        return False\n    return True'),
+    # M10：自动认领的起点退回「已登记的最高序号」。
+    # 这是 2026-12-13 修掉的真实缺陷：机制在位、判据有、20 个变异体全杀，
+    # 而 `timing.timed_out` 仍然恒 False —— 因为没有任何变异体碰这条路径。
+    # 在「先跑后端、再建 Evidence」的顺序下 `seq > after_seq` 不成立，
+    # 待认领的 run 被当成陈旧数据丢掉。H2/H4 必须因此变红。
+    ('M10 自动认领起点退回当前序号', 'H2',
+     '        self._birth_seq = _last_claim_seq()',
+     '        self._birth_seq = _current_run_seq()'),
 ]
 
 

@@ -10,7 +10,10 @@ ACE-Base64.dll 跑 cli-bn info 超时 300s 后, 调用方只看到
   T1 超时的 stage 是 timeout (别把超时误报成崩溃/成功)
   T2 超时结果带 partial=True (标明这是部分证据)
   T3 超时结果带 partial_stdout_bytes / partial_stderr_bytes (即使为 0)
-  T4 超时结果不能有 verdict (部分输出不能冒充完整结论)
+  T4 超时的 verdict 不得为 "pass" (部分输出不能冒充成功);
+     但 verdict 键必须**存在** —— 调用方按 verdict 门控是既有契约
+     (见 ops/cli_backends.py:876-895 的 _fail docstring)。
+     原始措辞「不能有 verdict」是错的: 那正是已被修掉的 KeyError 缺陷。
   T5 超时前的部分 stdout 被带出来 (含已有 JSON 信封)
   T5b 超时前的部分 stderr 被带出来
   T6 正常完成的调用不受影响 (不该出现 partial 字段)
@@ -82,8 +85,23 @@ check("T2 超时结果带 partial=True", r.get("partial") is True,
 check("T3 超时结果带 partial_stdout_bytes / partial_stderr_bytes",
       "partial_stdout_bytes" in r and "partial_stderr_bytes" in r,
       "keys=%s" % ",".join(sorted(r)))
-check("T4 超时结果不能有 verdict", r.get("verdict") is None,
-      "verdict=%r" % (r.get("verdict"),))
+# T4 的原始措辞是「超时结果不能有 verdict」。这条判据**本身是错的**，
+# 2026-12-13 修正。理由写在 ops/cli_backends.py:889-895 的 `_fail` docstring 里：
+# 「verdict 必须是**每一条**返回路径都有的键 —— 契约是『调用方可按 verdict
+#   门控』。原先 4 条提前返回（usage / timeout / spawn×2）全都没有 verdict 键…
+#   于是调用方在异常路径上 `if r["verdict"] == "fail"` 直接 KeyError，
+#   或者 `if r.get("verdict")` 恒假、把超时当成『没超时』。」
+# 所以「超时结果没有 verdict」不是正确行为，而是已经被修掉的缺陷。
+#
+# T4 真正要防的是**部分输出冒充完整结论**。能表达这件事的判据只有一条：
+# 超时的 verdict 不得是 "pass"。允许 "fail"（聚合层没走完 = 失败）与
+# "unknown"（不确定），因为需要区分时看 `stage`，不看 verdict。
+check("T4 超时的 verdict 不得为 pass（部分输出不能冒充成功）",
+      r.get("verdict") != "pass",
+      "verdict=%r stage=%r" % (r.get("verdict"), r.get("stage")))
+# T4b 契约的另一半：verdict 键必须**存在**（否则调用方按 verdict 门控会崩）。
+check("T4b 超时结果必须带 verdict 键（调用方可按 verdict 门控）",
+      "verdict" in r, "keys=%s" % ",".join(sorted(r)))
 
 pj = r.get("partial_json")
 check("T5 超时前的部分 stdout 被带出来",

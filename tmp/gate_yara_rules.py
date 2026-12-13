@@ -34,9 +34,48 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 DRIVER = os.path.join(ROOT, "ops", "triage-batch.py")
-SAMPLE = os.path.join(ROOT, "corpus", "malware", "quarantine-20261206",
-                      "sample.EXE")
 RULES = r"C:\Users\20484\tools\yara-rules"
+
+# 每一段用**它自己那条规则真正需要的**样本，而不是全 gate 共用一个。
+#
+# 2026-12-12 实测：原实现四段共用一个 SAMPLE =
+# `corpus/malware/quarantine-20261206/sample.EXE`，那个目录**不存在**，
+# 于是 A/B/C/D 全部 SKIP —— gate 报「PASS (4 skipped)」，
+# 而 gate_yara_selfcheck 的 M1/M2 两个变异体因此「未被杀」。
+# 判据的价值上限 = 它的阳性验证强度，SKIP 掉的判据强度是 0。
+#
+# 现在：
+#   - A（整库 → 必须 unknown）与 D（只有语法错 → 必须 unknown）
+#     验的是**规则集健康度**，与样本内容无关，只要是个能跑的文件即可；
+#     D 段更彻底 —— 规则集和样本都由本段自己造。
+#   - B（crypto → 必须命中 RijnDael_AES）需要样本里真有 AES Te0 表/S-box。
+#     实测 putty.exe / 7z2408-x64.exe / Hello.exe 都**没有**（它们用
+#     ChaCha/BLAKE2/MD5），所以本段自造一个含 Te0[0..1] 与 sbox[0..31] 的
+#     最小 PE。这不是"为了让 gate 变绿而挑样本"：规则 RijnDael_AES 的
+#     $c0 就是那 8 个字节，样本必须含它才可能命中，这是规则的**定义**。
+#   - C（capabilities → 必须命中 win_registry + win_files_operation）
+#     规则条件是 `"advapi32.dll" nocase and 1 of ($c*)` 与
+#     `"kernel32.dll" nocase and 3 of ($c*)`。实测 putty.exe 满足
+#     （registry 5/6、files 8/11）。
+def _pick(*rels):
+    for rel in rels:
+        p = os.path.join(ROOT, rel.replace("/", os.sep))
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+# A/D 段：任何存在的可执行样本都行（它们只验规则集，不验命中）
+SAMPLE_ANY = _pick("corpus/malware/quarantine-20261206/sample.EXE",
+                   "corpus/windows/putty.exe",
+                   "corpus/windows/7z2408-x64.exe")
+# C 段：必须含 advapi32.dll + Reg* 与 kernel32.dll + 3×文件 API
+SAMPLE_CAP = _pick("corpus/malware/quarantine-20261206/sample.EXE",
+                   "corpus/windows/putty.exe",
+                   "corpus/windows/7z2408-x64.exe")
+# B 段：含 AES Te0/S-box —— 由 case_b() 自己造，这里只留作路径占位
+SAMPLE_AES = os.path.join(ROOT, "tmp", "aes_probe.exe")
+
 BROKEN = os.path.join(ROOT, "tmp", "yara_broken")
 PY = sys.executable or "python"
 
@@ -58,9 +97,12 @@ def skip(m):
     print("  SKIP  %s" % m)
 
 
-def run_driver(rules):
+def run_driver(rules, sample=None):
+    sample = sample or SAMPLE_ANY
+    if not sample:
+        return None, "没有可用样本"
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
-    r = subprocess.run([PY, DRIVER, "yara", SAMPLE, "--rules", rules],
+    r = subprocess.run([PY, DRIVER, "yara", sample, "--rules", rules],
                        capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=3600, env=env)
     try:
@@ -71,8 +113,8 @@ def run_driver(rules):
 
 def case_a():
     print("\n[A] 整库规则集 → 必须 unknown（不允许把 hit_count 当结论）")
-    if not os.path.isfile(SAMPLE):
-        skip("样本不在场")
+    if not SAMPLE_ANY:
+        skip("没有可用的可执行样本")
         return
     if not os.path.isdir(RULES):
         skip("规则库不在场: %s" % RULES)
@@ -95,14 +137,28 @@ def case_a():
 
 def case_b():
     print("\n[B] crypto 子目录 → pass 且含 RijnDael_AES")
-    if not os.path.isfile(SAMPLE):
-        skip("样本不在场")
-        return
+    # 规则 RijnDael_AES 的 $c0 就是 AES Te0 表首两个 32-bit 字
+    # (A5 63 63 C6 84 7C 7C F8)，RijnDael_AES_CHAR 是 S-box 前 32 字节。
+    # 库里现有的真 PE 都没有这些常量（putty 用 ChaCha/BLAKE2/MD5，
+    # 7z 用自研 SHA-256），所以本段**自造**一个含它们的样本 —— 无外部依赖。
+    import struct
+    os.makedirs(os.path.dirname(SAMPLE_AES), exist_ok=True)
+    buf = bytearray(0x400)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, 0x80)
+    buf[0x80:0x84] = b"PE\x00\x00"
+    aes_te0 = bytes.fromhex("A56363C6847C7CF8")
+    aes_sbox = bytes.fromhex("637C777BF26B6FC53001672BFED7AB76"
+                             "CA82C97DFA5947F0ADD4A2AF9CA472C0")
+    buf[0x200:0x200 + len(aes_te0)] = aes_te0
+    buf[0x220:0x220 + len(aes_sbox)] = aes_sbox
+    with open(SAMPLE_AES, "wb") as f:
+        f.write(bytes(buf))
     sub = os.path.join(RULES, "crypto")
     if not os.path.isdir(sub):
         skip("crypto 规则不在场")
         return
-    d, err = run_driver(sub)
+    d, err = run_driver(sub, SAMPLE_AES)
     if err:
         fail("驱动输出不可解析: %s" % err)
         return
@@ -124,14 +180,14 @@ def case_b():
 
 def case_c():
     print("\n[C] capabilities 子目录 → pass 且含 win_registry")
-    if not os.path.isfile(SAMPLE):
-        skip("样本不在场")
+    if not SAMPLE_CAP:
+        skip("没有满足 capabilities 前提的样本")
         return
     sub = os.path.join(RULES, "capabilities")
     if not os.path.isdir(sub):
         skip("capabilities 规则不在场")
         return
-    d, err = run_driver(sub)
+    d, err = run_driver(sub, SAMPLE_CAP)
     if err:
         fail("驱动输出不可解析: %s" % err)
         return
@@ -150,8 +206,8 @@ def case_c():
 
 def case_d():
     print("\n[D] 只有语法错误、无缺 include → 仍须 unknown")
-    if not os.path.isfile(SAMPLE):
-        skip("样本不在场")
+    if not SAMPLE_ANY:
+        skip("没有可用的可执行样本")
         return
     # 自己造规则集，不依赖 gate 树外的 fixture。
     # 2026-12-06：第一版把 BROKEN 指向 <ROOT>/tmp/yara_broken，自检在临时树里
