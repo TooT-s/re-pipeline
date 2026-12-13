@@ -29,10 +29,30 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+# 非 ASCII 输出必须有显式编码（AGENTS.md §5）。
+#
+# 2026-12-14 实测：本脚本原来只靠 UTF-8 默认值，在中国区 Windows 上 stdout 是
+# GBK，而 `run_gate()` 用 `.decode("utf-8", "replace")` 解 gate 输出 —— 只要 gate
+# 的某条 FAIL 行里有一个坏字节，`\ufffd` 就会跟着品牌进 print，直接
+# `UnicodeEncodeError: 'gbk' codec can't encode character '\ufffd'`，脚本在
+# **打印 KILLED 汇总之前**死掉。于是 AGENTS.md 里那句「KILLED 7 / SURVIVED 0」
+# 变成一段无法复现的声明：它其实一次都没能打出结论。
+#
+# 两处都要修，缺一不可：
+#   * 子进程 `PYTHONIOENCODING=utf-8`（与 tmp/run_all_gates.py:293 同一做法）
+#   * 本进程 `sys.stdout.reconfigure(encoding="utf-8")`
+os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TARGET = ROOT / "ops" / "gh-mcp.py"
@@ -95,6 +115,7 @@ def run_gate() -> tuple:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         timeout=300,
+        env=dict(os.environ, PYTHONIOENCODING="utf-8"),
     )
     return proc.returncode, proc.stdout.decode("utf-8", "replace")
 

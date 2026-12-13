@@ -98,7 +98,23 @@ ORDER += [
     "hunt_hit_criteria",   # D:/python.exe；13 passed 0 failed
     "gh_batch",            # PASS 422 / FAIL 0
     "aggregator_collision",  # cli_call 通道 == 直跑 argv 通道（11 后端）
+    "gh_mcp",              # PASS 35 / FAIL 0；变异体 KILLED 7 / SURVIVED 0
 ]
+
+# 2026-12-14：`gh_mcp` 是 `tmp/` 下唯一「盘上有、ORDER 里没有」的 gate。
+#
+# 它堵的是 `ops/gh-mcp.py` 这层外壳 —— 参数翻译 + 结果归一化，一条判定逻辑都
+# 没搬（阈值/退避/窗口二分仍在 gh_batch_lib），所以 `verdict`/`stop_reason`
+# 是 CLI 的原判而不是外壳算的。外壳出错的方式是**静默改写**：`exit=1 +
+# verdict=fail` 被当成 `ok=True` 的错误、`stop_reason` 被折叠、`True` 发成裸
+# flag、`rows_truncated` 不报、usage 退出码被当成崩溃、正常路径的 stderr 被吞。
+# 六种都属于「结论还在，语义已经变了」，没有判据就没人看得见。
+#
+# 前提：`tmp/mut/run_mutants_gh_mcp.py` 在 2026-12-14 之前**一次都没打出过结论**
+# —— 它 `print` 一个从 `decode("utf-8","replace")` 来的 `\ufffd`，在中国区
+# Windows 的 GBK stdout 上直接 UnicodeEncodeError，死在 KILLED 汇总行之前。
+# 已修（子进程 PYTHONIOENCODING=utf-8 + 本进程 reconfigure），现测 KILLED 7 /
+# SURVIVED 0。**别只看 AGENTS.md 里那行数字，要能自己跑出来。**
 
 # `gate_sturb_full.py --selfcheck`：2026-12-13 新加。
 #
@@ -323,4 +339,30 @@ if bad:
     for n, rc, dt, st, v in bad:
         print("  %-26s %-9s %s" % (n, st, v), flush=True)
     sys.exit(1)
-print("全部 GREEN", flush=True)
+
+# ORDER 里列了但文件不在场，**不能只打一行就放过**。
+#
+# 2026-12-14 实测：ORDER 的 61 个条目里有 **9 个从未 `git add`**
+# （`sturb_verdict_selfcheck` / `backend_collision` / `apk_collision` /
+#  `aggregator_bytes` / `callees_caps` / `sturb_score` / `sturb_verdict` /
+#  `jeb_disasm` / `aggregator_collision`）—— 它们在本机盘上都存在、在 run7 里
+# 全 GREEN，所以本机永远看不见这个问题。而 `.gitignore` 的 `/tmp/*` 配合
+# `!/tmp/*.py` 只覆盖**顶层** `tmp/*.py`，子目录内容本来就不进；这 9 个是
+# 顶层文件，规则放行了、只是没人 add。
+#
+# 后果不是「少跑一个」而是**假绿**：全新 clone 上 `missing` 只打印一行
+# 「不参与本轮」，然后 52 个全绿 → 「全部 GREEN」→ exit 0。回归套件宣称覆盖
+# 61 条判据，实际只覆盖 52 条，且没有任何信号。
+#
+# 所以把「文件不在场」与「判据失败」同样对待成非绿（AGENTS.md §0.4：不确定
+# 不算绿；§0.7 ③ 同一类：一个从不被看红的 gate 等于不存在）。
+if missing:
+    print("\nORDER 里列了但文件不在场：%d 个 —— 这些判据本轮完全没执行，"
+          "按非绿处理" % len(missing), flush=True)
+    for g in missing:
+        print("  缺文件  %-26s tmp/gate_%s.py" % (g, g), flush=True)
+    print("  若这些 gate 只在本地存在，先 `git add` 再重跑：没入库的 gate "
+          "在别人的 clone 上等于不存在。", flush=True)
+    sys.exit(1)
+
+print("全部 GREEN（%d 个全部在场并执行）" % len(rows), flush=True)

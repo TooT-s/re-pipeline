@@ -50,6 +50,30 @@ MUTANTS = [
      '_TERMINAL_STOPS = ("quota", "auth", "transport", "invalid", "notfound",\n'
      '                   "retry", "fail", "secondary_limit", "upstream")',
      '_TERMINAL_STOPS = ("quota", "auth", "transport")'),
+    # rate verdict 三态：每个变异体打掉一个不同的 case，证明判据不是「整体
+    # verdict 碰巧不对」而是逐条有判别力。
+    ("R1-rate去掉HTTP状态断言", "gh-batch.py",
+     '        ev.record("HTTP \u72b6\u6001", status, 200, mode="equal")\n',
+     ''),
+    ("R2-rate配额断言退化成note", "gh-batch.py",
+     '        ev.assert_count(rl.get("limit") or 0, 1, "search \u914d\u989d\u4e0a\u9650\u5df2\u8bfb\u5230")',
+     '        ev.assert_note("search \u914d\u989d\u4e0a\u9650\u5df2\u8bfb\u5230", rl.get("limit"))'),
+    ("R3-rate耗尽不判unknown", "gh-batch.py",
+     '        if rl.get("remaining") == 0:\n'
+     '            ev.assert_unknown("search \u914d\u989d\u53ef\u7528", "search \u914d\u989d\u5df2\u8017\u5c3d")\n',
+     ''),
+    ("R4-rate读不到也记成功", "gh-batch.py",
+     '        ev.assert_unknown("\u8bfb\u5230\u914d\u989d", "%s: %s" % (action, msg))',
+     '        ev.record("\u8bfb\u5230\u914d\u989d", msg, msg)'),
+    # 文案判据的阳性对照：把两处真实的坏文案放回去，gate 必须红。
+    # 这两条证明判据不是「碰巧没命中」，而是真能抓到人读的字。
+    ("H1-hint退回merge动词", "gh-batch.py",
+     '"hint": "\u5148\u8dd1 crawl --index-dir\uff0c\u6216\u7528 index --rows-from '
+     '\u5e76\u5165\u65e2\u6709\u884c\u6587\u4ef6"',
+     '"hint": "\u5148\u8dd1 crawl --index-dir / merge --rows-from"'),
+    ("H2-动词表退回--dir", "gh-batch.py",
+     '    index    --index-dir D       \u589e\u91cf\u7d22\u5f15',
+     '    index    --dir D            \u589e\u91cf\u7d22\u5f15'),
 ]
 
 

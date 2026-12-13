@@ -29,9 +29,13 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import re
 import sys
+from io import StringIO
+import tokenize as tokenize
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _OPS = os.path.join(os.path.dirname(_HERE), "ops")
@@ -2085,6 +2089,228 @@ for _verb, _argv in [
     check("cli %s: 拒绝时不留 0 字节文件" % _verb, not os.path.exists(_p))
     if os.path.exists(_p):
         os.remove(_p)
+
+# ══════════════════════════════════════════════════════════════════════
+# rate: verdict 三态（离线，注入假 Transport，不打网络）
+# ══════════════════════════════════════════════════════════════════════
+
+section("cmd_rate verdict")
+
+
+def _load_ghb():
+    """按路径加载 gh-batch.py —— 文件名带连字符，import 语句用不了。"""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "ghb_gate_mod", os.path.join(_OPS, "gh-batch.py"))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["ghb_gate_mod"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_ghb = _load_ghb()
+
+
+class _FakeTr(object):
+    """只实现 cmd_rate 用到的 json()，不碰网络。"""
+
+    token = "ghp_fake"
+    _token_source = "fake"
+
+    def __init__(self, status, data):
+        self._status = status
+        self._data = data
+
+    def json(self, path, allow_cache=True):
+        return self._status, {}, self._data
+
+
+class _RateArgs(object):
+    out = ""
+    verb = "rate"
+    token = "ghp_fake"
+    token_file = None
+    interval_ms = 0
+    http_timeout = 10
+    cache_ttl = 60
+
+
+def _rate_verdict(status, data):
+    """注入假 Transport 跑 cmd_rate，返回 (verdict, ev)。"""
+    _ghb.build_transport = lambda args, ev: (_FakeTr(status, data), None)
+    ev = _ghb.Evidence(provider="gh-batch", operation="rate")
+    _ghb.cmd_rate("rate", _RateArgs(), ev)
+    return ev.verdict, ev
+
+
+_FULL = {"resources": {"search": {"limit": 30, "remaining": 30},
+                       "core": {"limit": 5000, "remaining": 5000}}}
+_EXHAUSTED = {"resources": {"search": {"limit": 30, "remaining": 0},
+                            "core": {"limit": 5000, "remaining": 0}}}
+
+_v, _ev = _rate_verdict(200, _FULL)
+# 阳性：真读到配额就是验完了。修前这里是 partial —— cmd_rate 只记 note 断言，
+# 而 only_notes() 按设计要降 partial，把「成功」报成「没验完」。
+eq("rate: 200+完整配额 -> pass", _v, "pass")
+check("rate: 不是只剩 note 断言", not _ev.only_notes(),
+      "only_notes=%s" % _ev.only_notes())
+check("rate: HTTP 状态是真断言",
+      any(a.get("claim") == "HTTP 状态" and a.get("mode") == "equal"
+          for a in _ev._assertions),
+      "claims=%r" % [a.get("claim") for a in _ev._assertions])
+check("rate: 配额上限有 ge 断言",
+      any(a.get("mode") == "ge" for a in _ev._assertions),
+      "modes=%r" % [a.get("mode") for a in _ev._assertions])
+
+# 反面：HTTP 200 但一个配额字段都没读到 —— 不能算验过。
+_v, _ = _rate_verdict(200, {"resources": {}})
+eq("rate: 200+空 resources -> fail", _v, "fail")
+
+# 读到了但已耗尽：前提成立、可用性未建立 -> partial（不能当 pass）
+_v, _ = _rate_verdict(200, _EXHAUSTED)
+eq("rate: 200+配额耗尽 -> partial", _v, "partial")
+
+# 未授权/限流：不是 fail（没证伪任何东西），也不是 pass
+_v, _ = _rate_verdict(403, {"message": "API rate limit exceeded for 1.2.3.4."})
+eq("rate: 403 -> partial", _v, "partial")
+# ══════════════════════════════════════════════════════════════════════
+# 文案不许指向走不通的路
+# ══════════════════════════════════════════════════════════════════════
+
+section("hint 里的动词 / flag 必须真实存在")
+
+# 单一真源：动词表从源码的 VERBS 元组取，不在 gate 里再抄一份（抄了就会漂）
+_ssh = open(os.path.join(_OPS, "gh-batch.py"), encoding="utf-8").read()
+_m = re.search(r"VERBS = \(([^)]*)\)", _ssh, re.S)
+_VERBS_GH = tuple(re.findall(r'"([a-z]+)"', _m.group(1))) if _m else ()
+check("动词源: 从 VERBS 元组读到", len(_VERBS_GH) >= 9, "n=%d" % len(_VERBS_GH))
+
+# 真实 flag 集合取自 --help，不硬编码
+_REAL_FLAGS = set(re.findall(r"--([a-z][a-z0-9-]*)", run_cli(["--help"])[1]))
+check("flag 源: 从 --help 读到", len(_REAL_FLAGS) >= 30, "n=%d" % len(_REAL_FLAGS))
+
+
+def _flag_typos(text, real_flags, verbs):
+    """行首是我方动词的行，其上的 --flag 必须真实存在。
+
+    与 _dead_refs 互补：那一类抓「动词写错」，这一类抓「flag 写错 / 写残」。
+    `index --dir D`（真 flag 是 --index-dir）只能靠这一类抓到 —— --dir 不是我方
+    的 flag，前一类的跳过规则会把它整条放过。行首判据同时天然放过
+    `git clone --branch`：那一行以 git 开头，不是我方命令行。
+    """
+    bad = []
+    for ln in text.splitlines():
+        s = ln.strip().lstrip(u"$>").lstrip(u"`").strip()
+        m = re.match(u"^([a-z][a-z0-9_-]*)[ \t]+", s)
+        if not m or m.group(1) not in verbs:
+            continue
+        for f in re.findall(u"--([a-z][a-z0-9-]*)", s):
+            if f not in real_flags:
+                bad.append(u"--%s" % f)
+    return bad
+
+
+def _dead_refs(text, real_flags, verbs):
+    """找出「<词> --<我方真实 flag>」里那个词不是我方动词的地方。
+
+    判据为什么这么定：只要求「出现的 --flag 都存在」太宽 —— 源码里会引用
+    git 自己的 `git clone --branch`，那不是我们的 flag，不该被要求存在。
+    所以只有当**携带的 flag 确实是我方的**时，才要求前面的词是我方动词；
+    `clone --branch` 因 --branch 不是我方的而被自然跳过，无需维护白名单。
+    """
+    bad = []
+    for m in re.finditer(r"([a-z][a-z0-9_-]*)[ \t]+--([a-z][a-z0-9-]*)", text):
+        word, flag = m.group(1), m.group(2)
+        if flag not in real_flags:
+            continue
+        if word not in verbs:
+            bad.append("%s --%s" % (word, flag))
+    return bad
+
+
+# 扫**字符串 token**（含三引号 docstring），不扫注释：注释不面向用户。
+# 按引号正则扫会漏掉跨行 docstring —— `index --dir D` 正是藏在那里。
+_lits = [(t.start[0], t.string) for t in
+         tokenize.generate_tokens(StringIO(_ssh).readline)
+         if t.type == tokenize.STRING]
+check("扫描面: 拿到字符串 token", len(_lits) > 300, "n=%d" % len(_lits))
+
+_dead = []
+for _ln, _s in _lits:
+    for _b in _dead_refs(_s, _REAL_FLAGS, _VERBS_GH):
+        _dead.append("L%d: %s" % (_ln, _b))
+check("文案: 没有指向不存在的动词", not _dead,
+      "命中 %r" % sorted(set(_dead))[:5])
+
+_typos = []
+for _ln, _s in _lits:
+    for _b in _flag_typos(_s, _REAL_FLAGS, _VERBS_GH):
+        _typos.append("L%d: %s" % (_ln, _b))
+check("文案: 我方命令行没有写残的 flag", not _typos,
+      "命中 %r" % sorted(set(_typos))[:5])
+
+# 阳性对照 —— 判据必须**真能**抓到已知的坏文案，否则上面那条只是「没跑到」。
+# 当初 `merge --rows-from` 就是这么漏掉的：没有任何断言看着这类文本。
+check("阳性对照: 抓到 merge --rows-from",
+      _dead_refs(u"先跑 crawl --index-dir / merge --rows-from",
+                 _REAL_FLAGS, _VERBS_GH) == ["merge --rows-from"])
+check("阳性对照: 抓到 flag 写残的 index --dir",
+      _flag_typos(u"    index    --dir D", _REAL_FLAGS,
+                  _VERBS_GH) == ["--dir"])
+# 阴性对照: 行首不是我方动词（这是 git 自己的语法）→ 不归这一类管
+check("阴性对照: 行首 git ... --branch 不管",
+      _flag_typos(u"  ref 是裸 sha，git clone --branch 不支持",
+                  _REAL_FLAGS, _VERBS_GH) == [])
+# 阴性对照: 行首是我方动词且 flag 都真实 → 不报
+check("阴性对照: index --index-dir 不报",
+      _flag_typos(u"    index    --index-dir D   x", _REAL_FLAGS,
+                  _VERBS_GH) == [])
+# 阴性对照：我方合法语句不报
+check("阴性对照: crawl --index-dir 不报",
+      _dead_refs(u"先跑 crawl --index-dir", _REAL_FLAGS, _VERBS_GH) == [])
+# 阴性对照：外部工具语法必须跳过，否则判据会逼我们把 git 的 flag
+# 也写进 argparse 才能变绿
+check("阴性对照: git clone --branch 被跳过",
+      _dead_refs(u"git clone --branch v1 x", _REAL_FLAGS, _VERBS_GH) == [])
+
+# 动词表与 argparse 的 choices 同源（两份写死就会漂）
+_choices = re.search(r"\{([a-z][a-z0-9,]*(?:,[a-z][a-z0-9]*)*)\}\s*\r?\n\s*\[target\]",
+                     run_cli(["--help"])[1])
+eq("动词: VERBS 与 argparse choices 一致",
+   sorted(_VERBS_GH),
+   sorted(_choices.group(1).split(",")) if _choices else [])
+
+section("token 动词: 有真值时不许报「什么都没验」")
+
+# 这条针对 AGENTS.md §1A.2 记下的同型缺陷：真值全在，但只记 assert_note，
+# 于是 Evidence.only_notes() 把整条信封降成 partial（实测就是这么降的）。
+# 判据必须**双向**：有凭据要 pass，没凭据要 partial —— 只测一边等于没测。
+def _token_env(missing):
+    spec = importlib.util.spec_from_file_location(
+        "_gb_tok", os.path.join(_OPS, "gh-batch.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    if missing:
+        m.L.resolve_token = lambda **kw: (None, "none", ["forced-miss"])
+    else:
+        m.L.resolve_token = lambda **kw: ("ghp_" + "a" * 36, "forced-hit", [])
+    ev = m.Evidence("token")
+    payload = m.cmd_token("token", argparse.Namespace(token="", token_file=""), ev)
+    return ev, payload
+
+
+_ev_ok, _p_ok = _token_env(missing=False)
+eq("token(有凭据): verdict pass", _ev_ok.verdict, "pass")
+eq("token(有凭据): exit 0", _ev_ok.exit_code, 0)
+check("token(有凭据): 不止 note 型断言", not _ev_ok.only_notes())
+check("token(有凭据): found=True", _p_ok["found"] is True)
+
+_ev_no, _p_no = _token_env(missing=True)
+eq("token(无凭据): verdict partial", _ev_no.verdict, "partial")
+eq("token(无凭据): exit 2", _ev_no.exit_code, 2)
+check("token(无凭据): 有 unknown 登记", any(
+    a.get("verdict") == "unknown" for a in _ev_no._assertions))
+check("token(无凭据): found=False", _p_no["found"] is False)
 
 # ══════════════════════════════════════════════════════════════════════
 # 汇总

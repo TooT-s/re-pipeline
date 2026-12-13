@@ -1,0 +1,16 @@
+{
+  "name": "marvis-codex-bridge",
+  "version": "1.24.32",
+  "private": true,
+  "type": "module",
+  "description": "Local Responses-API bridge that lets Codex CLI drive the Marvis-hosted models (via the same cloud path as dsh-connect-marvis).",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node gateway.mjs",
+    "catalog": "node gen-catalog.mjs",
+    "install-into-codex": "node install.mjs"
+  },
+  "_comment_version": "Kept in lockstep with dsh-connect-marvis: vendor/cloud-client.js stamps its User-Agent as deepseek-harness/<this version> and reads it from ../package.json, so bumping it here changes what the cloud endpoint sees."
+}

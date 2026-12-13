@@ -389,7 +389,15 @@ and `dsh-free-search`'s `github` platform is removed from the profile
 | Pull source (git, auto codeload fallback) | `python ops/gh-batch.py clone owner/name[@ref] --dest tmp/repos` |
 | Many repos at once | `python ops/gh-batch.py clone "a/one,b/two c/three@v1.2.0" --archive-only` |
 | Code / issues / commits | same verbs with `--kind code` / `issues` / `commits` |
-| Quota and token state | `python ops/gh-batch.py rate` |
+| Quota state | `python ops/gh-batch.py rate` |
+| Where the token comes from (never prints it) | `python ops/gh-batch.py token --envelope` |
+| Extend / stat / list an existing index | `python ops/gh-batch.py index --index-dir tmp/gh-idx` |
+| Merge a JSONL you already have into an index | `python ops/gh-batch.py index --rows-from rows.jsonl --index-dir tmp/gh-idx` |
+| See the exact query string a crawl would send | `python ops/gh-batch.py query "<query>" --pages 3` |
+
+`index` 一个动词三种入参：`--rows-from` 并入文件、`--index-dir` 增量更新、
+无入参则读 `DEFAULT_INDEX` 做统计。`rate` 看配额，`token` 只看**来源与指纹**，
+两者都不打印密钥。
 
 ### 1A.0 MCP 入口（`mcp__gh__*`，6 个工具）
 
@@ -504,8 +512,9 @@ when the fix is reverted. Do not "simplify" any of these back:
   `stop_reason` value without adding it there makes a crawl spin through every
   remaining window after a fatal error.
 
-Reproduce the whole thing with `python tmp/gate_gh_batch.py` (currently **PASS 428 /
-FAIL 0**) and `python tmp/mut/run_mutants2.py` (every mutant must be KILLED). A mutant
+Reproduce the whole thing with `python tmp/gate_gh_batch.py` (currently **PASS 455 /
+FAIL 0**) and `python tmp/mut/run_mutants2.py` (every mutant must be KILLED; currently
+**17/17**). A mutant
 that keeps surviving is not a gap in the suite — the last one turned out to be dead
 code (`unredirected_hdrs.pop`, unreachable because stdlib never copies that dict
 across a redirect); find out which it is before adding assertions.
@@ -522,6 +531,49 @@ across a redirect); find out which it is before adding assertions.
 
 第二条必须真造软链；Windows 建不出来时记 **SKIP 而不是 PASS**（没造出前提就声称拦住了
 是假绿）。两条补完 → gate **PASS 428 / FAIL 0**，`run_mutants.py` **KILLED 7 / SURVIVED 0**。
+
+**2026-12-14：`rate` 动词报「读到了配额」却说自己没验完。** `cmd_rate` 成功分支只记了
+`assert_note`（凭据轨迹、配额摘要），而 `Evidence.only_notes()` 的设计是「整条信封只剩
+note 型断言 = 什么都没真验」→ `verdict()` 降 `partial`、`exit 2`。实测 `rate --envelope`
+在 HTTP 200、search 30/30、7 条断言全 pass 的情况下输出 `verdict: partial`。这是**判据
+缺失**而不是判据过严：成功路径本来就有真值可判（HTTP 必须 200；`search.limit` 必须 > 0）。
+修法 = 补两条真断言（`record(..., mode="equal")` + `assert_count(rl["limit"], 1, ...)`），
+配额耗尽时补 `assert_unknown`（前提成立、可用性未建立 → partial 是对的）。真机验后
+8 条断言、`verdict: pass`、exit 0。
+
+`cmd_rate` 是**离线可测**的：`ops/gh-batch.py:126 build_transport(args, ev)` 是唯一的
+出网接缝，monkeypatch 它注入一个只实现 `json(path, allow_cache=True)` 的假对象即可。
+gate 里四个 case 分别覆盖 200+完整配额→pass、200+空 resources→fail、200+配额耗尽→
+partial、403→partial；四个变异体（去掉 HTTP 断言／配额断言退化成 note／耗尽不判
+unknown／读不到也记成功）各自打掉**不同的** case，所以是有判别力而不是整体碰巧变红。
+注意两个 API 细节：`Evidence.verdict` 与 `exit_code` 都是 **`@property` 不是方法**
+（写 `ev.verdict()` 会得到 `TypeError: 'str' object is not callable`）；`gh-batch.py`
+靠 `from recli import Evidence` 才使 `m.Evidence` 可用（`gh_batch_lib` 里没有）。
+
+**2026-12-14：`token` 是 `rate` 的孪生缺陷**（同一个 `only_notes()` 机制）。
+`cmd_token` 把来源与指纹 `len/prefix/fp` 全记成 `assert_note`，真值都在 payload 里，
+信封却只剩 note 型断言 → 实测 `found=true
+source=dsh:overall-mcp/github-auth.json fp=295efdbabe2f` 仍报 `partial`/exit 2。
+修法：命中时 `assert_count(fp["len"], 1, ...)` + `assert_nonempty(fp["prefix"], ...)`，
+全 miss 时 `assert_unknown("凭据存在", ...)`。gate 里**双向**验（有→pass/exit 0；
+强制全 miss→partial/exit 2），只测一边等于没测。**形状**：`assert_note` 恒 pass，
+凡「读到了真值」都必须落成断言，否则成功会被报成没验完。
+
+**2026-12-14：文案不许指向走不通的路。** 两处文案把人指向不存在的入口：
+`ops/gh-batch.py:406` 的 hint 写 `merge --rows-from`（`merge` 不是动词，真动词是
+`index`）；模块 docstring 写 `index --dir D`（真 flag 是 `--index-dir`）。两处
+**零断言覆盖**，435 条判据全绿也照样漏。判据必须扫**字符串 token**（`tokenize`，
+天然排除注释并覆盖跨行 docstring）—— 按引号正则扫会整段漏掉三引号 docstring，
+第二处正藏在那里。两条互补，缺一不可：
+
+- `_dead_refs`（动词）：只当携带的 flag 确实是我方时，才要求前面的词是动词 ——
+  `git clone --branch` 因此被自然跳过，无需白名单。
+- `_flag_typos`（flag）：**行首**是我方动词的行，其上每个 `--flag` 必须真实。
+  `index --dir D` 只能靠这条抓到（`--dir` 不是我方的，第一条会整条放过）。
+
+四条对照：`merge --rows-from`、`index --dir` 必须抓到；`crawl --index-dir`、
+`git clone --branch` 必须不报。各配一个变异体把坏文案放回去 —— gate 必须变红，
+否则判据只是「碰巧没命中」。
 
 ## 2. Index inventory & how to search it
 
@@ -580,180 +632,142 @@ Re-running the same command re-indexes only changed files (incremental).
 
 ## 3B. 两层上下文工具：billion-context 管历史，context-mode 管输出
 
-这一节存在的原因：两个插件看起来都能「处理大输出」，于是模型很容易把 `ctx_execute`
-当成 `ops_bash` 的替代，或者对同一份内容先压缩再折叠。它们管的是**不同层**，而且
-DSH 上的实际形态与各自 README 描述并不一致。先看表，再决定用哪个。
+两者看起来都能「处理大输出」，所以模型很容易把 `ctx_execute` 当成 `ops_bash` 的替代，或对同一份
+内容先压缩再折叠。它们管的是**不同层**，而且 DSH 上的实际形态与各自 README 描述并不一致。
 
 | | **billion-context 0.1.219** | **context-mode 2.2.14** |
 |---|---|---|
-| 压缩对象 | 模型请求里的**对话历史**：已经进上下文的消息与工具结果 | **还没产生**的命令输出 |
-| 时机 | 事后——内容已消耗 → 折叠成摘要 | 事前——子进程里算完，只回一行答案 |
-| 手段 | `compress` / `decompress` / `search_context` / `acp_status`（分层摘要，可逆） | `ctx_execute` / `ctx_batch` / `ctx_index` / `ctx_search` / `ctx_resume` / `ctx_stats` / `ctx_doctor` / `ctx_upgrade` / `ctx_purge` |
-| 恢复 | `decompress`（逐档还原原文）、`search_context`（关键词定位块） | `ctx_search`（全文在本地索引）、`ctx_resume`（跨轮状态） |
-| 代价 | fold 让折叠点之后的前缀缓存失效：当轮**一次性重付** ΔC₁，之后每轮按缩短后的历史计费 | **原始输出**不进上下文（stdout 答案仍进）；且执行路径不在 DSH 权限预设内（§4） |
-| 落盘 | `~/.local/share/billion-context/sessions/index.db` —— 实测 1.07 GiB / 836 sessions / 219 915 messages / 1 303 blocks（**2026-12-12 22:23 采样；此库随会话在线增长，几十秒内就会变，别把数字当恒定值**；同目录旁 `~/.local/state/billion-context/` 只有 `bili.log`） | `~/.context-mode/projects/<id>/context.db` —— 实测 391 MB / 883 sources / 41 994 chunks |
+| 压缩对象 | **对话历史**：已进上下文的消息与工具结果 | **还没产生**的命令输出 |
+| 时机/手段 | 事后折叠成摘要：`compress` / `decompress` / `search_context` / `acp_status`（分层，可逆） | 事前在子进程里算完只回一行：`ctx_execute` / `ctx_batch` / `ctx_index` / `ctx_search` / `ctx_resume` / `ctx_stats` / `ctx_doctor` / `ctx_upgrade` / `ctx_purge` |
+| 恢复 | `decompress` 逐档还原原文；`search_context` 关键词定位块 | `ctx_search` 全文在本地索引；`ctx_resume` 跨轮状态 |
+| 代价 | fold 让折叠点之后的前缀缓存失效：当轮**一次性重付** ΔC₁，之后每轮按缩短后的历史计费 | **原始输出**不进上下文（stdout 答案仍进）；执行路径不在 DSH 权限预设内（§4） |
+| 落盘 | `~/.local/share/billion-context/sessions/index.db` —— 2026-12-12 22:23 实测 1.07 GiB / 836 sessions / 219 915 messages / 1 303 blocks（**此库随会话在线增长，几十秒就变，别当恒定值**；同目录旁 `~/.local/state/billion-context/` 只有 `bili.log`） | `~/.context-mode/projects/<id>/context.db` —— 实测 391 MB / 883 sources / 41 994 chunks |
 
-**bili 的代价是前缀重付，原文在它自己的 dist 里。**
-`dist/chunks/bili-GMQIBOHH.js:263`："Every compress call invalidates the upstream prefix cache
-from the fold point on, so every later turn re-pays the history after that point"。所以 fold 是
-**一次性买断 + 之后按更短的前缀重付**：折完当轮要把折叠点之后的整段前缀重写一遍，之后每轮
-才按缩短后的长度计费。判据不是"有没有重付"，而是这次重付能不能在**剩下的轮数**里摊平（`n*`）。
+**bili 的代价是前缀重付。** `dist/chunks/bili-GMQIBOHH.js:263`："Every compress call invalidates the
+upstream prefix cache from the fold point on, so every later turn re-pays the history after that point"。
+所以 fold = **一次性买断 + 之后按更短前缀计费**；判据不是「有没有重付」，而是这次重付能否在
+**剩下的轮数**里摊平（`n*`）。
 
 **DSH 上 bili 是宿主压缩器的替代品，不是补充。** patch 把 `compaction-basic` 顶层置 `auto: false`、
-`command-compact` 置 `disabled: true`
-（`~/.dsh/profiles/desktop/node_modules/billion-context/dsh.bundle.patch.yml:26-39`，恢复办法写在
-`:29-37` 的注释里），并用 `biliBasicCompactionPolicy` 注入
+`command-compact` 置 `disabled: true`（`~/.dsh/profiles/desktop/node_modules/billion-context/dsh.bundle.patch.yml:26-39`，
+恢复办法写在 `:29-37` 的注释里），并用 `biliBasicCompactionPolicy` 注入
 `preset-standard|preset-ptc|preset-minimal|preset-cordis` **四个** preset。**本机实际跑的是
 `preset-unified`**（`~/.dsh/profiles/desktop/cordis.patch.yml:603`），不在注入名单里 —— 它的嵌套
 `compaction-basic` / `command-compact` / `tool-result-pruner`（同文件 `:682`、`:757`、`:758-763`）
 原文都活着，靠运行期 overlay（`registerCompactionDisable`，`dist/chunks/bili-NO2DZWOB.js`）关掉。
 所以「宿主自动压缩确实关着」成立，「每个 Web preset 都被注入」不成立。
 
-**截断有两个不同来源，都不能当"例行守卫"来指望：**
-
-- bili 的 `guardrails.maxOutputBytes`（默认 50 000）与 `guardrails.repetition` **只管 pi/omp 插件**
-  （`~/.dsh/profiles/desktop/node_modules/billion-context/docs/configuration.zh-CN.md:203-204` 原文带
-  此限定），DSH 车道上没有这一层。
-- **DSH 自带 spill 层**：`maxInlineTokens: 12500`，超限时保留头尾、把完整结果落成 `dsh-spill-*` 文件
-  并回一个指针（本会话见过 `(Omitted … Full result stored at: …)`）。所以「大输出原样进上下文」
-  是错的——它已被 DSH 截过，只是保留了可回读的指针。
-- bili 的 `compress.emergencyThresholdPercent`（默认 `"95%"`，必须 ≥ `maxContextLimit` 75%）属
-  **代理内核**：≥75% 每轮注入 nudge（`maxContextLimit` **不是硬上限**，`configuration.zh-CN.md:1468`）；
-  ≥95% 强制 nudge **并对那条超大工具输出**做紧急截断（`:290`）。被截掉的是那一条工具结果，
-  不可 `decompress`；历史消息本身不由这条机制删除。
+**截断有两个来源，都不能当例行守卫指望。** bili 的 `guardrails.maxOutputBytes`（默认 50 000）与
+`guardrails.repetition` **只管 pi/omp 插件**（`~/.dsh/profiles/desktop/node_modules/billion-context/docs/configuration.zh-CN.md:203-204`
+原文带此限定），DSH 车道上没有这一层。**DSH 自带 spill 层**：`maxInlineTokens: 12500`，超限时保留头尾、
+把完整结果落成 `dsh-spill-*` 文件并回一个指针（本会话见过 `(Omitted … Full result stored at: …)`）——
+所以「大输出原样进上下文」是错的。bili 的 `compress.emergencyThresholdPercent`（默认 `"95%"`，必须
+≥ `maxContextLimit` 75%）属**代理内核**：≥75% 每轮注入 nudge（`maxContextLimit` **不是硬上限**，
+`configuration.zh-CN.md:1468`）；≥95% 强制 nudge **并对那条超大工具输出**紧急截断（`:290`），被截的
+那一条不可 `decompress`，历史消息本身不由这条机制删除。
 
 **context-mode 在 DSH 上没有 hook，自动节省接近零。** `plugins/context-mode-mcp/docs/DETAIL.md:11-16`
 原文 "no hook is installed here…automatic token savings are close to zero"；`ctx_doctor` 的 D3 报的是
 **codex 宿主配置**不匹配（`Fix: context-mode setup --agents codex`），不是 MCP 不通（D6 PASS），
 D11 显示它跑在 Git Bash（`D:\Git\bin\bash.exe`）。`ctx_*` 的收益完全取决于模型自己伸不伸手。
 
-**顺序规则——本节要养成的习惯：**
+**顺序规则：**
 
-1. **先判这次膨胀在哪一层**：历史已经堆了十几万 token → bili；马上要跑一条会吐 500 行的
-   命令 → 先砍量，必要时 `ctx_execute`。**mid-task 不要自行折叠**：当前子任务还在读的段落
-   要保持可见，折叠发生在"该段已被消费"之后；压缩工具的例行 nudge 只是建议，只有 95% 的
-   紧急 nudge 才是必须折。
-2. **同一份内容只走一条通道。** `ctx_execute` 省的是"新内容"（原始输出根本不进上下文），
-   `compress` 省的是"已进上下文的历史"——**两笔账，别混**。两件事不必二选一：先把命令的
-   输出砍小、之后再把这些轮折进摘要，并不用为同一段内容额外付费（fold 的重付是
-   **折叠点之后剩余前缀**的一次性重写，与那条命令的输出多长无关）；真正的浪费是同一件事
-   重复劳动，或把原始输出整段倒进 `ops_bash` 再指望 `ctx_execute` 白捡。
-3. **破坏性操作 / 要写文件 / 要审批 / workspace 之外 → `ops_bash` 或 `pwsh`**，永不
-   `ctx_execute`（与 §4 铁律同一条，措辞也保持一致）。
-4. **已经进上下文的内容只能交给 bili**；`ctx_*` 对历史无能为力，bili 对还没跑的命令无能为力；
-   而 `ctx_execute` 只受它自己的 workspace-root 检查约束，语义与 DSH 不同，不能互为替代。
+1. **先判膨胀在哪一层**：历史已堆十几万 token → bili；马上要跑一条吐 500 行的命令 → 先砍量，必要时
+   `ctx_execute`。**mid-task 不要自行折叠**：当前子任务在读的段落要保持可见，折叠发生在「已被消费」
+   之后；例行 nudge 只是建议，只有 95% 的紧急 nudge 才必须折。
+2. **同一份内容只走一条通道。** `ctx_execute` 省「新内容」（原始输出根本不进上下文），`compress` 省
+   「已进上下文的历史」——**两笔账，别混**，但不必二选一：先把输出砍小、之后再把这些轮折进摘要，不为
+   同一段内容额外付费（fold 的重付是**折叠点之后剩余前缀**的一次性重写，与那条命令输出多长无关）；
+   真正的浪费是同一件事重复劳动，或把原始输出整段倒进 `ops_bash` 再指望 `ctx_execute` 白捡。
+3. **破坏性操作 / 要写文件 / 要审批 / workspace 之外 → `ops_bash` 或 `pwsh`**，永不 `ctx_execute`。
+4. **已进上下文的内容只能交给 bili**；`ctx_*` 对历史无能为力，bili 对还没跑的命令无能为力；而
+   `ctx_execute` 只受它自己的 workspace-root 检查约束，语义与 DSH 不同，不能互为替代。
 
-**怎么验证它们真的在起作用（习惯要可检验，不能只靠感觉）：**
-
-- **bili 侧**：`acp_status` 看块台账（哪些范围进了摘要、est-view vs billed 的 ratio）；
-  `acp_cache` 看钱（hit rate / `compress re-pay` / 未归因 miss / 每次 fold 的 breakeven 与
-  `n*`）。**任何具体数字都只是单次采样**（本会话两次相隔十分钟的调用就给出 62 requests / 5 folds
-  与 18 requests / 2 folds 两套数，连 gap 的方向都能反过来），所以别抄数字、别比绝对值——要判就现调。
-- **fold 的盈亏要算，不是"有重付就亏"。** 一次 fold 的账是 `净 ≈ S × k − ΔC₁`
-  （S=省下的摘要长度，k=之后还剩几轮，ΔC₁=折叠点之后重付一次的整段前缀），`acp_cache` 直接给出
-  `n*`＝回本所需轮数。两条推论才是可复现的：
-  1. **攒着不折也在花钱**——被折叠的内容在折之前每一轮都按全价重付，所以「这段已经被消费了」
-     就该折，不必等它长大；等下去只是多付 S×t 轮。
-  2. **但别折小刀口**——S 太小时 `n*` 会超过你剩下的轮数（本会话见过 S=33.7K 而 `n*`>50 的那次），
-     这才是"折得太碎"的代价。判据是 `n*`，不是"折了没有"。
-- **ctx 侧**：`ctx_stats` 看省下多少字节；`ctx_doctor` 看 MCP 那一半是否真的通
-  （D3 报 hook 缺失是预期，不是故障）。
-- 两者都不产生"自动正确行为"：bili 只在压力带（75%/95%）提醒你，ctx 完全靠模型自己选。
-  所以本节的价值全在**选择顺序**，不在工具本身。
+**验证（习惯要可检验）：** bili 侧 `acp_status` 看块台账（est-view vs billed 的 ratio），`acp_cache`
+看钱（hit rate / `compress re-pay` / 未归因 miss / 每次 fold 的 breakeven 与 `n*`）——**任何具体数字都
+只是单次采样**（本会话隔十分钟两次调用就给出 62 requests/5 folds 与 18 requests/2 folds 两套数，连 gap
+方向都能反过来），别抄数字、要判就现调。fold 的账是 `净 ≈ S×k − ΔC₁`（S=省下的摘要长度、k=之后还剩
+几轮、ΔC₁=折叠点之后重付的整段前缀），`acp_cache` 直接给 `n*`＝回本轮数。两条推论才可复现：**攒着不折
+也在花钱**（折之前每轮按全价重付，所以「已被消费」就该折，等下去只是多付 S×t 轮）；**但别折小刀口**
+（S 太小时 `n*` 会超过剩余轮数，本会话见过 S=33.7K 而 `n*`>50）。判据是 `n*`，不是「折了没有」。
+ctx 侧 `ctx_stats` 看省下多少字节、`ctx_doctor` 看 MCP 那一半是否真通（D3 报 hook 缺失是预期）。
+两者都不产生「自动正确行为」：bili 只在 75%/95% 压力带提醒，ctx 完全靠模型自己选——本节价值全在
+**选择顺序**，不在工具本身。
 
 ## 4. 大输出：先砍量，再按「谁在管」选通道
 
-`ctx_*` 只解决一件事：让 500 行日志不要变成 500 行上下文。**它不是一个通用 shell。**
-两层上下文工具的分工（bili 管历史、ctx 管输出）见 §3B——先读完那一节再选通道。
-这个工作区同时挂着三条执行通道，选错的代价不是慢，而是把命令送出了 DSH 的策略范围：
+`ctx_*` 只解决一件事：让 500 行日志不要变成 500 行上下文。**它不是通用 shell。** 两层分工
+（bili 管历史、ctx 管输出）见 §3B。三条执行通道选错的代价不是慢，而是把命令送出了 DSH 的策略范围：
 
 | 通道 | 实际引擎 | 谁在管 | 用在哪 |
 |---|---|---|---|
 | `ops_bash` | dsh-ops → niubash（`niu.exe`，BASH 5.3.20） | 宿主 sandbox / approvals / 后台 job | **workspace 内一切 shell 活，默认走这里**（§5） |
 | `pwsh` | PowerShell 7.6.6 | 同上 | Windows 原生语义：cmdlet、注册表、服务、COM |
-| `ctx_execute` | **Git Bash 5.3.15**（`/usr/bin/bash`），自带子进程 | **无**——不受 DSH 权限预设与文件 sandbox 约束 | 只用于「只读计算 + 压缩输出」，见下 |
+| `ctx_execute` | **Git Bash 5.3.15**（`/usr/bin/bash`），自带子进程 | **无**——不受 DSH 权限预设与文件 sandbox 约束 | 只用于「只读计算 + 压缩输出」 |
 
-铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**。
-它们必须走 `ops_bash` / `pwsh` / DSH terminal session，否则 DSH 的策略根本没有机会生效。
+铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**，否则
+DSH 的策略根本没机会生效。三条通道**不是同一个 shell**（2026-12-12 实测）：`ctx_execute` 里 `jq`
+缺失、`rg` 落在 `/c/Tools`，工作目录是 `~/.dsh/profiles/desktop` **不是** workspace（用绝对路径或
+先 `cd`）；它的上一层起在 `cmd.exe` 之上，但交给命令的是 **Git Bash 5.3.15**（`$0=/usr/bin/bash`，
+`MSYSTEM=MINGW64`），所以下面的路径规则说的是 Git Bash。
 
-而且这三条通道**不是同一个 shell**（2026-12-12 实测）：`ctx_execute` 里 `jq` 缺失、`rg`
-落在 `/c/Tools`；它的工作目录是 `~/.dsh/profiles/desktop`，**不是** workspace（要用绝对路径
-或先 `cd`）。`ctx_execute` 的上一层确实起在 `cmd.exe` 之上，但它实际交给命令的是**Git Bash
-5.3.15**（`$0=/usr/bin/bash`，`MSYSTEM=MINGW64`），所以下面这些路径规则说的是 Git Bash。
-
-**静默改写的准确归属**（2026-12-12 五次对照，别再把两件事并成一条）：
+**静默改写的准确归属**（2026-12-12 五次对照，别把两件事并成一条）：
 
 | 行为 | niubash（`ops_bash`） | Git Bash（`ctx_execute`） |
 |---|---|---|
 | 位置操作数 `/etc/passwd` | `…\winuxcmd\etc\passwd` | `D:/Git/etc/passwd` |
 | `--flag=value` 的值 | **不改写** | **改写**（`--out=/etc/y`→`--out=D:/Git/etc/y`） |
-| 程序文本 `awk '/x/{…}'`（用**MSYS gawk**） | 正常 | **正常** |
-| 程序文本（用 **winuxcmd 原生 `awk.exe`**） | 正常 | `/x/`→`X:/` → `syntax error` |
+| `awk '/x/{…}'` 用 **MSYS gawk** | 正常 | 正常 |
+| `awk '/x/{…}'` 用 **winuxcmd 原生 `awk.exe`** | 正常 | `/x/`→`X:/` → `syntax error` |
 
-关键区分：**`awk` 被破坏不是 Git Bash 本身的问题，而是「MSYS 的 argv 转换」撞上「winuxcmd
-原生 exe」时的跨工具链错误。** 触发条件只有一个：**在 Git Bash 里 exec 到 winuxcmd 的
-`awk.exe`**（`~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/usr/bin/awk.exe`），
-它把 `'/x/{…}'` 当路径改写成 `X:/{…}` → `syntax error`。所以判据是**解析到哪个 awk**，不是
-「在哪个 shell 里」：2026-12-12 22:22 复测，`ctx_execute` 的 `command -v awk` 就是
-`/usr/bin/awk`（`PATH` 首段是 `/mingw64/bin:/usr/bin`），默认探针 `awk '/x/{…}'` 连跑三次
-全 `OK_default`——之前那次崩，是 PATH 里 winuxcmd 排在前面，不是默认行为。三种修法都验证过：
-改用 `/usr/bin/awk`、`MSYS2_ARG_CONV_EXCL='*'`（→ `OK_excl`）、`bash -lc`（→ `/usr/bin/awk`）。
-niubash 自己的 `awk.exe` 由 niubash 直接 exec，不经过 MSYS 转换，所以不受影响；反过来，
-**在 `ops_bash` 里显式调 Git Bash 的 `bash.exe` 再跑 awk 才会崩**——这就是 §5 那条「别嵌套」的
-具体代价之一。
+关键区分：**awk 被破坏不是 Git Bash 的问题，而是「MSYS argv 转换」撞上「winuxcmd 原生 exe」的跨工具链
+错误。** 唯一触发条件是**在 Git Bash 里 exec 到 winuxcmd 的 `awk.exe`**
+（`~/.dsh/dsh-ops/shells/niubash-prepared/<hash>/winuxcmd/usr/bin/awk.exe`），它把 `'/x/{…}'` 当路径
+改写。所以判据是**解析到哪个 awk**：2026-12-12 22:22 复测 `ctx_execute` 的 `command -v awk` 就是
+`/usr/bin/awk`（`PATH` 首段 `/mingw64/bin:/usr/bin`），默认探针 `awk '/x/{…}'` 连跑三次全 `OK_default`
+——之前那次崩是 PATH 里 winuxcmd 排在前面，不是默认行为。三种修法都验证过：改用 `/usr/bin/awk`、
+`MSYS2_ARG_CONV_EXCL='*'`（`OK_excl`）、`bash -lc`。niubash 自己的 `awk.exe` 由它直接 exec，不经
+MSYS 转换；反过来**在 `ops_bash` 里显式调 Git Bash 的 `bash.exe` 再跑 awk 才会崩**——这就是 §5
+「别嵌套」的具体代价之一。`--flag=value` 那行归属无疑（四组对照：`ops_bash` 直跑未改写；`ctx_execute`
+与 `ops_bash` 里再套 `bash.exe` 被改写）。同一句命令两边结果可以不同，**不要拿 `ctx_execute` 的输出
+当作 `ops_bash` 的事实**。
 
-`--flag=value` 那一行归属没有疑问（四组对照：`ops_bash` 直跑未改写；`ctx_execute`、以及
-`ops_bash` 里再套 `bash.exe` 被改写）。同一句命令两边结果可以不同，所以不要拿
-`ctx_execute` 的输出当作 `ops_bash` 的事实。
-
-Trigger——命中任意一条就**先砍量**（`| wc -l`、`| head`、`Select-Object -First N`）；纯只读、
-且输出本身就是负担时，才交给 `ctx_execute`：
-
-- the result will print more than ~20 lines: logs, test/build output, recursive
-  listings, generated code, big JSON/CSV, scraped pages;
-- the step only needs a count, sum, top-N, or "does X appear at all";
-- the file is too big to read whole (`Read` is refused above the limit) — pass it as
-  `file=` and print only the slice you actually need.
+Trigger——命中任意一条就**先砍量**（`| wc -l`、`| head`、`Select-Object -First N`）；纯只读且输出本身
+就是负担时，才交给 `ctx_execute`：结果会打印 >20 行（日志、测试/构建输出、递归列表、生成代码、大
+JSON/CSV、抓来的页面）；只需要一个计数/求和/top-N/「X 到底出现没有」；文件大到 `Read` 拒绝整读——用
+`file=` 只打印真正需要的切片。
 
 | Need | Use | Not |
 |---|---|---|
-| count / sum / filter / find inside >20 lines，且只读 | `ctx_execute`，只打印答案 | 把原始输出整段倒出来 |
-| 同样的统计，但要写文件 / 要审批 / 在 workspace 外 | `ops_bash` 或 `pwsh`（命令里先 `\| wc -l`、`\| head`） | `ctx_execute` |
-| several commands + several questions in one shot | `ctx_batch` | a parade of separate calls |
-| recover a fragment that got cut out of a big result | `ctx_search` | re-running the command |
-| reference material consulted repeatedly | `ctx_index` once, then `ctx_search` | re-reading the file every turn |
-| carry a decision / state across turns | `ctx_resume` | re-deriving it from scratch |
-| prove the savings | `ctx_stats` | trusting a README |
-| self-check the install | `ctx_doctor` | guessing why tools are missing |
-| delete indexed data | `ctx_purge` (destructive — ask first) | — |
+| count/sum/filter/find in >20 lines，且只读 | `ctx_execute`，只打印答案 | 把原始输出整段倒出来 |
+| 同样的统计，但要写文件/要审批/workspace 外 | `ops_bash` 或 `pwsh`（先 `\| wc -l`、`\| head`） | `ctx_execute` |
+| 几条命令 + 几个问题一次问完 | `ctx_batch` | 一连串分开的调用 |
+| 找回被大结果切掉的片段 | `ctx_search` | 重跑命令 |
+| 反复查阅的参考资料 | `ctx_index` 一次，之后 `ctx_search` | 每轮重读文件 |
+| 跨轮携带决策/状态 | `ctx_resume` | 从零重推 |
+| 证明省了多少 | `ctx_stats` | 相信 README |
+| 自检安装 | `ctx_doctor` | 猜为什么工具不在 |
+| 删除已索引数据 | `ctx_purge`（破坏性，先问） | — |
 
-Rules of thumb:
-
-- **Print the answer, not the evidence.** A script that prints one line beats a grep
-  that prints 300. Set `intent` when output may be large: matching sections come back
-  and the full text stays indexed for `ctx_search`.
-- Pick the language to fit the job: `shell` for pipeline one-liners, `python` for
-  parsing/arithmetic, `javascript`/`typescript` for JSON.
-- **Security boundary — 这一节存在的理由。** `ctx_execute` 自带子进程，**不在** DSH 的
-  权限预设与文件 sandbox 之内。它只接受「只读或幂等、且在 workspace 内」的计算。破坏性
-  操作、应当触发审批的操作、workspace 之外的操作 → `ops_bash` 或 `pwsh`（两者都是 DSH
-  挂载的 shell 工具，带宿主 sandbox / approvals），或 DSH terminal session。
-  `bash` **不是**独立挂载的工具，但 `ops_bash` 本身就是 bash（引擎是 niubash，见 §5）；
-  把「bash 没挂载」读成「只能走 `ctx_execute`」正是绕道的来源，别再这么读。
-- **`Read` refuses non-UTF-8 bytes** — `invalid UTF-8 text` is an error, not a truncation,
-  and `ctx_execute(file=…)` hits the same wall. `iconv -f GBK -t UTF-8`, or decode bytes
-  inside the subprocess (`open(p,'rb').read().decode('utf-8','replace')`).
-- **`.asar` is one file, not a directory** — `cd` fails with `Not a directory`, and `rg -a`
-  returns nothing near a NUL run, so "grep found nothing" proves nothing. Read by byte
-  offset (`re.finditer`, then `data[n-450:n+450].replace(b"\x00", b" ")`); offsets must be
-  ints or `int() argument must be a string, a bytes-like object or a number`.
-- If every `ctx_*` tool is missing, the MCP server failed to start: confirm
-  `C:\Users\20484\AppData\Roaming\npm\node_modules\context-mode\cli.mjs` exists and
-  that the interpreter in `plugins/context-mode-mcp/cordis.patch.yml` is Node ≥ 24.15.
-- `--agent codex` is required, not cosmetic: without an agent id the server answers
-  every call with `Error: Project source --agent is missing.` DSH has no id of its own,
-  so `codex` is passed for its CLI-agent semantics; the hook half of context-mode stays
-  uninstalled and unused here — only the MCP tools are live.
+- **Print the answer, not the evidence.** 打一行的脚本胜过打 300 行的 grep。输出可能大就设 `intent`：
+  匹配段落回来、全文留在本地索引里供 `ctx_search`。语言按任务选：`shell` 管道一行、`python` 解析/算术、
+  `javascript`/`typescript` 处理 JSON。
+- **Security boundary — 本节存在的理由。** `ctx_execute` 自带子进程，**不在** DSH 权限预设与文件
+  sandbox 之内，只接受「只读或幂等、且在 workspace 内」的计算；破坏性/需审批/workspace 外 → `ops_bash`、
+  `pwsh` 或 DSH terminal session。`bash` 不是独立挂载的工具，但 `ops_bash` 本身就是 bash（niubash，见 §5）
+  ——把「bash 没挂载」读成「只能走 `ctx_execute`」正是绕道的来源。
+- **`Read` 拒绝非 UTF-8 字节**（`invalid UTF-8 text` 是错误不是截断，`ctx_execute(file=…)` 同样撞墙）：
+  用 `iconv -f GBK -t UTF-8`，或在子进程里 `open(p,'rb').read().decode('utf-8','replace')`。
+- **`.asar` 是一个文件不是目录**：`cd` 报 `Not a directory`，`rg -a` 在 NUL 串附近什么也不返回，所以
+  「grep 没找到」什么都不能证明。按字节偏移读（`re.finditer` 后 `data[n-450:n+450].replace(b"\x00", b" ")`），
+  偏移必须是 int（否则 `int() argument must be a string, a bytes-like object or a number`）。
+- 若 `ctx_*` 全缺：MCP server 没起——确认
+  `C:\Users\20484\AppData\Roaming\npm\node_modules\context-mode\cli.mjs` 存在，且
+  `plugins/context-mode-mcp/cordis.patch.yml` 里的解释器是 Node ≥ 24.15。
+- `--agent codex` 是必需而非装饰：没有 agent id 服务器对每次调用都回 `Error: Project source --agent is
+  missing.`。DSH 没有自己的 id，故用 `codex` 取其 CLI-agent 语义；hook 那一半从未安装也未被使用——只有
+  MCP 工具是活的。
 
 ## 5. Shell habits: `ops_bash` is the default; `pwsh` for Windows-native semantics
 

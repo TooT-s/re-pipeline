@@ -20,7 +20,7 @@
 
     search   <kind> <q>          单查询多页（kind ∈ repos/code/issues/commits/users）
     crawl    <q>                 星标窗口二分「大量抓取」，绕开 1000 条上限
-    index    --dir D             增量索引：并入 / 统计 / 列出
+    index    --index-dir D       增量索引：并入（--rows-from）/ 统计 / 列出
     clone    --from F            把索引里的仓库批量 clone 下来（深度/裸库/预算）
     fetch    <owner/name>        下 zipball，带 sha256 与断点续传
 
@@ -403,7 +403,7 @@ def cmd_index(_verb, args, ev):
     if data is None:
         ev.assert_unknown("索引存在", "没有索引文件: %s" % path)
         return {"verb": "index", "action": "stat", "path": path, "exists": False,
-                "hint": "先跑 crawl --index-dir / merge --rows-from"}
+                "hint": "先跑 crawl --index-dir，或用 index --rows-from 并入既有行文件"}
 
     rows = data.get("rows") or []
     by_kind = {}
@@ -906,6 +906,12 @@ def cmd_rate(_verb, args, ev):
         core = (data.get("resources") or {}).get("core") or {}
         payload["core_remaining"] = core.get("remaining")
         payload["core_limit"] = core.get("limit")
+        # 只记 note 会让整条信封只含 note 型断言 -> verdict 降为 partial/exit 2,
+        # 把「成功读到配额」报成「没验完」。实测 2026-12-13: 7 条断言全 pass、
+        # HTTP 200、search 30/30, 却输出 verdict=partial。
+        # 这里确实有真值可判: HTTP 必须 200; search.limit 必须 > 0。
+        ev.record("HTTP 状态", status, 200, mode="equal")
+        ev.assert_count(rl.get("limit") or 0, 1, "search 配额上限已读到")
         ev.assert_note("配额", "search %s/%s, core %s/%s"
                        % (rl.get("remaining"), rl.get("limit"),
                           core.get("remaining"), core.get("limit")))
@@ -924,10 +930,17 @@ def cmd_token(_verb, args, ev):
     fp = L.token_fingerprint(token)
     ev.assert_note("凭据来源", source)
     if fp.get("present"):
-        ev.assert_note("指纹", "len=%d prefix=%s fp=%s"
-                       % (fp["len"], fp["prefix"], fp["fp"]))
+        # 真值必须记成**断言**而不是 note：assert_note 恒 pass，整条信封只剩
+        # note 时 Evidence.only_notes() 判「什么都没真验」-> verdict 降 partial
+        # （实测就是这么降的）。这里有两件真的建立起来的事：指纹长度 > 0，
+        # 且前缀非空 —— 都应可判。
+        ev.assert_count(fp.get("len"), 1, "凭据长度 > 0")
+        ev.assert_nonempty(fp.get("prefix"), "凭据前缀非空")
     else:
         ev.assert_note("凭据", "未找到")
+        # 「机器上有凭据」这个前提没建立 -> unknown 是对的（partial/exit 2），
+        # 不要用恒 pass 的 note 把它盖成 pass。
+        ev.assert_unknown("凭据存在", "resolve_token 六个来源全 miss")
         ev.limit("匿名可用，但 code search 与 5000/h 的 core 配额拿不到")
     return {"verb": "token", "found": bool(fp.get("present")), "source": source,
             "fingerprint": fp, "trail": trail}
