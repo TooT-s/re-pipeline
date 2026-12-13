@@ -63,8 +63,11 @@ GATE_ARGS = {
 #
 # 为什么需要这张表：单一上限会把**跑得完的 gate 判成 TIMEOUT**，而 TIMEOUT
 # 在台账里与「判据失败」无法区分。2026-12-13 实测 `triage_hard` 3480s 跑完、
-# PASS 70 / FAIL 0，却在基线 `tmp/_all_gates.log` 与 run4/run5 里连续三次
-# 被记成 TIMEOUT —— 一个从不被看红的 gate 等于不存在。
+# PASS 70 / FAIL 0，却在基线 `tmp/_all_gates.log` 与 `run5` 里**连续两轮**
+# 被记成 TIMEOUT（各 2400.1s / 2400.0s）—— 一个从不被看红的 gate 等于不存在。
+#
+# 别再写成「三次」：`run4` 的日志里 `triage_hard` 出现 **0 次**，那是一次
+# 24 个 gate 的局部跑批，根本没走到它。计数要按日志里的实际行数，不是印象。
 #
 # 加新条目之前**必须先单独跑一次并记下实测耗时**，不要凭感觉给数
 # （AGENTS.md §0.4.3：阈值必须标定）。
@@ -99,6 +102,7 @@ ORDER += [
     "gh_batch",            # PASS 422 / FAIL 0
     "aggregator_collision",  # cli_call 通道 == 直跑 argv 通道（11 后端）
     "gh_mcp",              # PASS 35 / FAIL 0；变异体 KILLED 7 / SURVIVED 0
+    "runner_classify",     # PASS 14 / FAIL 0；变异体 zero-substring 被杀
 ]
 
 # 2026-12-14：`gh_mcp` 是 `tmp/` 下唯一「盘上有、ORDER 里没有」的 gate。

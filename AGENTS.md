@@ -245,7 +245,7 @@ Ghidra 与 IDA 各自走 **DEX 加载器**（段名是加载器自己起的）�
 `四象限：8 个 case，失败 0 个 -> PASS`，R5 只看子串「失败」在不在 → 判红。
 修法（`tmp/run_all_gates.py` 的 `_zero_count` / `_nz_count`）：判**数量**不判子串，
 `失败 0`/`FAIL 0`/`0 failed` 都是绿，零失败时再与 rc 对齐。七例自检 7/7。
-判据数 = 展开去重后的 ORDER：2026-12-14 实测 62，与 `tmp/gate_*.py` 62 个逐一对齐
+判据数 = 展开去重后的 ORDER：2026-12-14 实测 63，与 `tmp/gate_*.py` 63 个逐一对齐
 （两侧互缺都是 0）；通配 `tmp/*gate*.py` 的 90 个不算。
 
 **② gate 只印报告、不印判据。** `sturb_golden` / `sturb_corpus_verdict` /
