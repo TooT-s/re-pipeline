@@ -1,0 +1,145 @@
+/**
+ * 审计作业单例 —— 让「正在检查」成为 **Host 的事实**，而不是面板的本地状态。
+ *
+ * ## 为什么需要它
+ *
+ * 一次全量审计实测 **254 秒**（342 行，逐行联网比对上游）。而原来「检查中」
+ * 只是 `client.js` 里的一个 `useState`：
+ *
+ *   · 关掉面板再打开 → 组件重新挂载 → `busy` 归 null → 按钮变回「立即检查」，
+ *     可审计还在跑。用户点它 → 又发起一次 254 秒的审计。
+ *   · 切一个会话再切回来 → 同上。用户报的「随便切一个会话点全局，按钮就会恢复
+ *     为立即检查」就是这个。
+ *   · 点「全部升级」→ `actions.apply` 内部又跑一次 `doAudit`，与面板那次**并发**，
+ *     两条 342 行的循环同时写同一份 last-audit.json，界面看起来就是「卡住」。
+ *
+ * 修法不是把状态塞进 localStorage —— 那只是把客户端的猜测搬到另一处存储。
+ * 真正的判据在 Host：**谁在跑、跑到第几行**只有执行者自己知道。所以这里维护
+ * 一个进程内单例，`/status` 把它交出去，面板用它决定按钮文案，重挂载也不会丢。
+ *
+ * ## 并发语义
+ *
+ * 同一时刻**只允许一个**审计在跑。第二个调用方不是排队重跑，而是**加入**正在
+ * 跑的那一次并拿它的结果（`joined: true`）。理由：
+ *
+ *   · 排队重跑会让「检查中」在界面上停留双倍时间，而且第二次几乎必然得到
+ *     与第一次相同的结果（中间没有安装动作）。
+ *   · 加入则语义清晰：你看到的进度就是这次实际发生的进度。
+ *
+ * 真正需要「重新查」的调用方应当显式传 `force`，并且自己承担第二次的时长。
+ *
+ * @param {(opts: object, onProgress: Function) => Promise<object>} runFn
+ *   真正的审计实现。签名为 `(opts, onProgress) => result`。
+ * @returns {{run: Function, snapshot: Function}}
+ */
+export function createAuditJob(runFn) {
+  /** 当前正在跑的 Promise；null 表示空闲。 */
+  let inflight = null
+  let state = {
+    running: false,
+    startedAt: null,
+    finishedAt: null,
+    done: 0,
+    total: 0,
+    force: false,
+    type: 'all',
+    error: null,
+    joinedCount: 0,
+  }
+
+  /**
+   * 只读快照。**必须便宜**：面板每 1.5 秒轮询一次。
+   * @returns {object} 面板判断按钮状态所需的全部信息。
+   */
+  const snapshot = () => ({
+    running: state.running,
+    startedAt: state.startedAt,
+    finishedAt: state.finishedAt,
+    done: state.done,
+    total: state.total,
+    force: state.force,
+    type: state.type,
+    error: state.error,
+    // 已经跑了几秒：面板可以用它区分「刚开始」与「已经很久了」，
+    // 而不是只会写「检查中」三个字。
+    elapsedMs: state.startedAt ? Date.now() - state.startedAt : 0,
+    joinedCount: state.joinedCount,
+  })
+
+  /**
+   * 跑一次审计，或加入正在跑的那一次。
+   *
+   * @param {object} opts - 透传给 `runFn` 的选项（`force` / `type` 等）。
+   * @returns {Promise<{result: object, joined: boolean, error?: string}>}
+   *   `joined: true` 表示这次调用没有发起新审计，拿到的是别人那次的结果。
+   */
+  const run = async (opts = {}) => {
+    if (inflight !== null) {
+      state.joinedCount += 1
+      // ★ force 必须被如实交代。
+      //
+      // 2026-12-11 真机实测：用户点「强制」，而定时任务那次 force=false 正在跑，
+      // 于是请求并入它、拿到**全部命中缓存**的结论（响应里
+      // `joined:true, sourceLookupsThisRun:0`）—— 用户以为自己强制刷新了，
+      // 实际看到的是几分钟前的答案。这和「把追不到伪装成不用升」是同一类错：
+      // 界面没说谎，但它也什么都没说。
+      //
+      // 这里不排队重跑（那会让「检查中」停留双倍时间，且第二次几乎必然得到
+      // 相同结果 —— 中间没有安装动作）——而是把「force 没被满足」这个事实
+      // 交出去，由面板写明「本次是合并结果，想真的忽略缓存请等它跑完再点」。
+      const honored = opts.force !== true || state.force === true
+      const result = await inflight
+      return {
+        result,
+        joined: true,
+        // 只在**真**发生降级时为 true：请求了 force、并入的却是不 force 的那次。
+        forceUnmet: !honored,
+        joinedForce: state.force === true,
+      }
+    }
+
+    state = {
+      running: true,
+      startedAt: Date.now(),
+      finishedAt: null,
+      done: 0,
+      total: 0,
+      force: opts.force === true,
+      type: String(opts.type || 'all'),
+      error: null,
+      joinedCount: 0,
+    }
+    let lastResult = null
+
+    inflight = (async () => {
+      try {
+        lastResult = await runFn(opts, (done, total) => {
+          // 进度只影响展示，绝不能因为回调本身出错而弄坏审计。
+          try {
+            state.done = Number(done) || 0
+            state.total = Number(total) || 0
+          } catch { /* 忽略 */ }
+        })
+        return lastResult
+      } catch (error) {
+        state.error = String(error?.message ?? error)
+        throw error
+      } finally {
+        state.running = false
+        state.finishedAt = Date.now()
+        inflight = null
+      }
+    })()
+
+    try {
+      const result = await inflight
+      return { result, joined: false }
+    } catch (error) {
+      // 审计失败也要把 state.error 带回去，否则面板只能显示一个空洞的
+      // 「检查中」变回「立即检查」，用户无从知道是失败了还是没跑。
+      return { result: lastResult, joined: false, error: state.error || String(error?.message ?? error) }
+    }
+  }
+
+  return { run, snapshot }
+}

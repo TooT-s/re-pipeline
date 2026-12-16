@@ -79,7 +79,28 @@ def main():
     meta = json.load(open(MANIFEST, encoding="utf-8"))
     gates = meta["gates"]
     order = set(order_of())
-    disk = {f[5:-3] for f in os.listdir(os.path.join(ROOT, "tmp"))
+    # C4 原来**只扫 *.py**。而判据本体常常是 `.mjs`（要 import 生产的 ESM），
+    # `.py` 只是转发入口 —— 于是「盘上有 .mjs、但没人给它写 .py」时，
+    # 本条完全看不见它：62 + 60 条断言的红/绿从来不存在于任何台账。
+    # 2026-12-16 实测：9 个 .mjs 里 3 个没有 .py 入口，其中一个（skill_source）
+    # 当时是**真的红的**（pass=55 fail=5），另一个（version_readers）60 条
+    # 从没跑过。这与 `_git_changed` 少写 `git` 前缀是同一类缺陷：静默失效。
+    #
+    # 但 .mjs 不一律要求有 .py —— 有一类 .mjs 是**主门禁的子模块**：主文件
+    # `import './gate_skill_onoff.mjs'` 或 `spawnSync(node, ['gate_client_runtime.mjs'])`，
+    # 它自己没有独立入口，却是主门禁的一部分。判据是「是否被另一个 gate_*.mjs
+    # 以文件名引用」，不是「有没有 .py」—— 后者会把合法的拆分判红。
+    # 反过来，**既没有 .py 入口、也没有人引用**的 .mjs 才是真孤儿：它跑不到，
+    # 也就不可能提供任何判据。
+    tmp_dir = os.path.join(ROOT, "tmp")
+    mjs_files = [f for f in os.listdir(tmp_dir)
+                 if f.startswith("gate_") and f.endswith(".mjs")]
+    # 每个 .mjs 的正文，供 C4b 判断「谁引用了谁」。
+    mjs_src = {}
+    for f in mjs_files:
+        mjs_src[f] = open(os.path.join(tmp_dir, f), encoding="utf-8",
+                          errors="replace").read()
+    disk = {f[5:-3] for f in os.listdir(tmp_dir)
             if f.startswith("gate_") and f.endswith(".py")}
 
     no_deps = sorted(n for n, v in gates.items() if not v.get("deps"))
@@ -95,6 +116,26 @@ def main():
     unregistered = sorted(disk - order)
     check("C4 盘上的都已登记 ORDER", not unregistered,
           "漏=%s" % (unregistered or "无"))
+
+    # C4b：既无 .py 入口、也不被任何别的 gate_*.mjs 引用的 .mjs = 真孤儿。
+    # 它永远跑不到，所以「它是不是绿的」这个问题没有意义 —— 而这类文件一旦
+    # 存在，往往是「判据写了、忘了接进来」，比红灯更危险（红灯至少有人看到）。
+    mjs_orphans = []
+    for f in sorted(mjs_files):
+        name = f[:-4]                      # gate_x.mjs -> gate_x
+        if os.path.isfile(os.path.join(tmp_dir, name + ".py")):
+            continue                       # 有 .py 转发入口，已由 C4 覆盖
+        # 被**别的** gate_*.mjs 引用？必须排除自身：拿 `全部正文.count(文件名) - 1`
+        # 是错的 —— 它假设「每个文件正文里都提到过自己的名字」，而
+        # `gate_skill_onoff.mjs` 正文一次都没提，于是被算成孤儿（C4b 第一次跑
+        # 就是这么假红的）；`gate_client_runtime.mjs` 反而因为注释里写了
+        # 自己的路径而侥幸通过。正确判据是「遍历别的文件找这个名字」。
+        refs = sum(mjs_src[g].count(f) for g in mjs_files if g != f)
+        if refs <= 0:
+            mjs_orphans.append(f)
+    check("C4b 没有跑不到的 .mjs 判据", not mjs_orphans,
+          "孤儿=%s（既无 .py 入口，也无主门禁 import/spawn 它）"
+          % (mjs_orphans or "无"))
 
     bad_tier = []
     for n, v in gates.items():

@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 32,
-  "medium": 22,
+  "fast": 33,
+  "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 68,
+ "count": 70,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -35,7 +35,16 @@
   "auto_update": {
    "cost": 199.1,
    "deps": [
+    "plugins/dsh-auto-update/client.js",
+    "plugins/dsh-auto-update/index.js",
+    "plugins/dsh-auto-update/lib/actions.js",
+    "plugins/dsh-auto-update/lib/audit-job.js",
+    "plugins/dsh-auto-update/lib/collection-repos.js",
+    "plugins/dsh-auto-update/lib/inplace-git.js",
+    "plugins/dsh-auto-update/lib/inventory.js",
+    "plugins/dsh-auto-update/lib/probe.js",
     "plugins/dsh-auto-update/lib/skill-source.js",
+    "plugins/dsh-auto-update/lib/skillhub.js",
     "plugins/dsh-auto-update/lib/update.js",
     "tmp/gate_auto_update.mjs",
     "tmp/gate_auto_update.py"
@@ -46,6 +55,11 @@
   "auto_update_newfeatures": {
    "cost": 0.1,
    "deps": [
+    "plugins/dsh-auto-update/client.js",
+    "plugins/dsh-auto-update/lib/actions.js",
+    "plugins/dsh-auto-update/lib/bridge.js",
+    "plugins/dsh-auto-update/lib/categorize.js",
+    "plugins/dsh-auto-update/lib/inventory.js",
     "plugins/dsh-auto-update/lib/update.js",
     "tmp/gate_auto_update_newfeatures.mjs",
     "tmp/gate_auto_update_newfeatures.py"
@@ -57,7 +71,14 @@
    "cost": 61.8,
    "deps": [
     "plugins/dsh-auto-update/client.js",
+    "plugins/dsh-auto-update/index.js",
+    "plugins/dsh-auto-update/lib/actions.js",
     "plugins/dsh-auto-update/lib/bridge.js",
+    "plugins/dsh-auto-update/lib/config.js",
+    "plugins/dsh-auto-update/lib/skill-source.js",
+    "plugins/dsh-auto-update/lib/update.js",
+    "plugins/dsh-auto-update/lib/web-source.js",
+    "plugins/dsh-auto-update/package.json",
     "tmp/gate_auto_update_ui.mjs",
     "tmp/gate_auto_update_ui.py"
    ],
@@ -471,6 +492,16 @@
    "desc": "gate_shell_apk.py — 壳 APK 上「dex 缺失」判据的判据审计门",
    "tier": "slow"
   },
+  "skill_source": {
+   "cost": 22.9,
+   "deps": [
+    "plugins/dsh-auto-update/lib/skill-source.js",
+    "tmp/gate_skill_source.mjs",
+    "tmp/gate_skill_source.py"
+   ],
+   "desc": "gate: skill 来源反查的「内容比对档」——阳性/阴性同场，取不到 != 不像",
+   "tier": "medium"
+  },
   "sturb_corpus_verdict": {
    "cost": 41.5,
    "deps": [
@@ -569,6 +600,16 @@
    "desc": "gate_triage_hard.py —— `cli-triage` 判据回归门。",
    "tier": "slow"
   },
+  "version_readers": {
+   "cost": 0.5,
+   "deps": [
+    "plugins/dsh-auto-update/lib/probe.js",
+    "tmp/gate_version_readers.mjs",
+    "tmp/gate_version_readers.py"
+   ],
+   "desc": "gate: 本地版本读取器六探针——每条都配阴性对照，不拿错误字段当版本号",
+   "tier": "fast"
+  },
   "xrefs_limit": {
    "cost": 824.5,
    "deps": [
@@ -601,5 +642,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11911.9
+ "total_cost": 11935.3
 }

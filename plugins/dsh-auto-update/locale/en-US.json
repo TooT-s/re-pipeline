@@ -1,0 +1,4 @@
+{
+  "name": "Auto Update",
+  "description": "Audit and update DSH-global MCP servers, skills and plugins. DSH-native MCP rows (cordis.patch.yml mcp-client entries) are covered too — the market panel cannot see them."
+}

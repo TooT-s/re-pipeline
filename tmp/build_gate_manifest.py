@@ -38,6 +38,17 @@ MANUAL_COST = {
     "auto_update": 199.1,               # 199076ms —— 里面含真实网络反查与子进程探针
     "auto_update_ui": 61.8,             # 61831ms
     "auto_update_newfeatures": 0.1,     # 100ms
+    # 2026-12-16 实测（runner --only 三次连跑，取中位；22.9s 那轮含真实读本机
+    # ~/.claude/skills/apk-redteam-pipeline/SKILL.md（21KB）并做两次内容比对，
+    # 属于**网络/磁盘 I/O 决定**的耗时，不是固定 CPU 成本 —— 所以档位按 22.9s 定
+    # medium，而不是按最低那一轮的 0.5s 挤进 fast）。
+    "skill_source": 22.9,               # 652ms / 22.9s / 22.7s
+    # 0.5s 是直跑的中位（565/529/495ms），但**它会偶发尖峰到 19.8s**
+    # （2026-12-16 默认 fast 档那一轮实测，单独复跑又回到 0.5s）。原因是它在
+    # 临时目录里造十几个小文件（含假 PE / jar / pyproject），每次新建都可能撞上
+    # Defender 实时扫描；不是判据本身的计算量。台账按中位登记（落在 fast），
+    # 但 fast 档的墙钟估算要给这一条留余量 —— 别把它当成「0.5s 恒真」。
+    "version_readers": 0.5,             # 中位 0.5s，尾部 19.8s（安全软件扫描）
 }
 
 # 静态抽不出 deps 的 gate，逐个补上它真正守护的东西。
@@ -81,16 +92,52 @@ MANUAL_DEPS = {
     # 同 bili_objective_ttl：本体是 .mjs，.py 只是转发入口。deps 必须把 .mjs
     # 与它真正守护的三个生产文件都列上 —— 只列 .mjs 的话，改了 lib/*.js
     # 不会让 `--changed` 命中这几条。
+    # 2026-12-16：这三条原先只列了「最主要的」两个生产文件，而实测
+    # `gate_auto_update.mjs` 里 `import` / `readFileSync` 的插件文件是 11 个。
+    # 后果不是少一条判据，而是 `--changed` 把真实的关联改动判成无关：
+    # 当天改了 `index.js`（find-source 的 deadline），`--changed` 选不中这条 gate。
+    # 现在按「门禁实际读了哪些文件」逐条列全，宁可多跑也不要漏跑。
     "auto_update": ["tmp/gate_auto_update.mjs", "tmp/gate_auto_update.py",
+                    "plugins/dsh-auto-update/index.js",
+                    "plugins/dsh-auto-update/client.js",
+                    "plugins/dsh-auto-update/lib/actions.js",
+                    "plugins/dsh-auto-update/lib/audit-job.js",
+                    "plugins/dsh-auto-update/lib/collection-repos.js",
+                    "plugins/dsh-auto-update/lib/inplace-git.js",
+                    "plugins/dsh-auto-update/lib/inventory.js",
+                    "plugins/dsh-auto-update/lib/probe.js",
                     "plugins/dsh-auto-update/lib/skill-source.js",
+                    "plugins/dsh-auto-update/lib/skillhub.js",
                     "plugins/dsh-auto-update/lib/update.js"],
+    # 2026-12-16：这两条原先**根本没有 .py 入口**，所以从未进 ORDER / gates.json
+    # —— 62 + 60 条断言的红/绿从来不存在于任何台账（`gate_manifest_check` 的 C4
+    # 只扫 *.py，看不见 .mjs）。补了转发器之后登记在这里，deps 按它们实际 import
+    # 的生产文件列（skill_source 只 import skill-source.js；version_readers
+    # import probe.js 里的六个版本读取器）。
+    "skill_source": ["tmp/gate_skill_source.mjs", "tmp/gate_skill_source.py",
+                     "plugins/dsh-auto-update/lib/skill-source.js"],
+    "version_readers": ["tmp/gate_version_readers.mjs",
+                        "tmp/gate_version_readers.py",
+                        "plugins/dsh-auto-update/lib/probe.js"],
     "auto_update_ui": ["tmp/gate_auto_update_ui.mjs", "tmp/gate_auto_update_ui.py",
+                       "plugins/dsh-auto-update/package.json",
+                       "plugins/dsh-auto-update/index.js",
                        "plugins/dsh-auto-update/client.js",
-                       "plugins/dsh-auto-update/lib/bridge.js"],
+                       "plugins/dsh-auto-update/lib/actions.js",
+                       "plugins/dsh-auto-update/lib/bridge.js",
+                       "plugins/dsh-auto-update/lib/config.js",
+                       "plugins/dsh-auto-update/lib/skill-source.js",
+                       "plugins/dsh-auto-update/lib/update.js",
+                       "plugins/dsh-auto-update/lib/web-source.js"],
     "auto_update_newfeatures": ["tmp/gate_auto_update_newfeatures.mjs",
                                 "tmp/gate_auto_update_newfeatures.py",
-                                "plugins/dsh-auto-update/lib/update.js",
-                                "plugins/dsh-auto-update/lib/market-source.js"],
+                                "plugins/dsh-auto-update/client.js",
+                                "plugins/dsh-auto-update/lib/actions.js",
+                                "plugins/dsh-auto-update/lib/bridge.js",
+                                "plugins/dsh-auto-update/lib/categorize.js",
+                                "plugins/dsh-auto-update/lib/inventory.js",
+                                "plugins/dsh-auto-update/lib/market-source.js",
+                                "plugins/dsh-auto-update/lib/update.js"],
 }
 
 # 这些 gate 判的不是某个 ops 文件，而是「runner 自己」或「台账本身」。

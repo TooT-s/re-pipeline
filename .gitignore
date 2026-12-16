@@ -50,6 +50,9 @@
 !/tmp/
 /tmp/*
 !/tmp/*.py
+# 门禁本体可能是 .mjs（要 import 生产模块或写 JS 断言），.py 只是转发入口。
+# 只放行 `gate_*.mjs`，不放行所有 .mjs —— tmp/ 下还有几百个一次性试验脚本。
+!/tmp/gate_*.mjs
 # 门禁清单是**契约**：gate_manifest_check 要读它，全新 clone 上也得在。
 # 它的每一个 cost 都能追到下面那份日志，所以日志一起入库 —— 数字要可复核。
 !/tmp/gates.json
@@ -80,6 +83,35 @@
 # 它**不复制**那些文件（最大 885 MB 且多数在 D:/ 游戏目录里，无权再分发），
 # 只记绝对路径 + sha256 + 结构化指纹，几十 KB。原位置删了 verify 会报 missing。
 !/corpus/hard-manifest.json
+
+# DSH 插件源码：手写、无 node_modules、无构建产物、且是**唯一副本**
+# （~/.dsh/profiles/desktop/node_modules/@local/dsh-auto-update 是目录不是链接，
+# realpath 指回这里）。它被四条 gate 写进 `deps`，而 `--changed` 靠 git diff 映射
+# 依赖 —— 不入库时那些 deps 是**名义上的**：改了 index.js，`--changed` 一条都不选。
+# 实测 2026-12-16：46 个 dep 路径里 20 个 git 看不见，4 条 gate 因此静默失效。
+# 白名单由外向内逐层放行（顶层 `*` 会连目录本身一起排除，必须先放回目录）。
+!/plugins/
+/plugins/*
+!/plugins/dsh-auto-update/
+/plugins/dsh-auto-update/*
+!/plugins/dsh-auto-update/*.js
+!/plugins/dsh-auto-update/*.json
+!/plugins/dsh-auto-update/*.yml
+!/plugins/dsh-auto-update/*.svg
+!/plugins/dsh-auto-update/*.md
+!/plugins/dsh-auto-update/lib/
+/plugins/dsh-auto-update/lib/*
+!/plugins/dsh-auto-update/lib/*.js
+!/plugins/dsh-auto-update/lib/*.json
+# locale/*.json 是 package.json 的 exports 真指向（`./locale/*.json`），缺了插件
+# 面板文案在干净克隆里不存在；docs/*.md 是 meta.detail 的详情页；smoke.mjs 是冒烟入口。
+!/plugins/dsh-auto-update/locale/
+/plugins/dsh-auto-update/locale/*
+!/plugins/dsh-auto-update/locale/*.json
+!/plugins/dsh-auto-update/docs/
+/plugins/dsh-auto-update/docs/*
+!/plugins/dsh-auto-update/docs/*.md
+!/plugins/dsh-auto-update/smoke.mjs
 
 # 生成物 / 工具工作区 / 大目录，永远不纳入
 .fast/

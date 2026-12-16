@@ -1,0 +1,30 @@
+# DSH 全局更新面：MCP / Skill / 插件的检查与按需升级。
+#
+# 只做三件事，不含任何 UI：
+#   1. 注册 3 个工具：auto_update_audit / auto_update_apply / auto_update_report；
+#   2. 周期审计（默认 6h，首次延迟 90s 避开宿主装配），结果落 $DSH_HOME/auto-update/；
+#   3. 每次自动动作写收据，失败也写。
+#
+# autoApply 默认 false —— 只有显式打开、且条目 remedy.auto 是包管理器形态时才动手；
+# dsh plugin add / link: 目录 / 二进制升级一律 auto:never，只给命令。
+- insert:
+    - id: auto-update
+      name: '@local/dsh-auto-update'
+      config:
+        enabled: true
+        # 2026-12-10 用户确认：**只检查 + 手动点按钮**（不自动升级）。
+        # 定时轮仍会审计并把结果写进 last-audit.json，但 autoApply 关掉 ——
+        # 右侧栏面板靠它显示「是否有更新」，升级由人点。
+        autoApply: false
+        intervalMinutes: 360
+        firstDelaySeconds: 90
+        githubBudgetPerRun: 20
+        cacheTtlMinutes: 360
+        autoApplyMax: 3
+        autoApplyAllow: []
+        autoApplyKinds: ['skill', 'mcp', 'plugin']
+        noteOnly: false
+        # 市场装的 skill 允许覆盖升级（只对带 _skillhub_meta.json / _meta.json 的 42 个生效）：
+        # 旧目录整份改名留底为 <dir>.bak-autoupdate（固定名、滚动一份，不按时间戳累积），
+        # 解包时校验包内 version 与要求的版本一致，失败回滚。
+        allowSkillOverwrite: true

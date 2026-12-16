@@ -204,6 +204,21 @@ ORDER += ["bili_objective_ttl"]
 # （fast 档）仍不会跑，但 `--tier medium` 与 `--full` 现在能覆盖到它们。
 ORDER += ["auto_update", "auto_update_ui", "auto_update_newfeatures"]
 
+# 2026-12-16：另外两条 .mjs 门禁**根本没有 .py 入口**，因此从未被任何一次
+# 跑门禁执行过 —— 它们的红/绿从来不存在于任何台账。
+#   gate_skill_source.mjs   (62 条)  内容比对档，曾被 fixture 里的 `path:'p'`
+#     撞上 2026-12-14 新加的「basename 必须等于 SKILL.md」结构闸而假红 5 条；
+#     同一支里还有一条更隐蔽的**判据过期**：它断言全 404 应当 `unreachable`，
+#     而生产代码在 2026-12-12 就把「全 404」改判 `all-gone`（事实，不是未知）。
+#     两条都修好，并补了网络抛错的阳性对照（否则「什么都报 all-gone」也能过）。
+#   gate_version_readers.mjs (60 条) 六个本地版本读取器，含 .NET 版本文本
+#     "10,0,1026,32716" 之类的阴性对照。
+# 实测耗时：skill_source **22.9s**（它真的去读本机 ~/.claude/skills 下
+# 那个 21KB 的 SKILL.md 并跑两次内容比对）、version_readers 0.5s。
+# 前者越过 fast 档的 20s 门限 → medium；后者 fast。**这一档是实测定的，
+# 不是按「看起来快」猜的** —— C5 会拿 cost 与 tier 对账，猜错就判红。
+ORDER += ["skill_source", "version_readers"]
+
 # ── 按需选择 ────────────────────────────────────────────────────────────────
 # 全量 63 条实测 **11651 秒（194 分钟）**，其中前 15 条占 89.1%，27 条 <=20s
 # 的合计只占 1.1%。所以「每次都全量」不是更安全，而是更不可能被真的执行 ——
@@ -273,32 +288,51 @@ def _deps_of(g):
 # 已跟踪的修改不受此限（那是真的改了源）。
 _TRACKED_ONLY_DIRS = ("tmp/",)
 
+# 一个「静默失败」的改动收集器有多坏，这里有过实测：本函数第三段曾经写成
+#   subprocess.run(["ls-files", "--others", "--exclude-standard"], ...)
+# —— **少了 "git" 前缀**，于是每次都抛 FileNotFoundError，被下面那句
+# `except Exception: pass` 吃掉。后果不是报错，而是「未跟踪的新文件从未进入
+# 改动集」这件事从 2026-11 起一直成立、且从没有任何迹象：
+#   · `--changed` 只看见 git 已跟踪文件的修改；
+#   · 而本工作区的白名单 .gitignore 让绝大多数生产文件在**首次 add 之前
+#     全是未跟踪** —— 也就是说，新写的插件、新加的 gate，改了不会被选中。
+# 2026-12-16 实测：`_git_changed("HEAD")` 返回 4 个文件，而真实未跟踪候选有 471 个。
+# 判负与掐死在证据上等价（AGENTS.md §0.4 第 1 条）—— 所以这里**不再吞异常**：
+# 收集失败要能被看见，宁可让 --changed 报错，也不要让它安静地少选。
+_GIT_ERRORS = []
+
+
+def _git(*args):
+    """跑一条 git 子命令并返回 stdout 行集；失败时记录到 _GIT_ERRORS 并返回空。
+
+    不再用裸 `except Exception: pass`：静默的上界就是「永远不知道它没跑」。
+    """
+    try:
+        r = subprocess.run(["git"] + list(args), cwd=ROOT, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace",
+                           timeout=60)
+        if r.returncode != 0:
+            _GIT_ERRORS.append("git %s -> rc=%d %s"
+                               % (" ".join(args), r.returncode,
+                                  (r.stderr or "").strip()[:120]))
+            return []
+        return [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+    except Exception as exc:                       # 解释器起不来、超时、git 不在 PATH
+        _GIT_ERRORS.append("git %s -> %s: %s"
+                           % (" ".join(args), type(exc).__name__, exc))
+        return []
+
 
 def _git_changed(ref):
     """改动集：已跟踪的修改 + 暂存 + 相关目录下未跟踪的新文件。"""
     files = set()
-    for cmd in (["diff", "--name-only", ref], ["diff", "--cached", "--name-only"]):
-        try:
-            r = subprocess.run(["git"] + cmd, cwd=ROOT, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace",
-                               timeout=60)
-            files |= {ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()}
-        except Exception:
-            pass
-    try:
-        r = subprocess.run(["ls-files", "--others", "--exclude-standard"], cwd=ROOT,
-                           capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", timeout=60)
-        for ln in (r.stdout or "").splitlines():
-            ln = ln.strip()
-            if not ln:
-                continue
-            if ln.startswith(_TRACKED_ONLY_DIRS) and not (
-                    ln.startswith("tmp/gate_") or ln in ("tmp/gates.json",)):
-                continue     # tmp/ 下的运行产物不是改动
-            files.add(ln)
-    except Exception:
-        pass
+    files |= set(_git("diff", "--name-only", ref))
+    files |= set(_git("diff", "--cached", "--name-only"))
+    for ln in _git("ls-files", "--others", "--exclude-standard"):
+        if ln.startswith(_TRACKED_ONLY_DIRS) and not (
+                ln.startswith("tmp/gate_") or ln in ("tmp/gates.json",)):
+            continue     # tmp/ 下的运行产物不是改动
+        files.add(ln)
     return files
 
 
@@ -322,6 +356,14 @@ elif MODE == "changed":
     if ref == "":
         ref = "HEAD"
     touched = _git_changed(ref)
+    if _GIT_ERRORS:
+        # 收集不全 ≠ 没有改动。退回 fast 档会让人以为「改动与门禁无关」，
+        # 所以必须把失败原因打在选择说明之前。
+        print("⚠ 改动集收集有失败项（结果可能不全，不要当作「无改动」）：",
+              flush=True)
+        for e in _GIT_ERRORS[:6]:
+            print("    " + e, flush=True)
+        print("", flush=True)
     if not touched:
         SELECTED = [g for g in ORDER if _tier_of(g) == "fast"]
         selection_note = "--changed：无改动，退回 fast 档"

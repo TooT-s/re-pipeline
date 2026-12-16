@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MCP & Skill Updates",
+    "description": "Inventories and updates the MCP servers, skills and plugins that are actually live on this machine: it reads DSH, cordis.patch.yml, Claude/Cursor/Codex configs and the workbuddy market cache to find where each entry really loads, derives the local version from package.json / dist-info / --version, and compares it with upstream to decide current / outdated / local-only / unknown. The right-side panel shows each row's state, version, source and ready-to-run upgrade command, lets you tick rows and update them, and can disable or uninstall them. When a skill's source cannot be found it falls back to GitHub reverse lookup or the workbuddy market cache; any candidate is compared against the local SKILL.md and a similarity below 0.98 is never pinned silently. Auditing is read-only; updates and disables only happen when you click.",
+    "detail": "docs/DETAIL.en.md"
+  }
+}

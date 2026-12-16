@@ -17,7 +17,9 @@ message 里，**没有脚本、没有 gate、重跑不出来**。本文件就是
 `--mutate zero-substring` 把 `_zero_count`/`_nz_count` 换成旧的字面子串判断，
 C1 必须在 case `r5-zero-fail` 上变红。没有这个变异体，「判据能区分新旧」是未验证的声明。
 """
+import os
 import re
+import subprocess
 import sys
 import types
 
@@ -92,6 +94,104 @@ def load_classify(mutate=None):
     return mod.classify
 
 
+def _changed_checks():
+    """`_git_changed()` 判据 —— 它是 `--changed` 唯一的输入源。
+
+    ## 为什么单独守它
+
+    同一段代码里的第三段曾经写成 `subprocess.run(["ls-files", "--others", ...])`
+    ——**少了 `"git"` 前缀**，每次都 `FileNotFoundError`，又被 `except Exception: pass`
+    吃掉。于是「未跟踪的新文件从不进入改动集」这件事没有任何迹象：
+    `_git_changed("HEAD")` 返回 4 个文件，真实未跟踪候选 471 个。
+
+    在这个白名单式 .gitignore 的工作区里，那等于**新写的插件、新加的 gate
+    改了也不会被 `--changed` 选中** —— 门禁静默失效，而报表上一片正常。
+
+    判据三条：
+      G1 源码里不存在「不带 git 前缀的子命令」
+      G2 行为：`_GIT_ERRORS` 调用后必须为空（任何一种收集失败都要显形）
+      G3 行为：返回值必须严格多于「已跟踪修改数」（未跟踪分支真的贡献了条目）
+    """
+    src = open(RUNNER, encoding="utf-8").read()
+    checks = []
+
+    # G1 静态：每条 git 调用都必须经由 _git()，且 _git 里带 "git" 前缀。
+    #
+    # 必须先去掉注释再匹配 —— `run_all_gates.py` 里那行带缺陷的历史写法
+    # 就写在注释里（「这里曾经写成 subprocess.run([\"ls-files\", ...])」），
+    # 直接正则会在注释上命中，判据于是自己造出一个假 RED。实测踩过一次。
+    code = "\n".join(re.sub(r"#.*$", "", ln) for ln in src.split("\n"))
+    bare = re.findall(r'subprocess\.run\(\s*\["(?!(?:git|python|node)\b)([a-z\-]+)"', code)
+    bare = [b for b in bare if b in ("ls-files", "diff", "show", "log", "status")]
+    checks.append(("G1 没有裸 git 子命令（必须带 git 前缀）",
+                   not bare, "发现=%s" % (bare or "无")))
+    checks.append(("G1 _git() 存在且带 git 前缀",
+                   'subprocess.run(["git"] + list(args)' in src,
+                   "见 _git() 实现"))
+
+    # G2/G3 行为：从源码里抽 _git / _git_changed 真跑一遍。
+    try:
+        # 必须从 `_TRACKED_ONLY_DIRS` 起切 —— `_GIT_ERRORS` 在它之后，
+        # 从后者起切会漏掉 _git_changed 依赖的模块级常量（实测 NameError）。
+        start = src.index("_TRACKED_ONLY_DIRS = (")
+        end = src.index("if ONLY:")
+        frag = src[start:end]
+    except ValueError as exc:
+        checks.append(("G2 能取到 _git_changed 片段", False, str(exc)))
+        return checks
+    ns = {"os": os, "subprocess": subprocess,
+          "ROOT": os.path.dirname(os.path.dirname(os.path.abspath(RUNNER)))}
+    exec(compile(frag, RUNNER, "exec"), ns)
+    # 被测函数自己抛也算结论：必须变成 FAIL，而不是让门禁崩掉。
+    # 「门禁崩了」与「门禁判红」在台账上都是 rc!=0，但只有后者说得清是哪条断了。
+    try:
+        touched = ns["_git_changed"]("HEAD")
+    except Exception as exc:
+        checks.append(("G2 _git_changed 不得抛异常", False,
+                       "%s: %s" % (type(exc).__name__, str(exc)[:80])))
+        return checks
+    errs = ns.get("_GIT_ERRORS") or []
+
+    checks.append(("G2 收集过程零失败（_GIT_ERRORS 为空）", not errs,
+                   "errs=%s" % (errs[:2] or "无")))
+
+    tracked = set()
+    for cmd in (["diff", "--name-only", "HEAD"], ["diff", "--cached", "--name-only"]):
+        r = subprocess.run(["git"] + cmd, cwd=ns["ROOT"],
+                           capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+        tracked |= {ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()}
+    extra = touched - tracked
+    checks.append(("G3 未跟踪分支真的贡献了条目（返回值 > 已跟踪修改）",
+                   len(touched) > len(tracked),
+                   "touched=%d tracked=%d extra=%d"
+                   % (len(touched), len(tracked), len(extra))))
+    # 只要工作区里存在未跟踪的 plugins/ 源文件，它就必须出现在改动集里 ——
+    # 这正是「新写插件改了不被选中」那个症状的直接反面。
+    r = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"],
+                       cwd=ns["ROOT"], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    plug = [ln.strip() for ln in (r.stdout or "").splitlines()
+            if ln.strip().startswith("plugins/")]
+    if plug:
+        miss = [p for p in plug if p not in touched]
+        checks.append(("G3 未跟踪的 plugins/ 源文件全部进入改动集",
+                       not miss, "漏=%d 例 %s" % (len(miss), miss[:2])))
+    else:
+        checks.append(("G3 未跟踪的 plugins/ 源文件全部进入改动集", True,
+                       "本轮无未跟踪 plugins/（已入库），跳过"))
+    _chg_region = src[src.index("_GIT_ERRORS = []"):src.index("if ONLY:")]
+    checks.extend([
+        ("G4 不再有 except Exception: pass 吞掉收集失败",
+         "except Exception:\n        pass" not in _chg_region,
+         "已改为记录到 _GIT_ERRORS"),
+        ("G4 --changed 会把收集失败打出来",
+         "_GIT_ERRORS:" in src and "改动集收集有失败项" in src,
+         "_GIT_ERRORS 已接到选择说明之前"),
+    ])
+    return checks
+
+
 def run(mutate=None):
     classify = load_classify(mutate)
     checks = []
@@ -109,6 +209,9 @@ def run(mutate=None):
     empty = [n for n, rc, out, want in CASES
              if not (classify(rc, out)[1] or "").strip()]
     checks.append(("C3 verdict 非空", not empty, "空=%s" % (empty or "无")))
+    # G* 与 classify 无关（它守的是 classify 的**输入来源**），放在 mutate 分支之外：
+    # 变异体只改 classify，不该让 G* 跟着变红或变绿。
+    checks.extend(_changed_checks())
     return checks
 
 

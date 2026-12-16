@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MCP 与 Skill 更新",
+    "description": "盘点和更新这台机器上真正生效的 MCP 服务、skill 与插件：按 DSH、cordis.patch.yml、Claude/Cursor/Codex 配置、workbuddy 市场缓存逐条盘点真实生效位置，从 package.json / dist-info / --version 推出本地版本，再与上游比对，判定 current / outdated / local-only / unknown。右侧栏面板里能看到每条的状态、版本、来源与可执行的升级命令，能一键勾选更新，也能停用或卸载。skill 来源查不到时可反查 GitHub，或直接读 workbuddy 的 skill 市场缓存；查到的候选会与本地 SKILL.md 正文比对相似度，低于 0.98 的不会静默钉住，需要你确认。只读盘点不会改任何东西；更新与停用都是你亲手点的。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

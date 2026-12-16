@@ -1,0 +1,4 @@
+{
+  "name": "自动更新",
+  "description": "检查并更新 DSH 全局的 MCP / Skill / 插件。原生 MCP（cordis.patch.yml 的 mcp-client 行）也在范围内——市场面板看不见它们。"
+}
