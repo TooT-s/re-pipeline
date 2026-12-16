@@ -48,6 +48,28 @@ CASES = [
     # ── R6：什么都没判出来 —— 不许算绿 ──
     ("r6-nothing", 0, "just some log lines\nmore log\n", "CRASH"),
     ("r6-empty", 0, "", "CRASH"),
+    # ── 小写汇总行：`.mjs` 判据（gate_auto_update*）印的是 `pass=` / `fail=` ──
+    # 2026-12-16 实测：只认大写时，真 RED 被判成 **CRASH**，于是「我改坏了
+    # 代码」与「环境坏了」在报表上完全等价 —— 本仓明令禁止的语义混淆。
+    # 阳性：小写 RED 必须 RED；阴性：小写 GREEN 仍 GREEN（re.I 不放宽判定）。
+    ("r2-lower-green", 0, "GATE PASS  pass=632 fail=0\n", "GREEN"),
+    ("r2-lower-red", 1, "GATE FAIL  pass=616 fail=2\n  - 某条断言\n", "RED"),
+    ("r2-lower-red-rc0", 0, "GATE FAIL  pass=620 fail=4\n", "RED"),
+    ("r5-lower-fail", 1, "某节：fail=3 条\n", "RED"),
+    # ── 解释器错配：CRASH 的正确含义 ──
+    # 2026-12-16：7 条 gate 需要 `D:/python.exe`（unicorn / mcp），
+    # 而 GATE_PY 只映射了 3 条 → 另 4 条在默认 fast 档长期显示 CRASH。
+    # CRASH 的语义是「判据根本没跑」，它**不能**与 RED 混同，
+    # 也不能被算进「本轮 GREEN」的分母。这里锁住三件事：
+    #   ① ModuleNotFoundError 的 traceback 没有结论行 → 必须 CRASH
+    #   ② 同一 gate 换对解释器后印出 PASS n FAIL 0 → 必须 GREEN
+    #   ③ 两者不能都被归成 RED（那会把「环境坏了」说成「代码坏了」）
+    ("crash-no-module", 1,
+     "Traceback (most recent call last):\n"
+     '  File "tmp/gate_sturb_golden.py", line 24, in <module>\n'
+     "ModuleNotFoundError: No module named 'unicorn'\n", "CRASH"),
+    ("green-after-python-fix", 0,
+     "PASS 8   FAIL 0   （召回 hit=7/7）\n", "GREEN"),
 ]
 
 

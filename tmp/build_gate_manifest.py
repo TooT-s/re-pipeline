@@ -33,6 +33,11 @@ MANUAL_COST = {
     "runner_classify": 0.11,   # 2026-12-14 实测 112ms
     "manifest_check": 0.09,    # 2026-12-14 实测 92ms
     "gh_mcp": 2.26,            # 2026-12-14 实测 2258ms
+    "bili_objective_ttl": 0.2, # 2026-12-15 实测 160-200ms（3 轮 0.16/0.16/0.16 + runner 0.2）
+    # 2026-12-16 实测（本机，node 直跑 + runner 的 python 转发开销可忽略）：
+    "auto_update": 199.1,               # 199076ms —— 里面含真实网络反查与子进程探针
+    "auto_update_ui": 61.8,             # 61831ms
+    "auto_update_newfeatures": 0.1,     # 100ms
 }
 
 # 静态抽不出 deps 的 gate，逐个补上它真正守护的东西。
@@ -68,6 +73,24 @@ MANUAL_DEPS = {
     "sturb_full_selfcheck": ["ops/uc_batch_lib.py"],
     "sturb_score": ["ops/uc_batch_lib.py"],
     "xrefs_limit": ["ops/ghidra-batch.py", "ops/ida-batch.py"],
+    # 判据本体是 .mjs（要 import 生产的 dist chunk），.py 只是转发入口；
+    # 它读的 ~/.config / node_modules 在仓库外，不能写进 deps ——
+    # `--changed` 靠 git diff 映射，仓库外路径永远命中不了。
+    "bili_objective_ttl": ["tmp/gate_bili_objective_ttl.mjs",
+                           "tmp/gate_bili_objective_ttl.py"],
+    # 同 bili_objective_ttl：本体是 .mjs，.py 只是转发入口。deps 必须把 .mjs
+    # 与它真正守护的三个生产文件都列上 —— 只列 .mjs 的话，改了 lib/*.js
+    # 不会让 `--changed` 命中这几条。
+    "auto_update": ["tmp/gate_auto_update.mjs", "tmp/gate_auto_update.py",
+                    "plugins/dsh-auto-update/lib/skill-source.js",
+                    "plugins/dsh-auto-update/lib/update.js"],
+    "auto_update_ui": ["tmp/gate_auto_update_ui.mjs", "tmp/gate_auto_update_ui.py",
+                       "plugins/dsh-auto-update/client.js",
+                       "plugins/dsh-auto-update/lib/bridge.js"],
+    "auto_update_newfeatures": ["tmp/gate_auto_update_newfeatures.mjs",
+                                "tmp/gate_auto_update_newfeatures.py",
+                                "plugins/dsh-auto-update/lib/update.js",
+                                "plugins/dsh-auto-update/lib/market-source.js"],
 }
 
 # 这些 gate 判的不是某个 ops 文件，而是「runner 自己」或「台账本身」。

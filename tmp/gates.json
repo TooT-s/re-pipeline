@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 30,
-  "medium": 20,
+  "fast": 32,
+  "medium": 22,
   "slow": 14,
   "unknown": 0
  },
- "count": 64,
+ "count": 68,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -32,6 +32,38 @@
    "desc": "jeb vs jadx 类表碰撞（APK 侧，对应 .so 侧的 gate_backend_collision）。",
    "tier": "medium"
   },
+  "auto_update": {
+   "cost": 199.1,
+   "deps": [
+    "plugins/dsh-auto-update/lib/skill-source.js",
+    "plugins/dsh-auto-update/lib/update.js",
+    "tmp/gate_auto_update.mjs",
+    "tmp/gate_auto_update.py"
+   ],
+   "desc": "gate: dsh-auto-update 的定源判据——路径名闸、缓存读侧重验、渲染器泄漏自愈、文案不漏 undefined",
+   "tier": "medium"
+  },
+  "auto_update_newfeatures": {
+   "cost": 0.1,
+   "deps": [
+    "plugins/dsh-auto-update/lib/update.js",
+    "tmp/gate_auto_update_newfeatures.mjs",
+    "tmp/gate_auto_update_newfeatures.py"
+   ],
+   "desc": "gate: dsh-auto-update 的新增能力面——坏版本台账、市场来源标注、预算与文案分档",
+   "tier": "fast"
+  },
+  "auto_update_ui": {
+   "cost": 61.8,
+   "deps": [
+    "plugins/dsh-auto-update/client.js",
+    "plugins/dsh-auto-update/lib/bridge.js",
+    "tmp/gate_auto_update_ui.mjs",
+    "tmp/gate_auto_update_ui.py"
+   ],
+   "desc": "gate: dsh-auto-update 的面板/桥——右侧栏标签页、七个写操作按钮、live bridge 鉴权与拒绝路径",
+   "tier": "medium"
+  },
   "backend_collision": {
    "cost": 51.3,
    "deps": [
@@ -39,6 +71,15 @@
    ],
    "desc": "gate: 五个反编译后端的 funcs 交叉核对（碰撞）。",
    "tier": "medium"
+  },
+  "bili_objective_ttl": {
+   "cost": 0.2,
+   "deps": [
+    "tmp/gate_bili_objective_ttl.mjs",
+    "tmp/gate_bili_objective_ttl.py"
+   ],
+   "desc": "gate: billion-context 压缩提示词不得把旧目标当永久 binding。",
+   "tier": "fast"
   },
   "bn_readside_limit": {
    "cost": 465.5,
@@ -560,5 +601,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11650.7
+ "total_cost": 11911.9
 }

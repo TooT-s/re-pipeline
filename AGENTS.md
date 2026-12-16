@@ -105,6 +105,12 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 1. **判据要有阳性对照**。阴性结论的价值上限 = 判据的阳性验证强度。没造出对照之前，
    「工具说不是 X」和「工具坏了」在证据上**完全等价**——2026-12-05 就是这样发现
    `ida-batch.py` 的 `m_goto` 只取了 `mop_z`、33 条边全丢却一路输出 `verdict: clean`。
+   **对照造不出来时，改代码让它可以被造出来。** 2026-12-14 实例：`localToolDescription`
+   的家目录闸在真文件系统上无法证伪（`C:\Users\20484` 恰好没有 `package.json`），
+   删掉整条闸门，11 条断言依然全绿（变异体 SURVIVED）。修法不是加更多断言，而是给
+   函数开一个 `deps.readDescription` 注入点，用「任何目录都返回描述」的假读取器造对照
+   —— 删掉闸门立刻 RED 3。**可注入性本身是判据的一部分**，所以门禁里有一条断言就盯着
+   `deps?.readDescription` 是否还在。
 2. **一个 bug 可以整段失效而不留痕迹**。块数、边数、圈复杂度都能是合理数字，
    而结论全错。看判据的**输入量**（`verdict_basis`），不要只看结论。
 3. **阈值必须标定**。同一个时期凭感觉定的阈值和写坏的统计会互相自洽，谁都发现不了对方。
@@ -137,16 +143,16 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 
 ### 0.7 门禁：按需跑，不要每次全量（详见 [reports/gate-ledger-defects.md](reports/gate-ledger-defects.md)）
 
-**成本是硬事实**：64 条全量实测 **11651 秒（194 分钟）**，前 15 条占 89.1%，
-而 30 条 fast 档（<=20s）合计只占 1.1%。每次全量 = 3 小时换不来更多信息。
+**成本是硬事实**：68 条全量实测 **11912 秒（199 分钟）**，前 15 条占 89.1%，
+而 32 条 fast 档（<=20s）合计只占 1.1%。每次全量 = 3.3 小时换不来更多信息。
 
 | 命令 | 跑什么 | 耗时 |
 |---|---|---|
-| `run_all_gates.py` | **默认**：fast 档 30 条 | **约 2 分钟** |
-| `run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
-| `run_all_gates.py --only a,b` | 点名 | 视情况 |
-| `run_all_gates.py --tier medium` | 中档 20 条 | 约 40 分钟 |
-| `run_all_gates.py --full` | 全量 64 条 | **约 194 分钟** |
+| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |
+| `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
+| `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |
+| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 22 条 | 约 45 分钟 |
+| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |
 
 **每次提交后必须跑默认（2 分钟）**；改到哪些 `ops/*.py` 就 `--changed` 补中/慢档；
 发版或动 runner/manifest 才 `--full`。**未执行的不是绿** —— runner 会明写

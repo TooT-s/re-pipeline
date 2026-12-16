@@ -39,6 +39,26 @@ GATE_PY = {
     # {"__error__":"ModuleNotFoundError: No module named 'unicorn'"} → 6/6 DIFF。
     # 2026-12-13 实测：这个 gate 的「失败」有两次都是解释器选错，不是被测对象错。
     "sweep_json": r"D:/python.exe",
+    # ── 2026-12-16 补：上表原来只列了 3 条，而**实际有 7 条 gate 会
+    # `import ops/uc_batch_lib.py`（→ `from unicorn import ...`）**。
+    # 另外 4 条（reloc_stats / sturb_score / sturb_golden / sturb_equiv）
+    # 靠运气：reloc_stats 恰好没在模块顶层用到 unicorn 符号所以能跑，
+    # 另 3 条直接 ModuleNotFoundError。
+    # 实测：`python tmp/gate_sturb_golden.py` → 顶层 `import uc_batch_lib as L`
+    # → `File "ops\uc_batch_lib.py", line 28, in <module> from unicorn import (`
+    # → rc=1。而 `D:/python.exe tmp/gate_sturb_golden.py` → PASS 8 / FAIL 0。
+    # 默认 fast 档跑批里这三条因此长期显示 **CRASH**（不是 RED，因为没结论行），
+    # 报表上看起来像「判据没跑」，实际是解释器选错。**未执行的不是绿，
+    # CRASH 的也不是红** —— 这两种都不该混进「本轮 GREEN n 条」的分母里装点门面。
+    "reloc_stats": r"D:/python.exe",
+    "sturb_score": r"D:/python.exe",
+    "sturb_golden": r"D:/python.exe",
+    "sturb_equiv": r"D:/python.exe",
+    # gh_mcp 是另一类：它 import `ops/gh-mcp.py` 外层，而那个外壳
+    # `import mcp`（stdio MCP SDK）。系统 python 没装 mcp → 每次都是
+    # `[gh-mcp] mcp 导入失败(第 1 次):ModuleNotFoundError: No module named 'mcp'`
+    # 且 gate 停在 [A]，rc=1 → CRASH。D:/python.exe 装了 mcp，rc=0 全绿。
+    "gh_mcp": r"D:/python.exe",
 }
 
 # 需要**命令行参数**的 gate。裸跑会走 default 分支并崩（sweep_json 的
@@ -163,6 +183,26 @@ ORDER += ["five_way_collision"]
 # x86，报 488 个函数 / 24575 条字符串而信封仍是 verdict=pass。修后 bn 标
 # container={"kind":"archive"} + assert_not_applicable。
 ORDER += ["format_family_collision"]
+
+# 2026-12-15：billion-context 的「旧目标永久 binding」缺陷。病灶在插件的默认
+# prompt pack 里（`those objectives remain binding until ...`），与任何 MCP 无关 ——
+# 实测 42/42 个出网请求的 system[0] 都是这一句，且首条 user 消息被
+# `rebuildMessages` 的 firstUserPinEnd 逐字 pin 住永不折叠，两条通道叠加就是
+# 「换了话题模型还在做最初那件事」。
+#
+# 判据本体是 `.mjs`（必须 import 生产的 dist chunk 才算数），本文件是转发入口，
+# 与本仓 `gate_sturb_full_selfcheck` 同一模式。阳性对照盯的是 default/lean 两个
+# 内置包仍在带病 —— 若哪天它们也变干净了，说明测的不再是那个病灶，判据要重写
+# 而不是变绿。
+ORDER += ["bili_objective_ttl"]
+
+# 2026-12-16：dsh-auto-update 的三套判据本体是 `.mjs`（要 import 生产的
+# `lib/*.js` 与编译前的 client 模块），原来只有 .mjs、没有 .py 入口 ——
+# 于是 1247 条断言**从未进入 ORDER、也从未进过 gates.json**，任何一次
+# 「全量跑门禁」都不执行它们。三条 .py 是转发入口（与 gate_bili_objective_ttl
+# 同一模式），耗时是实测：199s / 62s / 0.1s —— 前两条是 medium 档，所以默认
+# （fast 档）仍不会跑，但 `--tier medium` 与 `--full` 现在能覆盖到它们。
+ORDER += ["auto_update", "auto_update_ui", "auto_update_newfeatures"]
 
 # ── 按需选择 ────────────────────────────────────────────────────────────────
 # 全量 63 条实测 **11651 秒（194 分钟）**，其中前 15 条占 89.1%，27 条 <=20s
@@ -416,11 +456,24 @@ def classify(rc, out):
     #   "PASS 28  FAIL 0  SKIP 3"          gate_magic_kind.py
     #   "11 passed, 0 failed, 2 skipped"   gate_caps_nonpaged.py
     #   "11/11 passed, 0 failed"           gate_caps_rest.py
+    #   "GATE FAIL  pass=616 fail=2"       gate_auto_update.mjs（小写！）
+    #
+    # **大小写必须忽略**（2026-12-16 实测）：.mjs 那几条判据印的是小写
+    # `pass=` / `fail=`，而这里原来只认大写。后果不是「少认一种绿形态」，
+    # 而是把真 RED 判成 **CRASH** —— 报「没有可判定的结论行（rc=1）」。
+    # 这正是本仓库明令禁止的语义混淆：CRASH 是「判据没跑」，RED 是
+    # 「判据跑了且不通过」。实测 `gate_auto_update` 上了变异体后
+    # （真 `GATE FAIL pass=616 fail=2` + rc=1）在 runner 里显示 CRASH，
+    # 于是「我改坏了东西」与「环境坏了」在报表上完全等价。
+    #
+    # re.I 不会放宽判定：既有四种绿形态仍逐字匹配（实测 4/4 命中），
+    # 只有大小写被放行。R3 / R5 同病，一并加 re.I。
+    FLAGS = re.IGNORECASE
     m = None
     for s in col0:
-        mm = re.search(r"PASS\s*[:=]?\s*(\d+).*?FAIL\s*[:=]?\s*(\d+)", s) or \
+        mm = re.search(r"PASS\s*[:=]?\s*(\d+).*?FAIL\s*[:=]?\s*(\d+)", s, FLAGS) or \
              re.search(r"(\d+)(?:/\s*\d+)?\s+passed\s*[,;]?\s*"
-                       r"(\d+)\s+failed", s)
+                       r"(\d+)\s+failed", s, FLAGS)
         if mm:
             m = (s, int(mm.group(1)), int(mm.group(2)))
     if m:
@@ -434,11 +487,15 @@ def classify(rc, out):
         return "GREEN", s[:110]
 
     # R3：GATE n = X
-    g = last(re.compile(r"GATE\s*\d*\s*=\s*(PASS|FAIL|SKIP)"), col0)
+    # re.I 同 R2：`.mjs` 判据印的是 `GATE FAIL  pass=...`（大写 GATE/FAIL 但小写
+    # pass/fail），而 R3 只管 GATE 后面的标记，所以这里本来就是大写命中 ——
+    # 加 re.I 是为了让 `gate fail` 这种写法也不被漏判，不改变既有行为。
+    g = last(re.compile(r"GATE\s*\d*\s*=\s*(PASS|FAIL|SKIP)", FLAGS), col0)
     if g:
-        if "FAIL" in g:
+        u = g.upper()
+        if "FAIL" in u:
             return "RED", g[:110]
-        if "SKIP" in g:
+        if "SKIP" in u:
             return "SKIP-ONLY", g[:110]
         return ("GREEN" if rc in (0, "0") else "RED"), g[:110]
 
@@ -456,32 +513,34 @@ def classify(rc, out):
     # 含「失败」二字，但意思是零失败。原来的实现只看子串在不在，于是把它判红。
     # 判据必须是**数量**，不是子串：`失败 0` / `0 个失败` / `FAIL 0` 都是绿。
     # 同一句话里既有「失败 0」又有 PASS 时更明确，先认它。
+    # 同样加 re.I：`.mjs` 判据的失败项列表形如 `fail=2`，大写匹配不到。
     def _zero_count(s):
         """句中所有「失败/FAIL」都紧跟 0 时返回 True（即零失败）。"""
-        hits = list(re.finditer(r"(?:失败|FAIL)\s*[:=]?\s*(\d+)", s))
+        hits = list(re.finditer(r"(?:失败|FAIL)\s*[:=]?\s*(\d+)", s, FLAGS))
         if not hits:
             return False
         return all(int(h.group(1)) == 0 for h in hits)
 
     def _nz_count(s):
         """句中出现的第一个非零失败数，没有则 None。"""
-        for h in re.finditer(r"(?:失败|FAIL)\s*[:=]?\s*(\d+)", s):
+        for h in re.finditer(r"(?:失败|FAIL)\s*[:=]?\s*(\d+)", s, FLAGS):
             if int(h.group(1)) != 0:
                 return int(h.group(1))
         return None
 
-    v = last(re.compile(r"PASS|FAIL|SKIP|通过|失败"), col0)
+    v = last(re.compile(r"PASS|FAIL|SKIP|通过|失败", FLAGS), col0)
     if v:
-        if "FAIL" in v or "失败" in v:
+        u = v.upper()
+        if "FAIL" in u or "失败" in v:
             nz = _nz_count(v)
             if nz is not None:
                 return "RED", v[:110]
             if _zero_count(v):
                 # 零失败：与 rc 一致才算绿（rc 非零说明退出码另有话说）
                 return ("GREEN" if rc in (0, "0") else "RED"), v[:110]
-        if "SKIP" in v and "PASS" not in v:
+        if "SKIP" in u and "PASS" not in u:
             return "SKIP-ONLY", v[:110]
-        if "PASS" in v or "通过" in v:
+        if "PASS" in u or "通过" in v:
             return ("GREEN" if rc in (0, "0") else "RED"), v[:110]
 
     # R6：什么都没判出来 —— 不算绿
