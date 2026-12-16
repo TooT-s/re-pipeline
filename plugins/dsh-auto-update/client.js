@@ -339,7 +339,59 @@ window.__ModuleLoader__.load({
 
     // 这些 verdict 都表示「没有可追的上游」，可以让人工标成「自研」。
     // `market` 不在其中：它有商品页，标成自研会把已有的事实掩盖掉。
-    const SELF_MADE_VERDICTS = new Set(['local', 'no-match', 'unknown', 'ambiguous', 'unreachable', 'too-short'])
+    //
+    // **这是 lib/self-made.js 里 `SELF_MADE_VERDICTS` 的逐字副本。**
+    // client.js 被当脚本文本执行，没有模块解析，`import` 不到那个文件；
+    // 所以真正实现那边是权威，这里只是它的镜像。`tmp/gate_auto_update.mjs`
+    // 有一条断言逐项比对两个数组，副本漂移会立刻变红。
+    const SELF_MADE_VERDICT_LIST = ['local', 'no-match', 'unknown', 'ambiguous', 'unreachable', 'too-short']
+    const SELF_MADE_VERDICTS = new Set(SELF_MADE_VERDICT_LIST)
+
+    /**
+     * 把一个上游坐标归一成 `owner/repo`；不合形状就返回 null。
+     *
+     * 原来它是组件里的局部闭包（`const bareRepo = (v) => ...`，渲染期每行都重建）。
+     * 提到模块级是因为「有没有上游坐标」现在有**两个**判断点：行内的「标为自研」
+     * 按钮，和批量工具栏的「标为自研 N」。两处判据不一致就会出现「单条点不了、
+     * 批量却能标」的裂缝 —— 而有坐标的行一旦被写成 self-developed，
+     * `applyOverride` 之后它再也不会去反查，等于用一个假结论换掉真事实。
+     *
+     * 归一化本身也是判据的一部分：`github:owner/repo`、`owner/repo.git`、`owner/repo/`
+     * 都是同一个上游，只判字符串非空会把「形状不对的垃圾值」当成坐标。
+     */
+    const bareRepo = (v) => {
+      const t = String(v || '').trim()
+      if (!t) return null
+      const m = /^(?:github:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(t)
+      return m ? m[1].toLowerCase() : null
+    }
+
+    /**
+     * 这一行能不能标成「自研/本机自有」。
+     *
+     * 判据是两条，缺一不可：
+     *   ① verdict 属于 SELF_MADE_VERDICTS（`market` 不在其中 —— 它有商品页，
+     *      标成自研会把已有的事实掩盖掉）；
+     *   ② **没有**归一到形状的 repo，也**没有** path。
+     *
+     * 为什么②不能用 `state` 代替：`unknown` 里有相当一部分是
+     * 「查了但没定下来（灰区）」，而不是「确认没有上游」。如果这一行已经带着
+     * repo+path（`diverged` 与部分 `unknown` 都是这样），标下去就把一个待查
+     * 状态换成一个假结论。坐标是硬的，state 还会加。
+     *
+     * 行内按钮与批量按钮**必须**调这同一个函数。判据写两遍必然漂移，
+     * 而漂移的表现是「有些行只能一条一条点」，不是崩溃，很难注意到。
+     *
+     * **权威实现在 `lib/self-made.js`**（那边的同名导出，带可注入对照与单元判据）。
+     * 这里是它的镜像：client.js 是脚本文本、拿不到模块解析。两边行为必须逐例一致，
+     * 门禁会把同一张用例表分别喂给两份实现并比对结果 —— 不一致就是 FAIL。
+     */
+    const canMarkSelfMade = (src, row) => {
+      if (!src || !SELF_MADE_VERDICTS.has(src.verdict)) return false
+      const hasRepo = Boolean(bareRepo(src.repo) || bareRepo(src.upstream) || bareRepo(row && (row.repo || row.upstream)))
+      const hasPath = Boolean(String((src && src.path) || (row && row.sourcePath) || '').trim())
+      return !hasRepo && !hasPath
+    }
 
     /**
      * 错误边界。组件抛错时宿主只留一片空白，用户会以为插件没装上。
@@ -634,6 +686,19 @@ window.__ModuleLoader__.load({
           outdated: (r.rows || []).filter((x) => x.state === 'outdated').length,
         })
         const notes = []
+        // 结论来自缓存时必须说。后台定时审计（默认 6h，首次 90s）会把结果写进
+        // last-audit.json，用户随后点「立即检查」在 reuseResultMinutes（默认 10）
+        // 窗口内是不联网的 —— 不说的话，「已是最新」会被读成「刚刚查过」。
+        // 2026-12-17 修的两个缺陷之一：doAudit 早就在返回这三个键，但 actions.js
+        // 的白名单没透传，于是客户侧根本读不到（cachedResult 在 client.js 里出现 0 次）。
+        if (r.cachedResult === true) {
+          const ageMin = typeof r.cacheAgeSeconds === 'number'
+            ? Math.max(0, Math.round(r.cacheAgeSeconds / 60)) : null
+          notes.push('本次**没有联网**：用的是上一次审计的结果'
+            + (ageMin !== null ? `（${ageMin} 分钟前` : '（')
+            + (typeof r.reuseWindowMinutes === 'number' ? `，复用窗口 ${r.reuseWindowMinutes} 分钟）` : '）')
+            + '。要真的重查请点「强制」。')
+        }
         // 「强制」被合并掉时必须说 —— 否则用户拿着缓存结论以为是刚查的。
         // 这是本次真机实测踩到的：force=true 却 joined 到定时任务那次 force=false。
         if (r.forceUnmet === true) {
@@ -862,6 +927,41 @@ window.__ModuleLoader__.load({
         await runAudit(false)
       }, [runAudit])
 
+      /**
+       * 批量「标为自研」。走 bridge 的 `names[]` 分支（`record-source` 已支持）。
+       *
+       * 为什么不能for-loop调单条：每轮 `runAudit(false)` 会重跑整次审计（几十秒），
+       * 52 条就是 52 次全量审计。这里一次请求写 52 条、只刷一次审计。
+       *
+       * 失败必须逐条报：`runEach` 的 `ok` 语义是「全部成功才 true」，而部分失败
+       * 会让 `ok:false`；只显示 `ok` 就会把「51 条成功、1 条失败」说成「失败」。
+       */
+      const runBatchRecordSource = useCallback(async (picked) => {
+        if (!picked.length) return
+        setBusy('record:batch'); setError(null); setNotice(null)
+        const r = await callBridge('record-source', {
+          names: picked.map((x) => x.name),
+          kind: 'self-developed',
+          reason: '没有找到上游，人工批量确认是本机自有',
+          ackAt: new Date().toISOString(),
+        })
+        if (!mounted.current) return
+        setBusy(null)
+        if (!Array.isArray(r.results)) {
+          setError(r.error || r.reason || '批量记录失败')
+          return
+        }
+        const okN = r.results.filter((x) => x.ok === true).length
+        const bad = r.results.filter((x) => x.ok !== true)
+        setNotice(`标为自研完成 —— ${okN} 条成功` + (bad.length ? ` / ${bad.length} 条失败` : '') + '。')
+        if (bad.length) {
+          setError(`${bad.length} 条没写成：${bad.slice(0, 3).map((x) => `${x.name}：${x.error || x.reason || '失败'}`).join('；')}`
+            + (bad.length > 3 ? ` 等 ${bad.length} 条` : ''))
+        }
+        // 只刷一次审计（不是每条一次）。
+        await runAudit(false)
+      }, [runAudit])
+
       // ── 派生数据 ──
       const rows = report?.rows ?? []
       const counts = useMemo(() => {
@@ -934,6 +1034,25 @@ window.__ModuleLoader__.load({
         [rows, selected],
       )
       const canApplySel = useMemo(() => selectedRows.filter(canAutoOf), [selectedRows])
+      /**
+       * 选中项里「确实没有上游坐标」的那部分 —— 批量「标为自研」只碰这些。
+       *
+       * 判据必须和行内按钮（下面 `SELF_MADE_VERDICTS.has(src.verdict) && !src.repo
+       * && !src.path`）**逐字一致**，否则会出现「单条点不了、批量却能标」的裂缝：
+       * 有上游坐标的行一旦被批量写进 self-developed，那条坐标就永久失效了
+       * （`applyOverride` 之后不再反查），等于用一个假结论换掉真事实。
+       *
+       * 这里把 auditSrc 的摊平逻辑重写一遍而不是抽公共函数：auditSrc 是**渲染期**
+       * 的局部量，工具栏在它外面。抽出来要动十几个调用点，收益不抵风险；
+       * 代价是两处都得跟着 SELF_MADE_VERDICTS 变 —— 所以判据用同一个 Set
+       * 常量，只重复三行字段检查。
+       */
+      const selfMadeSel = useMemo(() => selectedRows.filter((r) => canMarkSelfMade(
+        // 批量侧只有审计行（没有手动 find-source 的 sources 覆盖），
+        // 所以从行字段直接摊成 src 的形状喂给同一个判据。
+        { verdict: r.sourceVerdict, repo: r.repo, upstream: r.upstream, path: r.sourcePath },
+        r,
+      )), [selectedRows])
       const allShownPicked = shown.length > 0 && shown.every((r) => selected.has(r.kind + ':' + r.name))
 
       /** 按类别分组显示：MCP / Skill / 插件各一段，与宿主管理页的信息层级一致。 */
@@ -1075,6 +1194,19 @@ window.__ModuleLoader__.load({
                 onClick: () => void runBatchAction('toggle', selectedRows, { enabled: false }),
                 title: '把选中项全部停用（不删任何文件）',
               }, '停用'),
+              // 批量「标为自研」：52 条无上游 skill 逐条点不成立（用户原话
+              // 「有一小部分 skill 是自己的」，这个集合会持续存在）。
+              // 只在选中项里确实有可标条目时才出现 —— 常驻一个灰按钮会让人
+              // 误以为「我能标但没选中」。
+              selfMadeSel.length > 0
+                ? h('button', {
+                    style: css.btn,
+                    disabled: busy !== null,
+                    onClick: () => void runBatchRecordSource(selfMadeSel),
+                    title: `把选中项里 ${selfMadeSel.length} 条没有上游坐标的记录标为「自研/本机自有」`
+                      + '（只在 kind 或 repo/path 为空时才允许；有坐标的条目会被跳过并单独报出来）',
+                  }, `标为自研 ${selfMadeSel.length}`)
+                : null,
               confirming === '__batch__'
                 ? h('span', { style: { display: 'flex', gap: 4 } },
                     h('button', {
@@ -1190,12 +1322,6 @@ window.__ModuleLoader__.load({
         const canRemove = row.kind === 'plugin' || row.kind === 'skill'
         // `src` 必须比相似度先取：相似度要绑定到**即将被钉的那个仓库**。
         // 归一成裸 owner/repo，用于判断「这个相似度描述的是哪个仓库」。
-        const bareRepo = (v) => {
-          const t = String(v || '').trim()
-          if (!t) return null
-          const m = /^(?:github:)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(t)
-          return m ? m[1].toLowerCase() : null
-        }
         // 审计行里本来就带着来源结论（sourceVerdict/sourceUrl/sourceReason/
         // sourceSimilarity，48 条 found）。原来面板只认 `sources`——那是**手动点
         // 「来源」按钮**之后才有的一条本地 state，于是「记为上游」这个动作
@@ -1400,7 +1526,9 @@ window.__ModuleLoader__.load({
                     // 与部分 `unknown` 都是这样），点下去就会把「本机自有」写进 sidecar，
                     // 从此这条再也不会去查上游 —— 用一个假结论换掉一个待查状态。
                     // 判据用「有没有坐标」而不是「state 是什么」：state 还会加，坐标是硬的。
-                    : (SELF_MADE_VERDICTS.has(src.verdict) && !src.repo && !src.path)  // path 由上面 auditSrc 提供；两者都空才是真没有上游
+                    // 判据与批量按钮共用 canMarkSelfMade：两处写两份必然漂移，
+                    // 漂移的表现是「单条点不了、批量却能标」（或反过来），而不是崩溃。
+                    : canMarkSelfMade(src, row)
                       ? h('button', {
                           style: css.btn,
                           disabled: busy !== null || isBusy,

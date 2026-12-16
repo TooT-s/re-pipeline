@@ -330,27 +330,50 @@ export function makeBridgeRoutes(deps) {
     // 同样的 unknown。写回之后 probeLocal 的 applyOverride 会读到它，
     // 下一轮直接按已知上游判，不再重查。
     route('record-source', async (body) => {
-      const bad = rejectUnknownKeys(body ?? {}, ['name', 'repo', 'upstream', 'kind', 'path', 'similarity', 'reason', 'localVersion', 'channel', 'localSha', 'upSha', 'ackAt'])
+      const bad = rejectUnknownKeys(body ?? {}, ['name', 'names', 'repo', 'upstream', 'kind', 'path', 'similarity', 'reason', 'localVersion', 'channel', 'localSha', 'upSha', 'ackAt'])
       if (bad) return { ok: false, error: bad }
-      const name = String(body?.name ?? '').trim()
-      if (!name) return { ok: false, error: 'name is required' }
-      const r = await deps.recordSource({
-        name,
-        repo: body?.repo ?? null,
-        upstream: body?.upstream ?? null,
-        kind: body?.kind ?? null,
-        path: body?.path ?? null,
-        similarity: typeof body?.similarity === 'number' ? body.similarity : null,
-        reason: body?.reason ?? null,
-        localVersion: body?.localVersion ?? null,
-        channel: body?.channel ?? null,
-        // 内容指纹：两个都得是 string，否则不进 ledger（下游按 hex 比，类型错会静默失配）。
-        localSha: typeof body?.localSha === 'string' && body.localSha ? body.localSha : null,
-        upSha: typeof body?.upSha === 'string' && body.upSha ? body.upSha : null,
-        ackAt: typeof body?.ackAt === 'string' && body.ackAt ? body.ackAt : null,
-      })
-      // 业务失败（没给事实 / 写不进去）用 ok:false，面板据此显示红字。
-      return r && r.written === true ? { ok: true, ...r } : { ok: false, ...r }
+      // 单条与批量走同一个实现，差别只在 names 的长度。
+      //
+      // 为什么必须支持批量：本机实测 52 条 skill 停在 unknown 的原因是**它们本来
+      // 就没有上游**（46 条连一个 github 链接都没有），而「标为自研」原来只认
+      // 单个 name —— 用户要清掉「52 条需要处理」得点 52 次。用户原话是
+      // 「有一小部分 skill 是自己的」，说明这个集合会持续存在，逐条点不成立。
+      const picked = namesOf(body ?? {}, { allowBatch: true })
+      if (picked.error) return { ok: false, error: picked.error }
+      // 坐标类字段（repo/upstream/path/similarity/localSha/upSha）只对**单条**
+      // 有意义：批量时把同一个 repo 套到 50 个 skill 上等于批量造假结论。
+      const coordKeys = ['repo', 'upstream', 'path', 'similarity', 'localSha', 'upSha']
+      const givenCoords = coordKeys.filter((k) => body && body[k] != null && body[k] !== '')
+      if (picked.names.length > 1 && givenCoords.length) {
+        return {
+          ok: false,
+          error: `批量 record-source 只能写人工归类（kind），不能带 ${givenCoords.join('/')} —— `
+            + '把一个上游坐标套到多条上就等于批量伪造来源。要钉上游请逐条调用。',
+        }
+      }
+      const one = async (name) => {
+        const r = await deps.recordSource({
+          name,
+          repo: body?.repo ?? null,
+          upstream: body?.upstream ?? null,
+          kind: body?.kind ?? null,
+          path: body?.path ?? null,
+          similarity: typeof body?.similarity === 'number' ? body.similarity : null,
+          reason: body?.reason ?? null,
+          localVersion: body?.localVersion ?? null,
+          channel: body?.channel ?? null,
+          // 内容指纹：两个都得是 string，否则不进 ledger（下游按 hex 比，类型错会静默失配）。
+          localSha: typeof body?.localSha === 'string' && body.localSha ? body.localSha : null,
+          upSha: typeof body?.upSha === 'string' && body.upSha ? body.upSha : null,
+          ackAt: typeof body?.ackAt === 'string' && body.ackAt ? body.ackAt : null,
+        })
+        // 业务失败（没给事实 / 写不进去）用 ok:false，面板据此显示红字。
+        return r && r.written === true ? { ok: true, ...r } : { ok: false, ...r }
+      }
+      // 单条保持原来的扁平返回形状：已有调用方（面板单行按钮、门禁）按
+      // `r.ok` / `r.reason` 读，改成包一层 results 会把它们全部打断。
+      if (picked.names.length === 1) return one(picked.names[0])
+      return runEach(picked.names, one)
     }),
 
     // -- auto-update switches (this round) ---------------------------------

@@ -892,7 +892,11 @@ function summarise(result) {
   return head.join('\n')
 }
 
-async function doAudit(cfg, { force = false, type = 'all', ctx: ctxOrNull = null, onProgress = null } = {}) {
+async function doAudit(cfg, { force = false, type = 'all', ctx: ctxOrNull = null, onProgress = null, deps = null } = {}) {
+  // 可注入点（AGENTS.md §0.4 纪律 1）：复用路径里那次 `inventory()` 重读必须能被
+  // 人造清单驱动，否则门禁只能撞真实文件系统，而真实清单里每一行都是 boolean ——
+  // 删掉整段重读逻辑，断言依然全绿（那是 2026-12-17 实测的 SURVIVED 变异体）。
+  const readInventory = deps?.inventory || inventory
   // ── 短期内不重复检查 ───────────────────────────────────────────────
   //
   // 用户要求（2026-12-12）：「检查更新后，短时间内可以不用重复检查更新，直接缓存结果」。
@@ -928,8 +932,40 @@ async function doAudit(cfg, { force = false, type = 'all', ctx: ctxOrNull = null
       // 正确结果是 `undefined`（面板显示「未知」），而不是沿用上一轮那个值。
       // 门禁 `doAudit(plugin 歧义)` 抓到的就是这种继承：上一轮 onePm 把 false 写在
       // 行上，这一轮 dupPm 有歧义不写，旧值却因为复用而漏了出来。
+      const hostAnswers = (row) => row.kind === 'plugin' || Boolean(row.entryId) || row.managed === 'dsh-native'
+      // 宿主答不出的那几类（skill、`entryId` 为 null 的 panel MCP），它们真跑一轮时
+      // 的 enabled 本来就来自**文件**（skill 是 SKILL.md frontmatter，panel 是 registry.json）。
+      // 所以复用时就该从**当前** inventory() 重读一次——那与真跑一整轮拿到的值**完全等价**，
+      // 而留着缓存里那个值是几十分钟前的、剥掉又补不回来（`correctEnabledFromHost`
+      // 只写 plugin 与带 entryId 的行，这两类永远 `continue`）。
+      // 2026-12-17 A/B 实测：force:true 有 344 行 boolean，force:false 复用后 328 行变 null；
+      // 那 26 条 panel 行根本不在宿主可答范围内——“宿主可答”这个说法我当时就猜错了。
+      // `inventory()` 返回的是**对象** `{skills, mcp, plugins}`，不是数组 ——
+      // 直接 `for (const r of inventory())` 会报 TypeError，而如果再用空 catch 吞掉，
+      // 就会变成「每一行都查不到」的静默失败（2026-12-17 就是这么写错一次的：
+      // 探针里三类行全回 undefined，看上去像“本来就没有值”）。
+      // 失败也不静默：写进 result.enabledCorrection，跟 correctEnabledFromHost 同一套口径。
+      let fresh = null
+      const freshEnabled = (row) => {
+        if (!fresh) {
+          fresh = new Map()
+          try {
+            const inv = readInventory()
+            for (const list of [inv.skills, inv.mcp, inv.plugins]) {
+              for (const r of list || []) fresh.set(`${r.kind}\u0000${r.name}`, r.enabled)
+            }
+          } catch (e) {
+            result.enabledCorrection = `复用行重读 inventory 失败，enabled 保持未知：${String(e?.message ?? e)}`
+          }
+        }
+        const v = fresh.get(`${row.kind}\u0000${row.name}`)
+        return typeof v === 'boolean' ? v : undefined
+      }
       const rows = (last.rows || []).map((row) => {
         const { enabled, readOnlyReason, ...rest } = row
+        if (hostAnswers(row)) return rest
+        const v = freshEnabled(row)
+        if (v !== undefined) rest.enabled = v
         return rest
       })
       const revived = { ...last, rows }
@@ -1044,6 +1080,50 @@ async function correctEnabledFromHost(result, ctxOrNull) {
       // readOnlyReason 是宿主明说「这行改不了」的地方。带上它，
       // 面板就能在按钮上直接说明白，而不是等用户点了才报错。
       if (hit.readOnlyReason) row.readOnlyReason = hit.readOnlyReason
+    }
+    //
+    // bundle 级插件要单独查一次 `listBundles()` —— `listPlugins()` **不覆盖它们**。
+    // 2026-12-17 真机：5 条 plugin 行恒为 enabled:null，而宿主明明白白知道答案：
+    //   @local/xerj-mcp / @local/re-stack-mcp  enabled=true
+    //   @next-ai-drawio/dsh / dsh-purge-community  enabled=false
+    // 它们的 `listPlugins()` 条目根本不存在（bundle 的 patch 行才有 entryId），
+    // 而按 moduleName 兜底同样 miss（bundle 名 ≠ 它插入的行的 moduleName：
+    // `@local/xerj-mcp` 的包名与行 moduleName `@deepseek-ai/dsh-mcp-client` 完全不同）。
+    // 所以两张表都查不到的行，必须再按**包名**问一次 listBundles。
+    //
+    // 只对 `kind==='plugin'` 且**尚未拿到 boolean** 的行做，且只认唯一匹配：
+    // bundle 名是包名，一个包里可以有多行，但**一行只属于一个包**，重名会让
+    // 后写覆盖先写。宁可留 null（面板显示「未知」）也不写错的开关状态。
+    if (typeof pm.listBundles === 'function') {
+      let byBundleName = null
+      for (const row of result.rows || []) {
+        if (row.kind !== 'plugin' || typeof row.enabled === 'boolean') continue
+        if (!byBundleName) {
+          byBundleName = new Map()
+          const count = new Map()
+          let bundles = []
+          try { bundles = (await pm.listBundles()) || [] } catch (e) {
+            result.enabledCorrection = `listBundles 失败，bundle 级 enabled 保持未知：${String(e?.message ?? e)}`
+            bundles = []
+          }
+          for (const b of bundles) {
+            if (!b || !b.name) continue
+            count.set(b.name, (count.get(b.name) || 0) + 1)
+          }
+          for (const b of bundles) {
+            if (!b || !b.name) continue
+            if (count.get(b.name) === 1) byBundleName.set(b.name, b)
+          }
+        }
+        const b = byBundleName.get(row.name)
+        if (!b) continue
+        if (typeof b.enabled === 'boolean') row.enabled = b.enabled
+        // bundle 没有 patchId（它是包，不是 patch 行）；`/toggle` 走 setBundleEnabled(包名)，
+        // 而面板回传的正是这一行的 name。`removable:false` 的包宿主会拒绝卸载，
+        // 把它写进 readOnlyReason，按钮就能提前说明白。
+        if (b.readOnlyReason && !row.readOnlyReason) row.readOnlyReason = b.readOnlyReason
+        else if (b.removable === false && !row.readOnlyReason) row.readOnlyReason = 'management-required'
+      }
     }
   } catch (e) {
     result.enabledCorrection = `listPlugins 失败，enabled 取文件值：${String(e?.message ?? e)}`
@@ -1181,7 +1261,16 @@ async function doApply(result, cfg, { confirm, only, dryRun, kinds = null, host 
       ...(heldByKind.length ? { heldByKind } : {}),
       ...(heldByBlocked.length ? { heldByBlocked } : {}),
       overflow,
-      hint: '这是试运行。确认无误后传 confirm:true 才会真正执行。',
+      // 这句曾经写「传 confirm:true 才会真正执行」——在 **HTTP 通道上没有任何调用方能传**。
+      // bridge 的 rejectUnknownKeys 只放行 names/type/dryRun，confirm 会被当未知字段拒掉；
+      // 面板与 agent 工具各走一条路：
+      //   · 面板（/api/dsh-auto-update/apply）：去掉 dryRun 就是真执行（actions.applyInner
+      //     里写的是 confirm: dryRun === true ? false : true），不需要 confirm；
+      //   · 工具（auto_update_apply）：confirm:true。
+      // 2026-12-16 真机：按旧文案传 confirm:true 直接回 unknown field(s): confirm，
+      // 而删掉 confirm 反而是真升级的路径 —— 文案把用户推向失败，还掩盖了真路径。
+      hint: '这是试运行，什么都没执行。去掉 dryRun 才是真执行（面板点「全部升级」即可）；'
+        + '工具调用用 auto_update_apply(confirm:true)。本通道不接受 confirm 字段。',
     }
   }
 
@@ -2063,7 +2152,7 @@ export function apply(ctx, config) {
 }
 
 /** 供 tmp/gate_*.mjs 用的内部入口；插件装配只依赖上面的 apply()。 */
-export const _internal = { doApply, doAudit, finaliseAudit, summarise, lossless, DEFAULT_CONFIG, transientNetwork, floatingUrlDeps, verifyInstalled, loadBadVersions, markBadVersion, isKnownBad, BAD_VERSIONS_PATH, saveLastAudit, loadLastAudit, releaseExecutableLocks, runPackageCommand, runPackageCommandOnce, exeNamesFor, detectNoop, unPinCommand, runDetached,
+export const _internal = { doApply, doAudit, finaliseAudit, summarise, lossless, DEFAULT_CONFIG, transientNetwork, correctEnabledFromHost, floatingUrlDeps, verifyInstalled, loadBadVersions, markBadVersion, isKnownBad, BAD_VERSIONS_PATH, saveLastAudit, loadLastAudit, releaseExecutableLocks, runPackageCommand, runPackageCommandOnce, exeNamesFor, detectNoop, unPinCommand, runDetached,
   loadPending, savePending, enqueuePending, dequeuePending, PENDING_PATH }
 
 

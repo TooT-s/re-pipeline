@@ -1357,6 +1357,13 @@ export async function judge(entry, ctx, opts = {}) {
         // 拿不到坐标时仍退回 never —— 没有 repo/path 的去处，猜一个比不动更危险。
         const canRaw = Boolean(sourceInfo?.repo && sourceInfo?.path)
         const diffUrl = `https://github.com/${sourceInfo?.repo || upstream.ref}/blob/HEAD/${sourceInfo?.path || ''}`
+        // basis 必须跟着走：这一支把 q.latest（上游 head 的 sha）写进行里，
+        // 而 local 是 SKILL.md 的 mtime —— 两个不同度量。不标 basis，面板就画成
+        // `? → 75cd8e69b29b`。2026-12-16 全量：348 行里 25 行（15 diverged +
+        // 8 outdated + 2 unknown）同时具备「latest 是 12 位 sha」与「basis undefined」，
+        // 全部来自下面这四个 q.latest 分支。前一轮只补了纯 commit 分支（:919），
+        // 漏了这一片。
+        basis = 'commit'
         return out('outdated', q.latest,
           `上游 ${sourceInfo?.repo || upstream.ref} 的这份正文比本地新 ${fmtSpan(delta)}` +
           `（上游 ${fmtWhen(upTime)}，本地 SKILL.md ${fmtWhen(localTime)}），且正文不一致 —— 上游改过`,
@@ -1390,6 +1397,8 @@ export async function judge(entry, ctx, opts = {}) {
         // note「上游 github.com/xxx/yyy 的这份正文比本地旧」）。
         // 更糟的是 `client.js` 的 `SELF_MADE_VERDICTS` 让这些行显示「标为自研」
         // 按钮，点下去就把「没有上游」写进 sidecar，而它明明有。
+        // latest 是上游 head 的 sha，local 是本地落盘时间 —— 同属 commit 尺度。
+        basis = 'commit'
         return out('diverged', q.latest,
           `本地 SKILL.md 比上游 ${sourceInfo?.repo || upstream.ref} 的这份正文新 ${fmtSpan(-delta)}` +
           `（本地 ${fmtWhen(localTime)}，上游 ${fmtWhen(upTime)}）—— 两边已经分叉，` +
@@ -1405,6 +1414,7 @@ export async function judge(entry, ctx, opts = {}) {
     if (stale === true) {
       // 时间判据跑不出来（缺锚点）时才靠它 —— 它能说的只有「上游 head 动过」，
       // 说不出「本地是不是自己改的」，所以只能进灰区。
+      basis = 'commit'
       return out('unknown', q.latest, '上游有新提交，但缺可比的时间锚点 —— ' +
         (sourceInfo?.bodyDiffers != null
           ? `正文也有差异（相似度 ${sourceInfo.bodyDiffers}）`
@@ -1419,6 +1429,8 @@ export async function judge(entry, ctx, opts = {}) {
     const diffUrl = sourceInfo?.repo
       ? `https://github.com/${sourceInfo.repo}/blob/HEAD/${sourceInfo.path}`
       : null
+    // 这一支的 latest 同样是上游 head 的 sha。
+    basis = 'commit'
     return out('unknown', q.latest,
       (sourceInfo?.bodyDiffers != null
         ? `上游 ${sourceInfo.repo} 的 ${sourceInfo.path} 与本地正文有差异（相似度 ${sourceInfo.bodyDiffers}，` +

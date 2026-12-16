@@ -199,6 +199,15 @@ export function createActions(deps) {
       // 2026-12-11 真机漏检：client.js 早已读 `r.upstreamsRecorded`，而这里
       // 从没交出去，于是那段提示永远不会出现（响应里字段为 undefined）。
       upstreamsRecorded: result.upstreamsRecorded ?? null,
+      // 复用整轮结果时必须交出「这是旧的、它有多旧」。doAudit 的复用分支会返回
+      // 这三个键（index.js 的 reuse 层），但这里若不透传，面板看到的 audil 对象
+      // 与「刚刚真跑过一轮」完全同形 —— 「已是最新」会被读成「刚刚查过」。
+      // 2026-12-17 真机：force:false 走复用 0.56 s，而响应里这三个键全 undefined。
+      cachedResult: result.cachedResult === true,
+      cacheAgeSeconds: result.cacheAgeSeconds ?? null,
+      reuseWindowMinutes: result.reuseWindowMinutes ?? null,
+      // force 被并进了一次非 force 的运行：结论来自缓存，但用户点了「强制检查」。
+      forceUnmet,
       rows: (result.rows || []).map((r) => ({
         name: r.name,
         kind: r.kind,
@@ -255,6 +264,27 @@ export function createActions(deps) {
         // 面板「记为上游」时原样回传 —— 少了它，记录只能存相似度，
         // 下一轮仍停在灰区，按钮等于没生效。
         contentFingerprint: r.contentFingerprint ?? null,
+        // ── 判定依据：漏了它，面板只能把两个不相干的度量并排画成箭头 ──
+        //
+        // 2026-12-16 真机缺陷：判定层（lib/update.js 的 out()）已经正确产出
+        // basis='commit'，client.js:1311 也写了 `row.basis === 'commit'` 的分支，
+        // 但**这条投影没有 basis** —— 于是中间那层把字段吃掉，面板永远读到
+        // undefined，分支从不执行，界面照旧渲染成 `1.3.0 → 291034081160`
+        // （版本号与 commit sha 并列）。三个文件各自都对，整条链是错的。
+        //
+        // 这正是 gate 的缺口所在：gate_version_readers 断言 update.js 里有 basis、
+        // gate_auto_update_ui 断言 client.js 认 basis，**两头都验，中间没人验**。
+        ...(r.basis ? { basis: r.basis } : {}),
+        // 「本地版本号取自另一个程序」→ 判定层会短路成 unknown。面板也要知道，
+        // 否则它会把 unknown 复述成「查不到」，而真实原因是「比了也没意义」。
+        ...(r.localVersionUnreliable ? { localVersionUnreliable: true } : {}),
+        // 「装了但用不了」：包在、版本读得出、上游也同版 → 判定层不给 current，
+        // 走 broken。少了这一格，面板会把一条起不来的 MCP 显示成「已是最新」。
+        ...(r.broken ? { broken: r.broken } : {}),
+        ...(r.missingExe ? { missingExe: r.missingExe } : {}),
+        // 人工归类（self-developed / vendor-*）：区分「本来就没有上游」
+        // 与「有上游但没查到」。少了它两者在面板里都是空白。
+        ...(r.classification ? { classification: r.classification } : {}),
         // ── 描述与分类：面板列表里「这条是干什么的」「它属于哪一类」的唯一来源 ──
         //
         // 2026-12-14 真机缺陷：`lib/update.js` 的 judge() 已经把 description 与
