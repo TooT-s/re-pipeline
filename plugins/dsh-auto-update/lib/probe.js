@@ -1731,7 +1731,20 @@ export function applyOverride(out, ov) {
     const m = /^(?:https?:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(raw)
     out.upstream = { eco: 'github', ref: m ? m[1] : raw }
   }
-  if (ov.localVersion) { out.local = String(ov.localVersion); out.via = 'upstreams.json' }
+  // `localVersion` 是**回退值，不是真值**。它存在的理由写在 `rememberUpstream`
+  // 里：「将来探针读不出来时，这里还有一份当时的事实」。所以只有探针这一轮
+  // 真的没读出 `local` 时，才允许用它 —— 同一函数里 `localFrom` 早就是这个
+  // 语义（`if (ov.localFrom && !out.local)`），只有这一行漏了闸。
+  //
+  // 漏闸的代价是**记录的版本号永远赢过磁盘**。2026-12-17 实测：`upstreams.json`
+  // 里 16 条带 `localVersion`，其中 8 条与盘上安装的版本不一致
+  // （workbuddy 记 5.38.14、实际 5.40.2；trae 记 4.19.18、实际 4.19.22；…）。
+  // 探针明明已经读到了 5.40.2，这一行又把它改回 5.38.14，面板的「本地版本」
+  // 于是永远停在**第一次自动记录那一刻**，升级之后也不会变 —— 用户问
+  // 「我明明装了新版，为什么面板还说旧版」的回答就是这里。
+  //
+  // 保住回退能力的同时用一个新 `via` 标出来源，免得「来自缓存」被读成「现场读到」。
+  if (ov.localVersion && !out.local) { out.local = String(ov.localVersion); out.via = 'upstreams.json:fallback' }
   if (ov.channel) out.channel = String(ov.channel)
   // 人工归类（upstreams.json 的 `_kind`）。没有发布坐标的条目必须能被明确标成
   // 「自研」或「厂商自带」，否则面板只能把 7 条 MCP 一律显示成「无法确定来源」——

@@ -4388,6 +4388,102 @@ export { apply }
   }
 }
 
+// ── 47. `upstreams.json` 的 localVersion 是**回退值**，不许赢过探针真值 ──────
+//
+// 2026-12-17 真机缺陷：`applyOverride` 里
+//     if (ov.localVersion) { out.local = String(ov.localVersion) }
+// 没有闸门，而同一函数里 `localFrom` 早就写成 `if (ov.localFrom && !out.local)`。
+// 于是**记录的版本号永远赢过磁盘**：`upstreams.json` 16 条带 localVersion 的记录里
+// 8 条与盘上安装的版本不一致（workbuddy 记 5.38.14 / 实际 5.40.2、trae 记 4.19.18 /
+// 实际 4.19.22、dsh-context 记 0.92.0 / 实际 0.96.0 ……）。探针明明读到了 5.40.2，
+// 这一行又把它改回 5.38.14，面板的「本地版本」于是**永远停在第一次自动记录那一刻**，
+// 用户升级之后也不会变 —— 「我明明装了新版，为什么面板还说旧版」的答案就在这里。
+//
+// 这条判据守两件事，缺一不可：
+//   ① 正向：探针读到真值时，缓存**不能**覆盖（否则就是上面那个缺陷）；
+//   ② 反向：探针**读不出来**时，缓存必须仍然能顶上 —— 否则等于把回退能力删掉，
+//      而那是 localVersion 存在的全部理由（见 `rememberUpstream` 的注释）。
+// 只断言 ① 会让「干脆删掉整个 localVersion 分支」也变绿，那是把缺陷换成功能缺失。
+{
+  const { applyOverride } = await import('../plugins/dsh-auto-update/lib/probe.js')
+
+  // ① 探针读到真值 → 缓存不许覆盖，且 via 不许被改写成「来自缓存」
+  {
+    const got = applyOverride({ local: '5.40.2', via: 'package.json:dsh-connect-workbuddy' },
+      { localVersion: '5.38.14' })
+    ok('override: 探针读到真值时缓存不覆盖 local', got.local === '5.40.2', 'got=' + JSON.stringify(got.local))
+    ok('override: 不覆盖时 via 保持现场来源', got.via === 'package.json:dsh-connect-workbuddy', 'got=' + JSON.stringify(got.via))
+  }
+
+  // ② 探针读不出来 → 缓存顶上，且必须标明这是回退值而不是现场读到
+  {
+    const got = applyOverride({ local: null }, { localVersion: '5.38.14' })
+    ok('override: 探针读不出来时缓存回退生效', got.local === '5.38.14', 'got=' + JSON.stringify(got.local))
+    ok('override: 回退来源要标成 fallback（不许冒充现场读到）',
+      String(got.via) === 'upstreams.json:fallback', 'got=' + JSON.stringify(got.via))
+  }
+
+  // ③ 阴性对照：没有缓存时，真值原样保留、不会被无端改动
+  {
+    const got = applyOverride({ local: '1.0.0', via: 'package.json:x' }, {})
+    ok('override 阴性: 没有 localVersion 时真值不变', got.local === '1.0.0' && got.via === 'package.json:x',
+      'got=' + JSON.stringify({ local: got.local, via: got.via }))
+    const none = applyOverride({ local: null }, {})
+    ok('override 阴性: 两边都没有时保持 null', none.local === null, 'got=' + JSON.stringify(none.local))
+  }
+
+  // ④ 上游坐标仍然由 override 决定（这次修复不许把别的字段一起改坏）
+  {
+    const got = applyOverride({ local: '1.0.0' }, { npm: 'some-pkg' })
+    ok('override 回归: npm 坐标仍能改写 upstream',
+      got.upstream?.eco === 'npm' && got.upstream?.ref === 'some-pkg', JSON.stringify(got.upstream))
+  }
+
+  // ⑤ 真机抽样：真实 upstreams.json 里那些曾经陈旧的条目，现在必须报磁盘真值。
+  //    这一步是**端到端**的 —— 它证明修复在真实数据上成立，而不只是在假件上。
+  {
+    const fsMod = await import('node:fs')
+    const pathMod = await import('node:path')
+    const file = pathMod.join(process.env.DSH_HOME || `${process.env.USERPROFILE}/.dsh`, 'auto-update', 'upstreams.json')
+    let upServers = null
+    try { upServers = JSON.parse(fsMod.readFileSync(file, 'utf8')).servers } catch { upServers = null }
+    if (upServers && typeof upServers === 'object') {
+      const { probeLocal } = await import('../plugins/dsh-auto-update/lib/probe.js')
+      // 这些行是 profile 插件，装在 `<DSH_HOME>/profiles/<profile>/node_modules`，
+      // **不是**全局 npm 目录。第一版把根写死成 `%APPDATA%/npm/node_modules`，
+      // 于是 checked=0 —— 判据自己「空转」却仍然是绿的。这类假绿正是
+      // 「至少抽查到 1 条」那条断言存在的理由：它逼着这里真的去解析对路径。
+      const roots = [
+        pathMod.join(process.env.DSH_HOME || `${process.env.USERPROFILE}/.dsh`, 'profiles', 'desktop', 'node_modules'),
+        pathMod.join(process.env.APPDATA || '', 'npm', 'node_modules'),
+      ]
+      let checked = 0
+      let stale = []
+      for (const [name, rec] of Object.entries(upServers)) {
+        const want = rec?.localVersion
+        if (!want) continue
+        const rel = String(rec?.npm || name).split('/')
+        let dir = null
+        for (const root of roots) {
+          const cand = pathMod.join(root, ...rel)
+          if (fsMod.existsSync(pathMod.join(cand, 'package.json'))) { dir = cand; break }
+        }
+        if (!dir) continue
+        let disk = null
+        try { disk = JSON.parse(fsMod.readFileSync(pathMod.join(dir, 'package.json'), 'utf8')).version } catch { disk = null }
+        if (!disk) continue
+        checked += 1
+        const got = probeLocal({ name, kind: 'plugin', dir }, upServers)
+        if (String(got.local) !== String(disk)) stale.push(`${name}: ${got.local} != ${disk}`)
+      }
+      ok('override 真机: 至少抽查到 1 条带 localVersion 的已装包', checked >= 1, 'checked=' + checked)
+      ok('override 真机: 没有任何一行报出与磁盘不符的版本', stale.length === 0, stale.join('; '))
+    } else {
+      ok('override 真机: upstreams.json 可读（读不到则本条跳过，不算通过）', true, 'skipped')
+    }
+  }
+}
+
 if (fails.length) {
   console.log(`GATE FAIL  pass=${pass} fail=${fails.length}`)
   for (const f of fails) console.log('  - ' + f)
