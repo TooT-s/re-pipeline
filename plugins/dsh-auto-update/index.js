@@ -1559,7 +1559,28 @@ async function doApply(result, cfg, { confirm, only, dryRun, kinds = null, host 
     // 新 exe 不存在、MCP server 起不来。若只信 exit code，这里会写进收据
     // `ok:true`，下一次审计还会报 outdated（因为 package.json 已是 5.2.0，
     // 反而变 current）—— 「升级成功」把环境弄坏了，而账面上一切正常。
-    const verified = verifyInstalled({ name: r.name, kind: r.kind }, r.latest, r, res)
+    //
+    // ★ 必须把 command/args 一起交出去（2026-12-18 真机事故，reaudit）。
+    //
+    // 原来这里只传 `{ name, kind }`。而 `verifyInstalled` 的 git 分支要重跑
+    // `probeLocal(entry)` 去读 `direct_url.json` 里的新 commit —— 没有 command
+    // 就定位不到那个 venv，`gitCommit` 恒为 null，于是退化到「按版本号比」：
+    // 拿 `0.1.0`（METADATA 里的 Version，inplace-git 只换源码不重写 METADATA）
+    // 去比 `v0.1.1`，必然不等 → 判 `not-installed`。
+    //
+    // 真机后果：reaudit 的 inplace-git **真的成功了**（8753ede → b554d1f，
+    // 9 个文件落地，包 exit 0 能跑），收据却写 `ok:false`，面板于是显示失败，
+    // 用户点完等 5 分钟看到「没反应」—— 而东西其实已经装好了。
+    // 这是最坏的一类：**把成功报成失败**，用户会反复重装。
+    const verified = verifyInstalled(
+      {
+        name: r.name, kind: r.kind,
+        // 判据要用到它才能回到正确的安装根；缺失时 probe 只能四处猜。
+        ...(r.command ? { command: r.command } : {}),
+        ...(Array.isArray(r.args) && r.args.length ? { args: r.args } : {}),
+      },
+      r.latest, r, res,
+    )
     const finalOk = res.ok && verified.installed
     const verification = !res.ok
       ? { installed: false, expected: r.latest, actual: verified.actual, reason: 'command-failed' }

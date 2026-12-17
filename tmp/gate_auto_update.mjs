@@ -4623,6 +4623,109 @@ export { apply }
   }
 }
 
+// ── 50. 验证必须拿到 command，否则「成功」会被报成「失败」 ────────────────
+//
+// 2026-12-18 真机事故（reaudit）：用户点更新，等 5 分钟，看到「没反应」。
+// 真相是 inplace-git **真的成功了** —— beforeCommit 8753ede → afterCommit b554d1f，
+// 9 个文件落地，`re-audit-mcp.exe --version` exit 0 能跑。
+// 但收据写的是 `ok:false, error:"安装命令返回成功，但实测未生效（not-installed）"`。
+//
+// 根因在两处相乘：
+//   ① `verifyInstalled({ name, kind }, ...)` 只传了 name/kind，**没传 command**；
+//   ② 于是 `probeLocal(entry)` 定位不到那个 venv，读不到 direct_url.json 里的
+//      新 commit，`gitCommit` 为 null，退化到「按版本号比」；
+//   ③ 而 inplace-git 只替换源码文件，**不重写 dist-info 的 METADATA**
+//      （Version 仍是 0.1.0），拿它比 `v0.1.1` 必然不等 → not-installed。
+//
+// 最坏的后果不是显示错，而是它把 v0.1.1 写进 bad-versions.json，整行变 blocked，
+// **从此再也不会重试**。所以这一节同时守「判据对不对」和「别把成功记成坏版本」。
+{
+  const { verifyInstalled } = await import('../plugins/dsh-auto-update/index.js')
+  const { probeLocal } = await import('../plugins/dsh-auto-update/lib/probe.js')
+
+  // 造一个真的 venv 形态直装包：dist-info/direct_url.json 里带 commit。
+  // 不依赖本机装着 reaudit —— 那个包随时可能被卸载（上一轮已经吃过这个教训）。
+  const osMod = await import('node:os')
+  const fsMod = await import('node:fs')
+  const pathMod = await import('node:path')
+  const tmpRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'verify-cmd-'))
+  const venv = pathMod.join(tmpRoot, 'venv')
+  const sitePkgs = pathMod.join(venv, 'Lib', 'site-packages')
+  const di = pathMod.join(sitePkgs, 'demo_pkg-0.1.0.dist-info')
+  fsMod.mkdirSync(di, { recursive: true })
+  fsMod.mkdirSync(pathMod.join(sitePkgs, 'demo_pkg'), { recursive: true })
+  fsMod.writeFileSync(pathMod.join(sitePkgs, 'demo_pkg', '__init__.py'), '# demo\n')
+  fsMod.writeFileSync(pathMod.join(di, 'METADATA'), 'Metadata-Version: 2.4\nName: demo-pkg\nVersion: 0.1.0\n')
+  fsMod.writeFileSync(pathMod.join(di, 'direct_url.json'), JSON.stringify({
+    url: 'https://github.com/demo-org/demo-pkg',
+    vcs_info: { vcs: 'git', commit_id: 'abcdef1234567890abcdef1234567890abcdef12' },
+  }))
+  const scriptsDir = pathMod.join(venv, 'Scripts')
+  fsMod.mkdirSync(scriptsDir, { recursive: true })
+  // 探针按「命令路径里有没有 venv」来认形态，文件本身不必可执行。
+  const cmd = pathMod.join(scriptsDir, 'demo-mcp.exe')
+  fsMod.writeFileSync(cmd, '')
+
+  const row = {
+    name: 'demo', kind: 'mcp', local: '0.1.0', latest: 'v0.9.9',
+    upstream: 'github:demo-org/demo-pkg',
+    command: cmd, args: [], remedy: { auto: 'venv-pip-git' },
+  }
+
+  // ① 阳性：带上 command，且 expected 是上游 commit → 必须判成功。
+  const withCmd = verifyInstalled(
+    { name: 'demo', kind: 'mcp', command: cmd, args: [] },
+    'abcdef1234567890abcdef1234567890abcdef12', row, {})
+  ok('verify: 带 command 时能按 direct_url 的 commit 判成功',
+    withCmd.installed === true, JSON.stringify(withCmd))
+  ok('verify: 判成功时 via 指回 dist-info(direct_url)',
+    /direct_url/.test(String(withCmd.via)), String(withCmd.via))
+
+  // ② 阴性对照：**只给 name/kind**（旧行为）→ 读不到 commit，必须判失败。
+  //    这条是缺陷本体，钉住它才能防回归。
+  const noCmd = verifyInstalled({ name: 'demo', kind: 'mcp' },
+    'abcdef1234567890abcdef1234567890abcdef12', row, {})
+  ok('verify 阴性: 不给 command 时读不到 commit（缺陷本体）',
+    noCmd.installed === false, JSON.stringify(noCmd))
+
+  // ③ 关键：verifyInstalled 的 git 分支必须真的用到 entry.command。
+  //    静态断言只能证明「传了」，行为断言才证明「用了」—— 上面 ①② 已成对，
+  //    这里再确认 probeLocal 在有 command 时确实给出 gitCommit。
+  const p = probeLocal({ name: 'demo', kind: 'mcp', command: cmd, args: [] }, null)
+  ok('verify: probeLocal 有 command 时能读出 gitCommit',
+    String(p.gitCommit || '').startsWith('abcdef'), JSON.stringify(p.gitCommit))
+
+  // ③ **调用点**必须把 command 传下去 —— 这才是缺陷本体。
+  //
+  // 前两条直接调 `verifyInstalled(...)`，只能证明「这个函数在拿到 command 时
+  // 判得对」；而缺陷发生在**调用它的那一行**（只传了 name/kind）。
+  // 实测把调用点改回 `{ name, kind }` 后，前两条依然全绿 —— 变异体存活，
+  // 说明它们守不住真正的回归。所以这里直接盯调用点的源码形态。
+  {
+    // 本文件没有 ROOT 常量；按自身位置算，避免依赖 cwd。
+    const idxPath = fileURLToPath(new URL('../plugins/dsh-auto-update/index.js', import.meta.url))
+    const src = readFileSync(idxPath, 'utf8')
+    const at = src.indexOf('const verified = verifyInstalled(')
+    ok('verify: 能找到 applyOne 里的 verifyInstalled 调用点', at > 0, String(at))
+    let seg = ''
+    if (at > 0) {
+      const open = src.indexOf('(', at)
+      let k = open, depth = 0
+      for (; k < src.length; k++) {
+        if (src[k] === '(') depth++
+        else if (src[k] === ')') { depth--; if (depth === 0) break }
+      }
+      seg = src.slice(open, k + 1)
+    }
+    ok('verify: 调用点把 command 交给 verifyInstalled（缺陷本体）',
+      /command:\s*r\.command/.test(seg), seg.slice(0, 200).replace(/\s+/g, ' '))
+    ok('verify: 调用点同时传了 args',
+      /args:\s*r\.args/.test(seg), seg.slice(0, 220).replace(/\s+/g, ' '))
+  }
+
+  try { fsMod.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+}
+
 if (fails.length) {
   console.log(`GATE FAIL  pass=${pass} fail=${fails.length}`)
   for (const f of fails) console.log('  - ' + f)
