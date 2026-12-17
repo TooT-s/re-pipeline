@@ -4502,26 +4502,51 @@ export { apply }
 // 所以它必须**说出两种可能**并给一个能分辨的动作，而不是替用户下结论。
 {
   const { probeLocal } = await import('../plugins/dsh-auto-update/lib/probe.js')
-  // 用一个不存在的 exe 路径命中 missing-exe 分支，包用本机真装着的那个。
-  const fakeCmd = `${process.env.APPDATA}\\npm\\node_modules\\rust-anything\\binaries\\win32-x64\\rust-anything.exe`
-  const got = probeLocal({ name: 'rust-anything', kind: 'mcp', command: fakeCmd }, {})
+  const osMod = await import('node:os')
+  const fsMod = await import('node:fs')
+  const pathMod = await import('node:path')
 
-  ok('missing-exe: 仍能读出包版本（不因 exe 缺失退化成 unknown）',
-    got.local === '5.3.1', 'got=' + JSON.stringify(got.local))
-  ok('missing-exe: 打出平台子包名',
-    got.missingExePackage === `rust-anything-${process.platform}-${process.arch}`,
-    'got=' + JSON.stringify(got.missingExePackage))
-  ok('missing-exe: 记录清单是否声明了该子包（boolean，不是 undefined）',
-    got.missingExeDeclared === true, 'got=' + JSON.stringify(got.missingExeDeclared))
+  // ⚠ 这一节**不许依赖本机装了什么**。
+  //
+  // 第一版拿 `%APPDATA%/npm/node_modules/rust-anything` 当阳性样本 —— 2026-12-18
+  // 用户让我卸载那个包之后，这 5 条断言立刻变红。那不是被测代码坏了，是判据
+  // 绑了一个外部可变状态：**卸载一个不相关的包就能把门禁打红**，这种判据既
+  // 不能证明代码正确，还会在真回归发生时制造噪声。
+  // 所以阳性样本也自己造：一个真的 npm 形态包目录，清单里**声明**本平台子包，
+  // 而 exe 不存在 —— 正是「声明了但没装上」那个分支。
+  {
+    const tmpRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'missing-exe-pos-'))
+    const pkgName = 'declares-subpkg-pkg'
+    const pkgDir = pathMod.join(tmpRoot, 'node_modules', pkgName)
+    fsMod.mkdirSync(pathMod.join(pkgDir, 'bin'), { recursive: true })
+    const plat = `${process.platform}-${process.arch}`
+    fsMod.writeFileSync(pathMod.join(pkgDir, 'package.json'), JSON.stringify({
+      name: pkgName,
+      version: '5.3.1',
+      optionalDependencies: { [`${pkgName}-${plat}`]: '5.3.1' },
+    }))
+    const fakeCmd = pathMod.join(pkgDir, 'bin', 'gone-5.3.1.exe')
+    const got = probeLocal({ name: pkgName, kind: 'mcp', command: fakeCmd }, {})
 
-  // 核心：结论不许再出现「包布局可能已变」这种既非事实也不可执行的措辞。
-  ok('missing-exe: 不再说「包布局可能已变」（那是猜测，不是判据）',
-    !/包布局可能已变/.test(String(got.note)), String(got.note).slice(0, 120))
-  // 声明了子包时，必须把「上游可能没发布」这条路说出来，并给出可分辨的动作。
-  ok('missing-exe: 声明了子包时同时给出「可能没发布」这条路',
-    /没发布|重装无效/.test(String(got.note)), String(got.note).slice(0, 200))
-  ok('missing-exe: 给出可自证的分辨动作（去 registry 查）',
-    /registry/.test(String(got.note)), String(got.note).slice(0, 200))
+    ok('missing-exe: 仍能读出包版本（不因 exe 缺失退化成 unknown）',
+      got.local === '5.3.1', 'got=' + JSON.stringify(got.local))
+    ok('missing-exe: 打出平台子包名',
+      got.missingExePackage === `${pkgName}-${plat}`,
+      'got=' + JSON.stringify(got.missingExePackage))
+    ok('missing-exe: 记录清单是否声明了该子包（boolean，不是 undefined）',
+      got.missingExeDeclared === true, 'got=' + JSON.stringify(got.missingExeDeclared))
+
+    // 核心：结论不许再出现「包布局可能已变」这种既非事实也不可执行的措辞。
+    ok('missing-exe: 不再说「包布局可能已变」（那是猜测，不是判据）',
+      !/包布局可能已变/.test(String(got.note)), String(got.note).slice(0, 120))
+    // 声明了子包时，必须把「上游可能没发布」这条路说出来，并给出可分辨的动作。
+    ok('missing-exe: 声明了子包时同时给出「可能没发布」这条路',
+      /没发布|重装无效/.test(String(got.note)), String(got.note).slice(0, 200))
+    ok('missing-exe: 给出可自证的分辨动作（去 registry 查）',
+      /registry/.test(String(got.note)), String(got.note).slice(0, 200))
+    try { fsMod.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+  }
+
   // 阴性对照：清单里**没有**这个平台子包时，必须直接判死「重装无效」，
   // 不许留「两种可能」这种模糊话 —— 那会把一个确定的结论降级成不确定。
   //
@@ -4529,9 +4554,6 @@ export { apply }
   // 代码** —— 那是一条恒真的空断言（把 probe.js 整个删掉它也绿）。改法是造一个
   // 真的假包目录（package.json 里只声明别的平台），让 probeLocal 走真路径。
   {
-    const osMod = await import('node:os')
-    const fsMod = await import('node:fs')
-    const pathMod = await import('node:path')
     const tmpRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'missing-exe-'))
     const pkgName = 'only-linux-pkg'
     const pkgDir = pathMod.join(tmpRoot, 'node_modules', pkgName)
@@ -4550,6 +4572,54 @@ export { apply }
       /重装无效/.test(String(neg.note)) && !/--omit=optional/.test(String(neg.note)),
       String(neg.note).slice(0, 200))
     try { fsMod.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+  }
+}
+
+// ── 49. 裸二进制的「需人工」必须给到可执行的下一步 ───────────────────────
+//
+// 2026-12-18 真机反馈：「点更新没反应」（xerj）。真相是这一行**没有更新按钮**
+// （canAuto:false、command:null），只弹一句「到 <repo> 下载后手动替换」——
+// 那句话是对的但不可执行：没说下什么包、覆盖哪个文件、怎么验。
+//
+// 更隐蔽的是**第二层错**：第一版修法读 `probe.bin`，而 `probeLocal` 的返回里
+// 根本没有 bin/exe 字段（实测 xerj 只回 local/via/upstream/note/channel）——
+// 于是它静默退化成「当前那份二进制」。这种「有字段名、永远取不到、还不报错」
+// 的写法正是本仓库反复吃过的形态，所以下面专门有一条断言盯着它必须来自
+// `entry.command`。
+{
+  const { remedyFor } = await import('../plugins/dsh-auto-update/lib/update.js')
+  const entry = {
+    name: 'xerj', kind: 'mcp', managed: 'dsh-native',
+    command: 'C:\\Users\\20484\\.xerj\\bin\\xerj.exe',
+  }
+  const probe = { local: '1.0.0-rc.101', via: 'xerj.exe --version' }
+  const up = { eco: 'github', ref: 'xerj-org/xerj' }
+  const r = remedyFor(entry, up, '1.0.0-rc.101', 'v1.0.0-rc.107', null, probe)
+  const cav = String(r?.caveat || '')
+
+  ok('裸二进制: 明说"没有任何命令能原地升级它"（先断绝期待）',
+    /没有任何命令能原地升级/.test(cav), cav.slice(0, 120))
+  ok('裸二进制: 给出 releases 页地址（知道去哪拿）',
+    /github\.com\/xerj-org\/xerj\/releases/.test(cav), cav.slice(0, 160))
+  // ★ 这条盯着上面那个 `probe.bin` 陷阱：路径必须来自 entry.command。
+  ok('裸二进制: 覆盖目标取自 entry.command 的真实路径',
+    cav.includes('C:\\Users\\20484\\.xerj\\bin\\xerj.exe'), cav.slice(0, 240))
+  ok('裸二进制: 不许退化成「当前那份二进制」这种空话',
+    !/用它覆盖 当前那份二进制/.test(cav), cav.slice(0, 240))
+  ok('裸二进制: 给出验证动作（--version 应变到目标版本）',
+    /--version/.test(cav) && cav.includes('v1.0.0-rc.107'), cav.slice(-160))
+  ok('裸二进制: command 仍是 null（不许假装能代跑）',
+    r?.command === null, JSON.stringify(r?.command))
+
+  // 阴性对照：entry 没有 command 时，必须退回一句**明确**的兜底，
+  // 而不是拼出 "覆盖 undefined"。
+  {
+    const r2 = remedyFor({ name: 'x', kind: 'mcp', managed: 'dsh-native' }, up, '1.0.0', 'v2', null, probe)
+    const c2 = String(r2?.caveat || '')
+    ok('裸二进制阴性: 没有 command 时不拼出 undefined',
+      !/undefined/.test(c2), c2.slice(0, 200))
+    ok('裸二进制阴性: 没有 command 时给出可读兜底',
+      /当前那份二进制/.test(c2), c2.slice(0, 200))
   }
 }
 

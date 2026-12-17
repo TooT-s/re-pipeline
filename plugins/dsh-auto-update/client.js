@@ -813,11 +813,31 @@ window.__ModuleLoader__.load({
         setNotice(row.kind === 'skill'
           ? `${row.name} 已${enabled ? '启用' : '停用'}（已改写 SKILL.md 的 frontmatter）。下一次技能目录刷新即生效，不必重启 DSH。`
           : `${row.name} 已${enabled ? '启用' : '停用'}。MCP 与插件要重启 DSH 才完全生效。`)
-        // skill 的 enabled 由审计时读 SKILL.md 得来 —— 只 refreshStatus 会留着旧行，
-        // 用户再点一次仍是同方向（「点了没反应」的另一种形态）。必须重跑审计。
+        // 本地先把这一行的 enabled 翻过来，**再**去刷新状态。
+        //
+        // 为什么必须乐观更新：`refreshStatus` 只 `setStatus`，而面板的行来自
+        // `report.rows` —— 它只由 `runAudit` 写。于是 MCP/plugin 停用之后
+        // rows 一个字节都没变，按钮文字自然还是「停用」，用户看到的就是
+        // 「点了没反应」（2026-12-18 真机反馈，xerj / semble 那一批）。
+        //
+        // 不能改成「停用后也跑 runAudit」：一次审计要联网、实测 130~250 秒，
+        // 为了改一个按钮文字把面板拖进几分钟的忙碌是更坏的体验。而这里
+        // 要的事实——「这一格现在是开还是关」——Host 的 toggle 返回体里就有
+        // （`ok:true` 表示它真的改写了 patch/loader）。所以按返回值本地落地，
+        // 与 Host 一致，且不需要联网。
+        setReport((prev) => {
+          if (!prev || !Array.isArray(prev.rows)) return prev
+          return {
+            ...prev,
+            rows: prev.rows.map((x) => (x.name === row.name && x.kind === row.kind
+              ? { ...x, enabled } : x)),
+          }
+        })
+        // skill 的 enabled 由审计时读 SKILL.md 得来，且刷新技能目录后行会整个
+        // 重建 —— 那种情况重跑审计是对的（且 skill 行不带 entryId，量也小）。
         if (row.kind === 'skill') await runAudit(false)
         else await refreshStatus()
-      }, [refreshStatus])
+      }, [refreshStatus, runAudit])
 
       /** 卸载一格（skill 是改名归档，不是真删）。 */
       const runRemove = useCallback(async (row) => {

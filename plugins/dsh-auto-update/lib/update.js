@@ -1536,10 +1536,24 @@ export function remedyFor(entry, upstream, local, latest, profile, probe = null)
         // 两种完全不同的形态不能同一句话：裸二进制（xerj.exe）没有工作区，
         // 本地 checkout（CyberChef-MCP）有。说错了人会去 cd 一个不存在的目录。
         if (!probe?.gitDir && !probe?.worktree) {
+          // 「到 <repo> 下载新版本后手动替换」是**对的但不可执行**：它没说下载
+          // 什么、替换到哪、怎么确认替换成功。2026-12-18 真机上 xerj 这一行
+          // 就停在这句话上，用户点更新没反应（其实是没有按钮），也不知道下一步。
+          //
+          // 既然探针已经知道本地实体的**绝对路径**和**读到的版本**
+          // （`probe.bin` / `probe.local`），就把这三件事一起写出来：
+          // 去哪拿、覆盖哪个文件、换完怎么验。全部是探针已有的事实，不新增网络请求。
+          // 二进制路径只有一个可靠来源：`entry.command`（loader 行上写的那个）。
+          // probe 的返回里**没有** bin/exe 字段（实测 xerj 只回 local/via/upstream/
+          // note/channel 五项），所以早期版本写 `probe.bin` 会静默退化成
+          // 「当前那份二进制」—— 那种「有字段名但永远取不到」的写法本身就是缺陷。
+          const dest = String(entry?.command || '').trim() || '当前那份二进制'
           return {
             auto: 'never', risk: 'high', command: null,
-            caveat: `本地实体不是包管理器装的（${probe?.via || '未知形态'}），也不是 git 工作区。` +
-              `到 ${repo} 下载新版本后手动替换，然后重启 DSH`,
+            caveat: `本地实体是裸二进制（${probe?.via || '未知形态'}，当前 ${local}），不是包管理器装的，也没有 git 工作区 —— ` +
+              `没有任何命令能原地升级它。三步走：① 到 https://github.com/${repo}/releases 下载 ${latest} 的 Windows 包；` +
+              `② 用它覆盖 ${dest}；③ 重启 DSH（或让 watchdog 拉起新进程）。` +
+              `换完运行 \`${dest} --version\` 应报 ${latest}`,
           }
         }
         const wt = probe?.worktree

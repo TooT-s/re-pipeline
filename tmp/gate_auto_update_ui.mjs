@@ -2657,6 +2657,117 @@ section('审计行的来源必须直接可见')
 }
 
 
+// ── 停用一格之后，那一行必须真的显示成「已停用」 ─────────────────────────
+//
+// 2026-12-18 真机缺陷（用户原话：「点停用也没反应」）：
+// `runToggle` 对 mcp / plugin 走 `await refreshStatus()`，而 `refreshStatus`
+// 只 `setStatus(...)` —— 面板的行来自 `report.rows`，它**只由 `runAudit` 写**。
+// 于是 Host 明明已经把 patch 改掉了（toggle 返回 ok:true / changed:true），
+// 界面上的按钮文字一个字节都没变，用户看到的就是「点了没反应」。
+//
+// 这一节把判据钉在**行为**上：抽出真的 `runToggle`，用假 deps 跑一遍，
+// 断言它能调用到 setReport 并把这行的 enabled 翻过来。只断言源码里出现
+// "setReport" 是不够的 —— 那可以是任何地方的调用（正是当初漏掉的原因之一）。
+{
+  const src = readFileSync(join(PLUGIN, 'client.js'), 'utf8')
+  // 按 `useCallback(` 的**圆括号**配对截取整个调用。
+  //
+  // 第一版按花括号配对，结果停在箭头函数体的收尾 `}` 上，把 `, [deps])` 丢了 ——
+  // `new Function` 直接 SyntaxError。这正是「判据自己崩掉」而不是判红的那种形态，
+  // 所以这里按外层调用的圆括号走到头。
+  const startMark = 'const runToggle = useCallback('
+  const start = src.indexOf(startMark)
+  let block = null
+  if (start >= 0) {
+    const open = src.indexOf('(', start)
+    let k = open, depth = 0
+    for (; k < src.length; k++) {
+      if (src[k] === '(') depth++
+      else if (src[k] === ')') { depth--; if (depth === 0) { block = src.slice(start, k + 1); break } }
+    }
+  }
+  if (!block) {
+    FAIL.push(['toggle 回显: 能截取到 runToggle', '锚点缺失'])
+  } else {
+    // 造一个最小 React 环境：useCallback 直通，其余 setter 记账。
+    const calls = { setReport: [], setNotice: [], setBusy: [], setError: [] }
+    const fakeRows = [
+      { name: 'xerj', kind: 'mcp', enabled: true, entryId: 'mcp-xerj' },
+      { name: 'other', kind: 'mcp', enabled: true, entryId: 'mcp-other' },
+    ]
+    const fake = new Function(
+      'useCallback', 'useRef', 'setBusy', 'setError', 'setNotice', 'setReport',
+      'callBridge', 'refreshStatus', 'runAudit', 'mounted',
+      block + '\nreturn runToggle',
+    )
+    const fakeMounted = { current: true }
+    const bridgeCalls = []
+    let toggleFn = null
+    try {
+      toggleFn = fake(
+        (fn) => fn,
+        (v) => ({ current: v }),
+        (v) => calls.setBusy.push(v),
+        (v) => calls.setError.push(v),
+        (v) => calls.setNotice.push(v),
+        (v) => calls.setReport.push(v),
+        async (action, body) => { bridgeCalls.push(action); return { ok: true } },
+        async () => {},
+        async () => {},
+        fakeMounted,
+      )
+    } catch (e) {
+      FAIL.push(['toggle 回显: 能构造出可执行的 runToggle', '构造失败 ' + e.message])
+    }
+    if (toggleFn) {
+      // 同步部分先跑：setReport 是同步调用的（updater 本身同步返回）。
+      // 但整体是 async，必须 await。
+      await toggleFn({ name: 'xerj', kind: 'mcp', enabled: true, entryId: 'mcp-xerj' }, false)
+      // ① 必须真的叫了 setReport —— 这是「界面会变」的唯一途径。
+      if (calls.setReport.length === 0) {
+        FAIL.push(['toggle 回显: mcp 停用后调用了 setReport（否则界面不会变）', '未调用'])
+      } else {
+        // ② 把 updater 应用到真形状的 prev 上，看目标行是否被翻成 false，
+        //    而**兄弟行必须原样** —— 一次只改一格。
+        const updater = calls.setReport[0]
+        const next = updater({ at: 'x', total: 2, rows: fakeRows })
+        const xerj = next?.rows?.find((r) => r.name === 'xerj')
+        const other = next?.rows?.find((r) => r.name === 'other')
+        if (xerj?.enabled !== false) {
+          FAIL.push(['toggle 回显: 目标行 enabled 被翻成 false', 'got=' + JSON.stringify(xerj?.enabled)])
+        } else {
+          PASS.push(['toggle 回显: 目标行 enabled 被翻成 false', ''])
+        }
+        if (other?.enabled !== true) {
+          FAIL.push(['toggle 回显: 兄弟行未被改动', 'got=' + JSON.stringify(other?.enabled)])
+        } else {
+          PASS.push(['toggle 回显: 兄弟行未被改动', ''])
+        }
+        // ③ 必须走 toggle 而不是 audit（停用不该触发一次 130~250 秒的联网审计）。
+        if (!bridgeCalls.includes('toggle')) {
+          FAIL.push(['toggle 回显: 走的是 toggle 桥', 'calls=' + bridgeCalls.join(',')])
+        } else {
+          PASS.push(['toggle 回显: 走的是 toggle 桥', ''])
+        }
+      }
+      // ④ 阴性对照：bridge 说 ok:false 时，**不许**把行翻过来（否则界面会说谎）。
+      calls.setReport.length = 0
+      const fakeFail = fake(
+        (fn) => fn, (v) => ({ current: v }),
+        () => {}, () => {}, () => {}, (v) => calls.setReport.push(v),
+        async () => ({ ok: false, error: 'boom' }),
+        async () => {}, async () => {}, fakeMounted,
+      )
+      await fakeFail({ name: 'xerj', kind: 'mcp', enabled: true, entryId: 'mcp-xerj' }, false)
+      if (calls.setReport.length !== 0) {
+        FAIL.push(['toggle 回显阴性: 失败时不得改动行状态', 'setReport 被调用 ' + calls.setReport.length + ' 次'])
+      } else {
+        PASS.push(['toggle 回显阴性: 失败时不得改动行状态', ''])
+      }
+    }
+  }
+}
+
 // 汇总
 // ══════════════════════════════════════════════════════════════════════
 
@@ -2666,6 +2777,7 @@ if (SKIP.length) {
   console.log('\n跳过项（未取证，不算通过也不算失败）:')
   for (const [n, d] of SKIP) console.log('  ~ ' + n + '  ' + d)
 }
+
 if (FAIL.length) {
   console.log('\n失败项:')
   for (const [n, d] of FAIL) console.log('  - ' + n + '  ' + d)
