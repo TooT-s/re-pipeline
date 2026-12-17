@@ -1685,7 +1685,42 @@ export function probeLocal(entry, overrides) {
         const dr = declaredRepoOf(direct.pkg)
         if (dr) out.pkgRepo = dr
         out.missingExe = String(entry.command)
-        out.note = `配置指向的 ${basename(String(entry.command))} 不存在（包布局可能已变），但 ${direct.pkg.name}@${direct.pkg.version} 装着；MCP 现在多半起不来，建议重装该包`
+        // 结论必须能落到**一个可执行的下一步**上，而「建议重装该包」在 2026-12-17
+        // 被实测证伪：`rust-anything` 重装两次（直连 registry 一次、走 npmmirror
+        // 一次，都是 exit 0）之后 `binaries/**` 依然不存在，因为 5.3.1 起改用
+        // `bin/rust-anything.js` 启动器 + `rust-anything-<platform>` 平台子包，
+        // 而那个子包**上游从来没发 Windows 版**：
+        //     registry.npmjs.org/rust-anything-win32-x64  -> Not found
+        //     registry.npmjs.org/rust-anything-linux-x64   -> 200   （阳性对照）
+        //     registry.npmjs.org/rust-anything-darwin-arm64-> 200   （阳性对照）
+        // 所以「重装」对这条是**无解药方**，反复重装只会让人以为是自己装坏了。
+        //
+        // 这里改成按 package.json 自己声明的 optionalDependencies 判定：
+        // 声明了 `<pkg>-<platform>` 却在本机没装 → 是本机缺件（重装或补齐可解）；
+        // 版本里根本没有这个平台子包的痕迹 → 只能换路子（cargo），别叫人重装。
+        // 只用包自己的元数据，不发网络请求 —— 探针是离线路径，结论不能依赖联网，
+        // 否则断网时它会从「上游没发布」退化成「重装试试」。
+        const platSuffix = `${process.platform}-${process.arch}`
+        const subPkgName = `${direct.pkg.name}-${platSuffix}`
+        const declared = direct.pkg?.optionalDependencies || direct.pkg?.dependencies || {}
+        const declaresSubPkg = Object.prototype.hasOwnProperty.call(declared, subPkgName)
+        out.missingExe = String(entry.command)
+        out.missingExePackage = subPkgName
+        out.missingExeDeclared = declaresSubPkg
+        // ⚠ 「声明了」不等于「发布过」。rust-anything@5.3.1 就把
+        // `rust-anything-win32-x64` 写在 optionalDependencies 里，而那个包
+        // 在 registry 上**根本不存在**（同版本的 linux-x64 / darwin-arm64 都是 200）。
+        // 所以清单只能区分「压根没这项」，不能证明「装得上」。离线探针无法
+        // 区分「上游没发」与「本机带了 --omit=optional」，那就如实说出这两种可能，
+        // 并给一个**能自证**的下一步 —— 而不是替用户断言「重装可解」。
+        out.note = declaresSubPkg
+          ? `配置指向的 ${basename(String(entry.command))} 不存在，但 ${direct.pkg.name}@${direct.pkg.version} 装着；` +
+            `它声明了 ${subPkgName} 这个平台子包，而本机没有。两种可能：装的时候带了 --omit=optional（重装不带该参数可解），` +
+            `或上游根本没发布这个平台的包（那重装无效，要用 cargo install ${direct.pkg.name}）；` +
+            `先去 registry 查 ${subPkgName} 是否 404 即可分辨`
+          : `配置指向的 ${basename(String(entry.command))} 不存在，且 ${direct.pkg.name}@${direct.pkg.version} 的清单里` +
+            `**没有** ${subPkgName} 这个平台子包 —— 不是本机装坏，是这个版本没给 ${platSuffix} 出预编译包；` +
+            `重装无效，请改用 cargo install ${direct.pkg.name} 或换平台`
         return applyOverride(out, ov)
       }
     }

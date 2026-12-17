@@ -4484,6 +4484,75 @@ export { apply }
   }
 }
 
+// ── 48. missing-exe 的结论必须能落到一个「能自证」的下一步 ───────────────
+//
+// 2026-12-17 真机缺陷：`rust-anything` 这条报
+//   「配置指向的 rust-anything.exe 不存在（包布局可能已变），…建议重装该包」
+// 而「建议重装」被实测证伪 —— 重装两次（registry.npmjs.org 一次、npmmirror
+// 一次，都 exit 0）后 `binaries/**` 依然不存在。真实原因是 5.3.1 起改用
+// `bin/rust-anything.js` 启动器 + `rust-anything-<platform>` 平台子包，而
+// 那个子包**上游从来没发 Windows 版**：
+//     rust-anything-win32-x64    -> Not found
+//     rust-anything-linux-x64    -> 200      （阳性对照）
+//     rust-anything-darwin-arm64 -> 200      （阳性对照）
+//
+// 更要紧的是第二版修法也不够：只看清单里**声明了** `<pkg>-<platform>` 就断言
+// 「重装可解」—— 而 rust-anything 恰好声明了却没发布，于是同一个错答案被
+// 换了个说法再讲一遍。离线的探针分不清「上游没发」和「本机带了 --omit=optional」，
+// 所以它必须**说出两种可能**并给一个能分辨的动作，而不是替用户下结论。
+{
+  const { probeLocal } = await import('../plugins/dsh-auto-update/lib/probe.js')
+  // 用一个不存在的 exe 路径命中 missing-exe 分支，包用本机真装着的那个。
+  const fakeCmd = `${process.env.APPDATA}\\npm\\node_modules\\rust-anything\\binaries\\win32-x64\\rust-anything.exe`
+  const got = probeLocal({ name: 'rust-anything', kind: 'mcp', command: fakeCmd }, {})
+
+  ok('missing-exe: 仍能读出包版本（不因 exe 缺失退化成 unknown）',
+    got.local === '5.3.1', 'got=' + JSON.stringify(got.local))
+  ok('missing-exe: 打出平台子包名',
+    got.missingExePackage === `rust-anything-${process.platform}-${process.arch}`,
+    'got=' + JSON.stringify(got.missingExePackage))
+  ok('missing-exe: 记录清单是否声明了该子包（boolean，不是 undefined）',
+    got.missingExeDeclared === true, 'got=' + JSON.stringify(got.missingExeDeclared))
+
+  // 核心：结论不许再出现「包布局可能已变」这种既非事实也不可执行的措辞。
+  ok('missing-exe: 不再说「包布局可能已变」（那是猜测，不是判据）',
+    !/包布局可能已变/.test(String(got.note)), String(got.note).slice(0, 120))
+  // 声明了子包时，必须把「上游可能没发布」这条路说出来，并给出可分辨的动作。
+  ok('missing-exe: 声明了子包时同时给出「可能没发布」这条路',
+    /没发布|重装无效/.test(String(got.note)), String(got.note).slice(0, 200))
+  ok('missing-exe: 给出可自证的分辨动作（去 registry 查）',
+    /registry/.test(String(got.note)), String(got.note).slice(0, 200))
+  // 阴性对照：清单里**没有**这个平台子包时，必须直接判死「重装无效」，
+  // 不许留「两种可能」这种模糊话 —— 那会把一个确定的结论降级成不确定。
+  //
+  // 第一版这里只 assert 了一个自己构造对象的 hasOwnProperty，**根本没走被测
+  // 代码** —— 那是一条恒真的空断言（把 probe.js 整个删掉它也绿）。改法是造一个
+  // 真的假包目录（package.json 里只声明别的平台），让 probeLocal 走真路径。
+  {
+    const osMod = await import('node:os')
+    const fsMod = await import('node:fs')
+    const pathMod = await import('node:path')
+    const tmpRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'missing-exe-'))
+    const pkgName = 'only-linux-pkg'
+    const pkgDir = pathMod.join(tmpRoot, 'node_modules', pkgName)
+    fsMod.mkdirSync(pathMod.join(pkgDir, 'bin'), { recursive: true })
+    fsMod.writeFileSync(pathMod.join(pkgDir, 'package.json'), JSON.stringify({
+      name: pkgName,
+      version: '9.9.9',
+      // 只声明另一个平台的子包 —— 本平台那个"从来没发布"
+      optionalDependencies: { [`${pkgName}-linux-x64`]: '9.9.9' },
+    }))
+    const absentCmd = pathMod.join(pkgDir, 'bin', 'nope-9.9.9.exe')
+    const neg = probeLocal({ name: pkgName, kind: 'mcp', command: absentCmd }, {})
+    ok('missing-exe 阴性: 清单无本平台子包时 missingExeDeclared === false',
+      neg.missingExeDeclared === false, 'got=' + JSON.stringify(neg.missingExeDeclared))
+    ok('missing-exe 阴性: 该情形必须直接说「重装无效」',
+      /重装无效/.test(String(neg.note)) && !/--omit=optional/.test(String(neg.note)),
+      String(neg.note).slice(0, 200))
+    try { fsMod.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+  }
+}
+
 if (fails.length) {
   console.log(`GATE FAIL  pass=${pass} fail=${fails.length}`)
   for (const f of fails) console.log('  - ' + f)
