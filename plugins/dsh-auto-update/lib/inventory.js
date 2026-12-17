@@ -647,16 +647,199 @@ export function collectPlugins() {
   return out
 }
 
+/**
+ * `uv tool install` 装的**独立 CLI**（窄采集，2026-12-18）。
+ *
+ * ## 为什么需要它
+ *
+ * 审计原来只盘点「配置里登记过的 MCP + skill + 插件」三类。`uv tool install`
+ * 装出来的命令行工具若**没有**被任何 MCP 配置引用，就完全不在盘点范围内 ——
+ * 用户永远看不到它可更新。实测（2026-12-18）：
+ *   cad v0.11.25 本地、PyPI 已 0.11.30 —— 落后 5 个版本，审计里一行都没有。
+ *   同一批未被盘点的还有 browser-act-cli、skillspector。
+ *
+ * ## 真相来源必须是 uv-receipt.toml，不是 dist-info
+ *
+ * 每个工具目录下的 `uv-receipt.toml` 是 uv 自己写的安装收据，含两件关键事实：
+ *   requirements[0].name          → **真包名**（可能与目录名、CLI 名都不同）
+ *   requirements[0].path          → 有它说明是从**本地 wheel/目录**装的，
+ *                                   这种没有 PyPI 上游可比，不该报「可更新」
+ *   entrypoints[].install-path    → 实际可执行文件路径（probe 认这个形态）
+ *
+ * **不能拿 site-packages 里第一个 dist-info 当主包**：实测 `browser-act-cli`
+ * 的依赖排在前面（PyMonCtl、PyWinBox…），而 `skillspector` 的 direct_url.json
+ * 指向本地 wheel。靠「第一个」会把依赖当主包，进而把更新指向错误的包。
+ *
+ * ## 与 MCP 行如何共存
+ *
+ * 同一个包常常既是 MCP（配置里引用了 `uv/tools/<n>/Scripts/x.exe`）又是独立
+ * CLI。这里**只产出「没有任何 MCP 行引用的」那些**，由 collectUvTools 自己过滤，
+ * 避免同一个包在面板上出现两行、且两行结论可能不一致。
+ *
+ * @returns {Array<object>} 形状与 mergeMcp 的行一致，多带 `uvTool` 标记。
+ */
+export function collectUvTools(alreadyReferenced = new Set()) {
+  const root = uvToolsRoot()
+  const out = []
+  if (!root) return out
+  let entries = []
+  try { entries = readdirSync(root, { withFileTypes: true }) } catch { return out }
+  for (const ent of entries) {
+    if (!ent.isDirectory()) continue
+    const dirName = ent.name
+    const toolDir = join(root, dirName)
+    const receipt = read(join(toolDir, 'uv-receipt.toml'))
+    if (!receipt) continue   // 没有收据 = 不是 uv tool 装的（或残骸），不猜
+
+    // 收据里的 require：`{ name = "x" }` 或 `{ name = "x", path = "..." }`。
+    // 只解析这一行，不引 TOML 库（本插件零依赖）。
+    const reqLine = /requirements\s*=\s*\[([^\]]*)\]/.exec(receipt)?.[1] || ''
+    const reqName = /name\s*=\s*"([^"]+)"/.exec(reqLine)?.[1] || null
+    const reqPath = /path\s*=\s*"([^"]+)"/.exec(reqLine)?.[1] || null
+    if (!reqName) continue
+
+    // CLI 名（entrypoints[].name）与安装路径 —— probe 要靠路径认出 uv/tools 形态。
+    const epAll = [...receipt.matchAll(/entrypoints\s*=\s*\[([\s\S]*?)\]\s*(?:\n|$)/g)]
+      .map((m) => m[1]).join('\n')
+    const epName = /name\s*=\s*"([^"]+)"/.exec(epAll)?.[1] || dirName
+    const epInstall = /install-path\s*=\s*"([^"]+)"/.exec(epAll)?.[1] || null
+
+    // 已经被某个 MCP 行引用的，跳过（那个 MCP 行会负责判它的更新）。
+    if (alreadyReferenced.has(dirName) || alreadyReferenced.has(reqName)) continue
+
+    // 版本：dist-info 目录名是权威（uv 装的包必有），且必须**精确匹配包名**，
+    // 不能拿依赖的 dist-info 顶替。
+    let version = null
+    const site = join(toolDir, 'Lib', 'site-packages')
+    try {
+      // PEP 503 归一：包名与 dist-info 目录名里的 `-` `_` `.` 视为同一个字符，
+      // 但**只归一包名那一段**，不把分隔符也吃掉。
+      //
+      // 第一版写成「把整个 dist-info 目录名里的 - 换成 _ 再比 want_」——
+      // 而 `cad-0.11.30.dist-info` 被换成 `cad_0.11.30.dist-info`，与 `cad_`
+      // 前缀不符，于是**每个工具的 version 都是 null**。这种「归一化把分隔符
+      // 一起归一掉」的写法会让判据静默失效，实测就是这样发现它的。
+      const norm = (s) => String(s).toLowerCase().replace(/[-_.]+/g, '-')
+      const want = norm(reqName)
+      const hit = readdirSync(site)
+        .filter((d) => d.endsWith('.dist-info'))
+        .find((d) => {
+          const stem = d.slice(0, -'.dist-info'.length)
+          // 名字段 = 最后一个 `-<version>` 之前的部分。
+          const namePart = stem.replace(/-[^-]*$/, '')
+          return norm(namePart) === want
+        })
+      if (hit) version = /-([^-]+)\.dist-info$/.exec(hit)?.[1] || null
+    } catch { /* site-packages 不在就留 null */ }
+
+    // 每个工具目录对应的「显示名」：优先 CLI 名（用户认的是它）。
+    out.push({
+      name: epName,
+      kind: 'mcp',                     // 复用 mcp 的判据链（它已支持 uv-tool 形态）
+      managed: 'uv-tool',
+      source: `uv-tool:${dirName}`,
+      transport: 'stdio',
+      // command 必须是**可执行文件路径**：probe 的 uvToolOf 靠 `uv/tools/<n>/` 认形态。
+      command: epInstall || null,
+      args: [], url: null, enabled: true, entryId: null,
+      // ★ upstream 必须显式给，不能让 judge 自己猜。
+      //
+      // 第一版没给，结果 4 条全判成 `local-only`：judge 的 mcp 分支只在
+      // `upstream.eco` 是 npm/pypi 时才走版本比对，没有坐标就直接落 local-only ——
+      // 于是「采集到了但永远不会告诉你可更新」，等于白采。
+      //
+      // 从本地 wheel/目录装的那种**没有 PyPI 上游**（实测 skillspector 的
+      // direct_url 指向本地 .whl）：给它 pypi 坐标会去查一个不存在的包，
+      // 所以那种显式不给坐标，让它老老实实留在 local-only。
+      ...(reqPath ? {} : { upstream: `pypi:${reqName}` }),
+      uvTool: { dir: dirName, packageName: reqName, localPath: reqPath, cliName: epName },
+      version: version,
+      description: null,
+      aboutSource: 'uv-tool',
+      toolCount: null,
+      // 从本地 wheel/path 装的**没有 PyPI 上游**：必须显式标出来，否则会被
+      // 拿包名去查 PyPI，查不到就报 unknown —— 而真相是「它本来就不在 PyPI」。
+      //
+      // ⚠ 这里**不**给 `classification`。第一版塞了 `self-developed`，结果撞上
+      // 另一条更细的不变量：「self-developed 必须指向本仓库 ops/*.py」——
+      // 那个词的语义是「我们自己写的脚本」，而一个从本地 wheel 装的三方工具
+      // 不是自研。词表里目前没有「本地安装」这一档，硬套近义词等于污染标签，
+      // 所以只留 `localOnlyInstall` 这个**事实字段**，让 judge 据此报 local-only。
+      // 审计的「每条 MCP 都必须可归因」不变量对这条因此需要放宽成
+      // 「有上游 / 有归类 / 是本地安装」三者之一（见 gate_version_readers）。
+      ...(reqPath
+        ? {
+            localOnlyInstall: true,
+            installPath: reqPath,
+          }
+        : {}),
+    })
+  }
+  return out
+}
+
+/**
+ * uv 的 tool 根目录。
+ *
+ * Windows 是 `%APPDATA%\uv\tools`，类 Unix 是 `~/.local/share/uv/tools`。
+ * 只读环境变量、不做探测：拿不到就是没有，不猜路径。
+ */
+function uvToolsRoot() {
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA
+    return appData ? join(appData, 'uv', 'tools') : null
+  }
+  const xdg = process.env.XDG_DATA_HOME
+  if (xdg) return join(xdg, 'uv', 'tools')
+  const home = process.env.HOME
+  return home ? join(home, '.local', 'share', 'uv', 'tools') : null
+}
+
 export function inventory() {
   const native = collectNativeMcp()
   const panel = collectPanelMcp()
   const mcp = mergeMcp(native, panel)
   const skills = collectSkills()
   const plugins = collectPlugins()
+
+  // 窄采集：`uv tool install` 装的独立 CLI。
+  //
+  // 先算出「已被 MCP 行引用」的工具名集合，再只补没人管的那些 —— 同一个包
+  // 既是 MCP 又是 CLI 时，交给 MCP 行判（它知道真实调用参数），不重复列两行。
+  //
+  // ★ 判「同一个工具」不能只比字符串。实测（2026-12-18）两种路径形态指向
+  //   同一个东西，而它们**长得完全不同**：
+  //     MCP 配置里写的是 shim：  C:/Users/20484/.local/bin/pyghidra-mcp.exe
+  //     uv 工具真实布局在：      %APPDATA%/uv/tools/pyghidra-mcp/Scripts/...
+  //   只按 `uv/tools/<n>/` 匹配会让 pyghidra-mcp 与 wireshark-mcp 各出现两行
+  //   （一行 panel、一行 uv-tool），而且是两个可能给出不同结论的行。
+  //   所以按**basename**（去掉 .exe）归一：shim 名与 CLI 名本来就该一致。
+  const referenced = new Set()
+  const baseName = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop()
+    .replace(/\.(exe|cmd|bat|sh)$/i, '').toLowerCase()
+  for (const r of mcp) {
+    const cmd = String(r.command || '')
+    // ① uv 真实布局：`uv/tools/<name>/`
+    const m = /[\\/]uv[\\/]tools[\\/]([^\\/]+)[\\/]/i.exec(cmd)
+    if (m) referenced.add(m[1].toLowerCase())
+    // ② shim 路径：按可执行文件基本名。（`pyghidra-mcp.exe` → `pyghidra-mcp`）
+    const b = baseName(cmd)
+    if (b) referenced.add(b)
+  }
+  let uvTools = []
+  try { uvTools = collectUvTools(referenced) } catch { uvTools = [] }
+
   return {
     at: new Date().toISOString(), profile: PROFILE, profileDir: PROFILE_DIR,
-    counts: { mcp: mcp.length, nativeMcp: native.length, panelMcp: panel.length, skills: skills.length, plugins: plugins.length },
-    mcp, skills, plugins,
+    counts: {
+      mcp: mcp.length, nativeMcp: native.length, panelMcp: panel.length,
+      skills: skills.length, plugins: plugins.length, uvTools: uvTools.length,
+    },
+    // uv tool 行并进 mcp 数组：它们走的是同一条判定链（kind:'mcp' + uv-tool 形态
+    // 已被 probe/judge 支持），分开放反而要在 update 侧再写一遍分支。
+    // `managed:'uv-tool'` 是区分它们的标记。
+    mcp: [...mcp, ...uvTools],
+    skills, plugins,
   }
 }
 

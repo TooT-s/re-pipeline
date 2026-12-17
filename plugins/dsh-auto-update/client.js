@@ -566,6 +566,10 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = useState(null)
       const [report, setReport] = useState(null)
       const [busy, setBusy] = useState(null)
+      // 「停止」按钮的本地态：点了之后到 job 真正停下之间为 true。
+      // 它只影响按钮文案/禁用，**不是**判断「是否还在跑」的依据 ——
+      // 那个只能用 Host 的 job.running。
+      const [cancelling, setCancelling] = useState(false)
       const [error, setError] = useState(null)
       const [notice, setNotice] = useState(null)
       const [filter, setFilter] = useState('actionable')
@@ -839,6 +843,27 @@ window.__ModuleLoader__.load({
         else await refreshStatus()
       }, [refreshStatus, runAudit])
 
+      /**
+       * 请求中止当前这一轮审计。
+       *
+       * 语义必须如实：这次调用只**发出请求**，不代表已经停了 —— Host 侧的
+       * 中止是协作式的，在下一行开始前才生效，已发出的那几行要收尾。
+       * 所以这里只置 `cancelling` 并写一句「已请求」，真实状态继续靠
+       * 状态轮询（`job.running` 变 false）去发现。
+       */
+      const runCancel = useCallback(async () => {
+        setCancelling(true); setError(null); setNotice(null)
+        const r = await callBridge('cancel', { what: 'audit' })
+        if (!mounted.current) return
+        if (!r.ok) { setCancelling(false); setError(r.error); return }
+        setNotice(r.accepted
+          ? '已请求中止：正在跑的那几行会收尾，其余不再开始。列表会在它真正停下后刷新。'
+          : (r.reason || '当前没有正在跑的审计。'))
+        // 不在这里 setCancelling(false)：让它一直显示「停止中…」直到状态轮询
+        // 看到 job.running === false，再由下面的 effect 复位。
+        if (!r.accepted) setCancelling(false)
+      }, [])
+
       /** 卸载一格（skill 是改名归档，不是真删）。 */
       const runRemove = useCallback(async (row) => {
         setBusy('remove:' + row.name); setError(null); setNotice(null)
@@ -1087,6 +1112,53 @@ window.__ModuleLoader__.load({
         return order.filter((k) => map.has(k)).map((k) => [k, map.get(k)])
       }, [shown])
 
+      /**
+       * 把同一上游仓库的多个 skill 合成一组（2026-12-18 用户要求）。
+       *
+       * 实测本机 219 条有上游的 skill 只分布在 35 个仓库里，其中 9 个是集合仓库：
+       *   elementalsouls/claude-bughunter  68 个
+       *   Dark-Night0/Claude-Red           51 个
+       *   ajtazer/heckit                   25 个
+       *   obra/superpowers                 15 个
+       *   earthtojake/text-to-cad           9 个  ← cad / implicits / fea / pcb / render …
+       * 它们**是一体的**：同一个仓库下的一组 skill，各自单改一个没有意义，
+       * 面板上分散成 68 行反而看不出「这一整包落后了」。
+       *
+       * 归并键用**归一后的仓库坐标**，不是名字前缀 —— 名字不可靠
+       * （claude-bughunter 里有 `hunt-*`、`offensive-*`、`meme-coin-audit` 混在一起）。
+       * 只有「同上游 ≥2 个」才分组：单个的保持原样，不制造无意义的一行。
+       */
+      const skillGroups = useMemo(() => {
+        const keyOf = (r) => {
+          const raw = String(r.upstream || (r.repo ? `github:${r.repo}` : '') || '')
+          const m = /^(?:github:)?\s*([\w.-]+\/[\w.-]+)$/i.exec(raw.trim())
+          return m ? m[1].toLowerCase() : null
+        }
+        const byRepo = new Map()
+        for (const r of shown) {
+          if (r.kind !== 'skill') continue
+          const k = keyOf(r)
+          if (!k) continue
+          if (!byRepo.has(k)) byRepo.set(k, [])
+          byRepo.get(k).push(r)
+        }
+        // 只保留真正成组的（≥2）
+        const out = new Map()
+        for (const [k, list] of byRepo) if (list.length >= 2) out.set(k, list)
+        return out
+      }, [shown])
+
+      /** 折起来的组（默认全展开：用户第一次看到的是明细，不是 9 个黑盒）。 */
+      const [collapsedGroups, setCollapsedGroups] = useState(() => new Set())
+      const toggleGroup = useCallback((repo) => {
+        setCollapsedGroups((prev) => {
+          const next = new Set(prev)
+          if (next.has(repo)) next.delete(repo)
+          else next.add(repo)
+          return next
+        })
+      }, [])
+
       // ── 渲染 ──
       // 审计是否在跑，以 Host 的作业状态为准；本地 busy 只在它还没回来时兜底
       // （点了按钮、请求已发出、但 Host 快照还没刷新到这轮 —— 这个窗口很短）。
@@ -1144,6 +1216,21 @@ window.__ModuleLoader__.load({
               onClick: () => void runAudit(true),
               title: '忽略缓存，重新查询所有上游（会消耗 GitHub 配额）',
             }, '强制'),
+            // 停止当前审计（2026-12-18 用户要求：「停止功能包含的不止是停止更新
+            // 还有检查」）。一轮全量审计实测 5–13 分钟，原来**没有任何中止路径**。
+            //
+            // 只在真的在跑时出现，且点了之后不假装已停 —— 中止是协作式的：
+            // Host 在下一行开始前才可能停下，已发出的那几行要收尾（各有 90 秒
+            // 硬超时）。所以这里只把 notice 写成「已请求」，按钮变成「停止中…」并
+            // 保持禁用，真实状态继续靠那 1.5 秒一次的状态轮询去发现。
+            jobRunning
+              ? h('button', {
+                  style: css.btnWarn,
+                  disabled: cancelling,
+                  onClick: () => void runCancel(),
+                  title: '请求中止这一轮审计。正在跑的那几行会收尾，其余不再开始',
+                }, cancelling ? '停止中…' : '停止')
+              : null,
           ),
           h('div', { style: css.sub }, headParts.join(' · ')),
           // 自动更新开关：这一块以前完全缺失，所以「自动更新」在内核里通、在界面上
@@ -1299,7 +1386,63 @@ window.__ModuleLoader__.load({
                     h('span', null, KIND_LABEL[kind] || kind),
                     h('span', { style: css.pill }, String(list.length)),
                   ),
-                  list.map((row) => renderRow(row)),
+                  // skill 组内再按上游仓库折叠：同一仓库的那一堆是一体的，
+                  // 分散成几十行会淹没「整包落后」这个真正该看到的结论。
+                  // 非 skill、或该上游只有一个成员的，原样平铺。
+                  (() => {
+                    if (kind !== 'skill') return list.map((row) => renderRow(row))
+                    const emitted = new Set()
+                    const nodes = []
+                    for (const row of list) {
+                      const repo = (() => {
+                        const raw = String(row.upstream || (row.repo ? `github:${row.repo}` : '') || '')
+                        const m = /^(?:github:)?\s*([\w.-]+\/[\w.-]+)$/i.exec(raw.trim())
+                        return m ? m[1].toLowerCase() : null
+                      })()
+                      const grp = repo ? skillGroups.get(repo) : null
+                      if (!grp) { nodes.push(renderRow(row)); continue }
+                      if (emitted.has(repo)) continue
+                      emitted.add(repo)
+                      const collapsed = collapsedGroups.has(repo)
+                      const outdatedN = grp.filter((x) => x.state === 'outdated').length
+                      const canUpd = grp.filter(canAutoOf)
+                      nodes.push(h('div', { key: 'grp:' + repo, style: { marginBottom: 6 } },
+                        h('div', {
+                          style: {
+                            display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
+                            padding: '4px 6px', borderRadius: 4,
+                            background: 'var(--dsw-alias-bg-secondary, rgba(127,127,127,0.10))',
+                          },
+                          onClick: () => toggleGroup(repo),
+                          title: collapsed ? '展开这一组的明细' : '收起这一组',
+                        },
+                          h('span', { style: { opacity: 0.7 } }, collapsed ? '▸' : '▾'),
+                          h('span', { style: { fontWeight: 600 } }, grp[0].repo || repo),
+                          h('span', { style: css.pill }, `${grp.length} 个`),
+                          outdatedN ? h('span', { style: css.pill }, `${outdatedN} 可更新`) : null,
+                          // 整组更新：一次把组内**能代跑的**都交给 apply。
+                          // bridge 的 names[] 本就支持批量，且人工触发不受
+                          // autoApplyMax 限制（那个上限只约束定时任务）。
+                          // 注意 busy 判断只能用组件级的 `busy`：`isBusy` 是
+                          // renderRow 内部按行算的局部量，这里取不到。
+                          canUpd.length
+                            ? h('button', {
+                                style: { ...css.btn, marginLeft: 'auto' },
+                                disabled: busy !== null,
+                                onClick: (e) => {
+                                  e.stopPropagation()
+                                  void runApply(canUpd.map((x) => x.name))
+                                },
+                                title: `把这一组里可代跑的 ${canUpd.length} 个一次更新`,
+                              }, `更新整组 ${canUpd.length}`)
+                            : null,
+                        ),
+                        collapsed ? null : h('div', { style: { paddingLeft: 12 } },
+                          grp.map((r) => renderRow(r))),
+                      ))
+                    }
+                    return nodes
+                  })(),
                 )),
         ),
       )

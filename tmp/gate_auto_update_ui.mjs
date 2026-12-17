@@ -154,6 +154,9 @@ const makeFakeDeps = () => {
     remove: async (opts) => { seen.remove.push(opts); return { ok: true, via: 'fake' } },
     findSource: async (opts) => { seen.findSource.push(opts); return { verdict: 'found', repo: 'o/r' } },
     recordSource: async (opts) => { seen.recordSource.push(opts); return { written: true, name: opts.name, reason: 'fake', servers: 1 } },
+    // 中止审计（2026-12-18）。默认假实现返回「请求已发出」，
+    // 具体语义由下面 cancel 那一节逐条判。
+    cancel: async (opts) => { seen.cancel = (seen.cancel || []); seen.cancel.push(opts); return { ok: true, aborted: true, already: false, reason: '已请求中止（fake）' } },
     readConfig: async () => { seen.readConfig = (seen.readConfig || 0) + 1; return { source: 'configEditor', entryId: 'auto-update', config: { autoApply: false, noteOnly: true, intervalMinutes: 360, autoApplyMax: 3, autoApplyKinds: ['skill'] } } },
     writeConfig: async (patch) => { seen.writeConfig = (seen.writeConfig || 0) + 1; seen.writePatch = patch; return { ok: true, source: 'configEditor', wrote: patch, derived: {}, config: { autoApply: patch.autoApply === true, noteOnly: patch.autoApply === true ? false : true, intervalMinutes: 360, autoApplyMax: 3, autoApplyKinds: ['skill'] } } },
     trustedHosts: [],
@@ -165,7 +168,7 @@ const makeFakeDeps = () => {
 const routes = makeBridgeRoutes(makeFakeDeps())
 const byName = new Map(routes.map((r) => [r.path.split('/').pop(), r]))
 
-eq('bridge: 九个端点齐备', routes.length, 9)
+eq('bridge: 十个端点齐备', routes.length, 10)
 for (const name of ['status', 'audit', 'apply', 'toggle', 'remove', 'find-source', 'record-source', 'config', 'set-config']) {
   check(`bridge: 有 ${name}`, byName.has(name), `实际=${[...byName.keys()].join(',')}`)
 }
@@ -2765,6 +2768,55 @@ section('审计行的来源必须直接可见')
         PASS.push(['toggle 回显阴性: 失败时不得改动行状态', ''])
       }
     }
+  }
+}
+
+// ── 停止：审计与升级都要能停，且不许谎报「已停止」 ────────────────────────
+//
+// 2026-12-18 用户原话：「停止功能包含的不止是停止更新还有检查功能」。
+// 在此之前**没有任何中止路径**：一轮全量审计实测 5–13 分钟，点错了只能等。
+//
+// 这一节的判据核心是**措辞诚实**：协作式中止只能保证「请求已发出」，
+// 已发出的那几行要收尾。如果 bridge 直接回「已停止」，面板会立刻变回
+// 「立即检查」，而进程其实还在跑 —— 那正是本项目反复出现的那类假 ok。
+{
+  const cancelRoute = byName.get('cancel')
+  check('cancel: 端点存在', Boolean(cancelRoute))
+  if (cancelRoute) {
+    // handler 是 HTTP 形状 `(req, res)`，必须用 fakeReqRes 造一对假的，
+    // 不能直接传 body —— 那会撞上 writeJson 里的 res.setHeader 崩掉。
+    const callCancel = async (payload) => {
+      const { req, res, out } = fakeReqRes({ body: JSON.stringify(payload ?? {}) })
+      await cancelRoute.handler(req, res)
+      return out.payload
+    }
+    // ① 正常调用：必须返回 accepted（而不只是 ok）
+    const r1 = await callCancel({ what: 'audit' })
+    eq('cancel: what=audit 返回 accepted=true', r1?.accepted, true)
+    // ② ★ 不许出现「已停止」这种结论字段 —— 只有 accepted。
+    //    判据是「有没有 stopped 字段」，不是措辞：措辞会改，字段是硬的。
+    check('cancel 诚实性: 不许返回 stopped 字段（那只可能是假的）',
+      !('stopped' in (r1 || {})), JSON.stringify(r1))
+    // ③ 未知键被拒（与其他端点的 strict 校验一致）
+    const r2 = await callCancel({ bogusKey: 1 })
+    eq('cancel: 未知键被拒', r2?.ok, false)
+    check('cancel: 未知键的报错可读', /unknown field/i.test(String(r2?.error)), String(r2?.error))
+    // ④ 不支持的 what 必须明确拒绝，而不是静默当成 audit
+    const r3 = await callCancel({ what: 'apply' })
+    eq('cancel: what=apply 被拒（未实现就别假装）', r3?.ok, false)
+    check('cancel: 拒绝理由点名只支持 audit', /audit/.test(String(r3?.error)), String(r3?.error))
+  }
+
+  // ⑤ 前端：按钮只在真正在跑时出现，且点完不许自称已停。
+  {
+    const cs = readFileSync(join(PLUGIN, 'client.js'), 'utf8')
+    check('cancel: 前端有停止按钮调用 cancel 桥',
+      /callBridge\('cancel'/.test(cs), '')
+    check('cancel: 停止按钮只在 jobRunning 时渲染',
+      /jobRunning\s*\n?\s*\?\s*h\('button'/.test(cs) || /jobRunning\s*\?\s*h\('button'/.test(cs), '')
+    // 措辞：必须是「已请求」，不许是「已停止」。
+    check('cancel 诚实性: 前端文案是「已请求中止」而不是「已停止」',
+      /已请求中止/.test(cs) && !/已停止审计/.test(cs), '')
   }
 }
 

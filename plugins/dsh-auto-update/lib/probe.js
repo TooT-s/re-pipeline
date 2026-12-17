@@ -1196,6 +1196,20 @@ export function unwrapShell(command, args) {
 export function probeLocal(entry, overrides) {
   const ov = overrides?.[entry.name] || null
   const out = { local: null, via: 'none', upstream: null, note: null, channel: null }
+  // 采集器（如 uv-tool）在行上直接声明的人工归类必须带上。
+  //
+  // 审计有一条硬不变量：**每条 MCP 都必须可归因**（有上游坐标，或有人工归类）。
+  // 本地 wheel 装的工具天然没有上游，采集器会在 entry 上给 `classification`
+  // 把它标成「本机自有」——但 probeLocal 原来只从 `applyOverride`（upstreams.json）
+  // 取 classification，entry 上的会被直接丢掉，于是那条在审计里成了孤儿
+  // （2026-12-18 实测：skillspector 让 version-readers 的 116/117 变红）。
+  //
+  // 只在没有 upstream 时才带上：有上游的条目不需要归类来补，而带着它会让
+  // `judge` 的「probe.classification && !upstream」分支误判方向。
+  if (entry?.classification && !out.upstream) {
+    out.classification = String(entry.classification)
+    if (entry.classificationWhy) out.note = String(entry.classificationWhy)
+  }
 
   if (entry.kind === 'mcp') {
     // 0) `cmd /c node X.js ...` —— 先拆壳。

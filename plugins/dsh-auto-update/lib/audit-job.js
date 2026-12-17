@@ -35,6 +35,13 @@
 export function createAuditJob(runFn) {
   /** 当前正在跑的 Promise；null 表示空闲。 */
   let inflight = null
+  /**
+   * 本轮的中止器。每次 run 新建一个，abort() 时触发。
+   *
+   * 协作式：`runFn` 拿到它的 `signal`，在每行之间检查一次。已经发出的那行
+   * 会自然跑完（行内有 90 秒硬超时），所以 abort 之后最多再等一行的时间。
+   */
+  let controller = null
   let state = {
     running: false,
     startedAt: null,
@@ -45,6 +52,7 @@ export function createAuditJob(runFn) {
     type: 'all',
     error: null,
     joinedCount: 0,
+    aborted: false,
   }
 
   /**
@@ -64,6 +72,9 @@ export function createAuditJob(runFn) {
     // 而不是只会写「检查中」三个字。
     elapsedMs: state.startedAt ? Date.now() - state.startedAt : 0,
     joinedCount: state.joinedCount,
+    // 面板据此决定「停止」按钮该不该出现、以及点了之后怎么措辞。
+    aborted: state.aborted === true,
+    cancellable: state.running === true && state.aborted !== true,
   })
 
   /**
@@ -108,18 +119,23 @@ export function createAuditJob(runFn) {
       type: String(opts.type || 'all'),
       error: null,
       joinedCount: 0,
+      aborted: false,
     }
+    controller = typeof AbortController === 'function' ? new AbortController() : null
     let lastResult = null
 
     inflight = (async () => {
       try {
-        lastResult = await runFn(opts, (done, total) => {
-          // 进度只影响展示，绝不能因为回调本身出错而弄坏审计。
-          try {
-            state.done = Number(done) || 0
-            state.total = Number(total) || 0
-          } catch { /* 忽略 */ }
-        })
+        lastResult = await runFn(
+          { ...opts, ...(controller ? { signal: controller.signal } : {}) },
+          (done, total) => {
+            // 进度只影响展示，绝不能因为回调本身出错而弄坏审计。
+            try {
+              state.done = Number(done) || 0
+              state.total = Number(total) || 0
+            } catch { /* 忽略 */ }
+          },
+        )
         return lastResult
       } catch (error) {
         state.error = String(error?.message ?? error)
@@ -128,6 +144,7 @@ export function createAuditJob(runFn) {
         state.running = false
         state.finishedAt = Date.now()
         inflight = null
+        controller = null
       }
     })()
 
@@ -141,5 +158,29 @@ export function createAuditJob(runFn) {
     }
   }
 
-  return { run, snapshot }
+  /**
+   * 请求中止当前这一轮审计。
+   *
+   * 语义是**协作式**：置 `state.aborted` 并 abort 那个 controller，`runFn` 在
+   * 下一行开始前看到它就停下。已发出的那几行会跑完（各带 90 秒硬超时），
+   * 因此 `snapshot().running` 不会立刻变 false —— 调用方不该假装它停了。
+   *
+   * 返回值如实说明「有没有一轮在跑」：
+   *   `{ok:true, aborted:true}`  真的发出了中止请求
+   *   `{ok:false, ...}`          当前没有在跑的审计，什么都没做
+   * 不返回「已停止」—— 那是假的，停没停要看 running 何时变 false。
+   */
+  const abort = () => {
+    if (inflight === null || state.running !== true) {
+      return { ok: false, aborted: false, reason: '当前没有正在跑的审计' }
+    }
+    if (state.aborted === true) {
+      return { ok: true, aborted: true, already: true, reason: '中止请求已发出，等已发出的那几行收尾' }
+    }
+    state.aborted = true
+    try { controller?.abort() } catch { /* abort 失败不该让调用方崩 */ }
+    return { ok: true, aborted: true, already: false, reason: '已请求中止：正在跑的那几行会收尾，其余不再开始' }
+  }
+
+  return { run, snapshot, abort }
 }

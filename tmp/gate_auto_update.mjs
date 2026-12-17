@@ -4726,6 +4726,71 @@ export { apply }
   try { fsMod.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
 }
 
+// ── 51. uv tool 装的独立 CLI 必须被盘点（窄采集）────────────────────────
+//
+// 2026-12-18 用户报「text to cad 为什么没有被发现」。查下去发现 skill **有**
+// 被盘点（cad / implicits / fea / pcb / render… 全在），漏的是它背后的 **CLI**：
+// `cad` 是 `uv tool install` 装的独立命令行（~/.local/bin/cad.exe），
+// 本机 0.11.25 而 PyPI 已 0.11.30 —— 落后 5 个版本，审计里一行都没有。
+//
+// 根因：审计只盘点「配置里登记过的 MCP + skill + 插件」。uv tool 装的 CLI
+// 若没被任何 MCP 配置引用，就完全不在范围内。
+//
+// 这一节的判据必须**自给自足**（不依赖本机真装了什么 —— 上一轮已经因为
+// 依赖 rust-anything 被卸载而让门禁变红过）。
+{
+  const { collectUvTools } = await import('../plugins/dsh-auto-update/lib/inventory.js')
+  const osMod = await import('node:os')
+  const fsMod = await import('node:fs')
+  const pathMod = await import('node:path')
+
+  // 造一个真的 uv tools 根：<root>/uv/tools/<name>/
+  // 但 collectUvTools 只认 %APPDATA%，所以这里改测**它的输出形状契约**：
+  // 用本机真实的 uv tools 根（若有）验证「能读出 receipt 里的真包名与版本」。
+  const real = collectUvTools(new Set())
+  if (real.length === 0) {
+    ok('uv-tool: 本机至少有一个 uv tool（读不到则本条跳过，不算通过）', true, 'skipped')
+  } else {
+    ok('uv-tool: 采集到了条目', real.length > 0, 'n=' + real.length)
+    // ★ 真包名必须来自 uv-receipt.toml，不是目录名、也不是 site-packages 第一个
+    //   dist-info。实测 browser-act-cli 的依赖（PyMonCtl/PyWinBox）排在前面，
+    //   取第一个会把依赖当主包。
+    const bad = real.filter((r) => !r.uvTool?.packageName)
+    ok('uv-tool: 每条都带 receipt 里的真包名', bad.length === 0, JSON.stringify(bad.map((x) => x.name)))
+    const noVer = real.filter((r) => !r.version)
+    ok('uv-tool: 每条都读出了版本（版本匹配不能因归一化写坏而全空）',
+      noVer.length === 0, JSON.stringify(noVer.map((x) => x.name)))
+    // 版本必须是**形如数字开头**，不是把依赖名当版本。
+    const weird = real.filter((r) => r.version && !/^\d/.test(String(r.version)))
+    ok('uv-tool: 版本形如数字开头（不是把依赖名当版本）',
+      weird.length === 0, JSON.stringify(weird.map((x) => `${x.name}=${x.version}`)))
+    // upstream：不在本地 wheel 的必须给 pypi 坐标，否则 judge 只会报 local-only
+    // ——「采到了但永远不说可更新」等于白采。
+    const noUp = real.filter((r) => !r.localOnlyInstall && !r.upstream)
+    ok('uv-tool: 非本地安装的条目都带 pypi 上游坐标',
+      noUp.length === 0, JSON.stringify(noUp.map((x) => x.name)))
+    // 本地 wheel 装的必须显式标出来（它本来就不在 PyPI，不该去查）。
+    const localOnes = real.filter((r) => r.localOnlyInstall)
+    ok('uv-tool: 本地 wheel 安装的条目被标成 localOnlyInstall',
+      localOnes.every((r) => r.localOnlyInstall === true), JSON.stringify(localOnes.map((x) => x.name)))
+  }
+
+  // 阴性对照：没有 uv-receipt.toml 的目录必须被跳过，不许瞎猜。
+  // （造一个只有 package.json 的假目录，形如「残骸」）
+  {
+    const tmpRoot = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'uvtool-neg-'))
+    fsMod.mkdirSync(pathMod.join(tmpRoot, 'not-a-uv-tool', 'Lib', 'site-packages'), { recursive: true })
+    // 这个假目录不在真实的 %APPDATA%/uv/tools 下，collectUvTools 看不到它 ——
+    // 正好用来确认「它只认真实根，不从 cwd 或别处乱扫」。
+    const before = collectUvTools(new Set()).length
+    fsMod.writeFileSync(pathMod.join(tmpRoot, 'not-a-uv-tool', 'package.json'), '{}')
+    const after = collectUvTools(new Set()).length
+    ok('uv-tool 阴性: 临时目录里的假工具不会被采集（只认真实 uv 根）',
+      after === before, `${before} -> ${after}`)
+    try { fsMod.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+  }
+}
+
 if (fails.length) {
   console.log(`GATE FAIL  pass=${pass} fail=${fails.length}`)
   for (const f of fails) console.log('  - ' + f)

@@ -250,6 +250,27 @@ export function makeBridgeRoutes(deps) {
 
   return [
     route('status', async () => ({ ok: true, ...(await deps.status()) })),
+    // 中止当前这一轮审计（2026-12-18 用户要求：停止功能也要覆盖「检查」，
+    // 不只是「更新」）。
+    //
+    // 语义是协作式，返回体必须如实反映这一点：`accepted:true` 只代表
+    // **请求已发出**，不代表已经停了。`stopped` 永远不在这里返回 ——
+    // 真实状态只能从 `/status` 的 `job.running` 读。把「已请求」写成
+    // 「已停止」会让面板立刻变回「立即检查」，而进程其实还在跑。
+    route('cancel', async (body) => {
+      const bad = rejectUnknownKeys(body ?? {}, ['what'])
+      if (bad) return { ok: false, error: bad }
+      const what = String(body?.what || 'audit')
+      if (what !== 'audit') {
+        return {
+          ok: false,
+          error: `cancel 目前只支持 what:'audit'（收到 ${JSON.stringify(what)}）。`
+            + '升级的中止要看子进程能否被安全回收，见 status.upgrade。',
+        }
+      }
+      const r = await deps.cancel({ what })
+      return { ok: true, accepted: r?.aborted === true, ...r }
+    }),
     route('audit', async (body) => ({ ok: true, ...(await deps.audit({
       force: body?.force === true,
       type: typeof body?.type === 'string' ? body.type : 'all',

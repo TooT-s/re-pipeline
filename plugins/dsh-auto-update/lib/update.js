@@ -751,6 +751,19 @@ export async function judge(entry, ctx, opts = {}) {
   let upstream = probe.upstream
   let local = probe.local
   let via = probe.via
+  // 采集器在行上直接写明的坐标（`pypi:cad` / `npm:x`）。
+  //
+  // `uv tool install` 装的独立 CLI 就走这条：它的 command 是
+  // `~/.local/bin/cad.exe`（uv 的 shim），**既不指向 node_modules 也不在
+  // uv/tools 目录里**，所以 probeLocal 认不出任何生态，`probe.upstream` 为 null。
+  // 没有这一步，inventory 采进来的 uv-tool 行会全部落进 local-only ——
+  // 「采到了但永远不说可更新」，等于白采（2026-12-18 实测 4/4 都是这个结果）。
+  //
+  // 只在 probe 读不到时才采用：probe 是**现场证据**，优先级必须高于行上的声明。
+  if (!upstream && entry.upstream) {
+    const m = /^(npm|pypi|github):(.+)$/i.exec(String(entry.upstream))
+    if (m) upstream = { eco: m[1].toLowerCase(), ref: m[2] }
+  }
   if (!upstream && entry.kind === 'mcp') {
     const pkg = packageFromCommand(entry.command, entry.args)
     if (pkg) {
@@ -779,6 +792,16 @@ export async function judge(entry, ctx, opts = {}) {
     // 「读不出来」，而是本来就没有上游。面板据此把它们收进「无需更新」分组，
     // 而不是和真正没查到的 unknown 混在一起。
     ...(probe.classification ? { classification: probe.classification } : {}),
+    // 本地安装（uv tool 从本机 .whl/目录装）必须走到行上。
+    //
+    // 审计的「每条 MCP 都必须可归因」不变量有三种成立方式：有上游 / 有人工归类 /
+    // 是本地安装的文件。第三种由采集器写在 entry 上（`localOnlyInstall`），
+    // 而 `out()` 不透传它的话，这一行在审计里就是孤儿 —— 不是数据缺失，
+    // 是字段没走到位（2026-12-18 实测 skillspector 就是这样卡住的）。
+    ...(entry.localOnlyInstall ? {
+      localOnlyInstall: true,
+      ...(entry.installPath ? { installPath: entry.installPath } : {}),
+    } : {}),
     ...(probe.localVersionUnreliable ? { localVersionUnreliable: true } : {}),
     // 「装上了但用不了」必须走到行上，否则 front 报 current 就是假阳性。
     // 实测 rust-anything@5.3.1：包在、版本号读得出、上游也是 5.3.1，于是判
@@ -1671,6 +1694,20 @@ export async function audit(inv, options = {}) {
   //   * `discovered` 只 push 不读，顺序不影响去重（rememberUpstreams 里按键判重）。
   const CONCURRENCY = Math.max(1, Math.min(16, Number(options.concurrency) || 8))
   const results = new Array(list.length)
+  // ── 协作式取消（2026-12-18 用户要求「停止功能包含的不止是停止更新还有检查」）──
+  //
+  // 一轮全量审计实测 5–13 分钟。原来**没有任何中止路径**：用户点了「立即检查」
+  // 发现点错了、或只想看一部分，只能等它跑完（期间面板一直是「检查中」，
+  // 再点「立即检查」还会并进同一轮）。
+  //
+  // 实现取向是**协作式**而不是强杀：`signal.aborted` 在每个 worker 取下一行
+  // 之前检查一次，已经发出去的那一行仍然跑完（它有 90 秒硬超时兜底）。
+  // 这样做的好处是不会留下半写的缓存/半个收据 —— 那些比「慢 90 秒」更麻烦。
+  // 被取消时把未开始的行记成 `unknown` + 明确原因，而不是静默丢掉：
+  // 面板上「342 行里少了 200 行」与「这 200 行是用户自己取消的」必须能分辨。
+  const signal = options.signal || null
+  const aborted = () => signal?.aborted === true
+  let cancelledRows = 0
   // 集合仓库暖机的实测结果（见 worker 之前那一段）。放进 result 而不是日志：
   // 「这一档本轮到底查成了几个仓」直接决定下面那些 local-only 里有多少是真没有。
   let collectionWarm = null
@@ -1709,6 +1746,17 @@ export async function audit(inv, options = {}) {
       const idx = cursor++
       if (idx >= list.length) return
       const entry = list[idx]
+      // 取消检查点：每行开始前一次。已发出的那一行会自然跑完（有 90 秒硬超时）。
+      if (aborted()) {
+        cancelledRows++
+        results[idx] = {
+          name: entry.name, kind: entry.kind, managed: entry.managed || null, state: 'unknown',
+          local: null, latest: null, via: 'cancelled', upstream: null, channel: 'manual',
+          note: '本轮审计被用户中止，这一条没有检查', remedy: null,
+        }
+        reportProgress()
+        continue
+      }
       const probe = probeLocal(entry, overrides)
       const needGithub = probe.upstream?.eco === 'github' || (!probe.upstream && entry.kind === 'skill' && entry.repo)
       const key = probe.upstream?.eco === 'github' ? `github:${probe.upstream.ref}:commit` : null
@@ -1809,6 +1857,9 @@ export async function audit(inv, options = {}) {
     // 浮动 URL 依赖单独列一次：它不属于任何一条 row 的升级路线，但它决定了
     // 「插件升级会不会随机失败」。放在结果顶层，读报告的人第一眼就看见。
     floatingUrlDeps: inv.plugins.filter((p) => p.floatingUrl).map((p) => ({ name: p.name, url: p.floatingUrl })),
+    // 被用户中止而未检查的行数。必须显式交出去：否则「342 行里只回来 200 行」
+    // 与「这 200 行是用户自己取消的」在面板上长得一样，而前者像 bug。
+    ...(cancelledRows ? { cancelledRows, cancelled: true } : {}),
     rows,
   }
   // **不在这里落盘。**

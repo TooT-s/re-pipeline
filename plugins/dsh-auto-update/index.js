@@ -1977,6 +1977,9 @@ export function apply(ctx, config) {
         apply: actions.apply,
         toggle: actions.toggle,
         remove: actions.remove,
+        // 中止当前审计。协作式：返回时**请求已发出**，但已发出的那几行要收尾。
+        // 面板必须继续轮询 status.job.running 才能知道真的停了。
+        cancel: async () => auditJob.abort(),
         // 把人工确认的来源写回 upstreams.json（find-source 的落点）。
         // 不做任何推断 —— 这里只负责把面板传来的事实落盘，
         // 推断在 find-source / recordManualSource 内部完成。

@@ -175,6 +175,107 @@ const _cli = fs.readFileSync(path.join(ROOT, 'plugins/dsh-auto-update/client.js'
 ok('面板: 按 basis 改写展示', /row\.basis === 'commit'/.test(_cli))
 ok('面板: 按 commit 时不写成 x → y', !/row\.basis === 'commit'[\s\S]{0,60}\u2192 \$\{row\.latest/.test(_cli))
 
+/* ── 投影不变量：client 读的每个字段，actions.js 必须真的交出去 ────────
+ *
+ * 2026-12-16 真机缺陷：`basis` 在判定层（update.js 的 out()）算对了、
+ * 展示层（client.js:1311）也写了 `row.basis === 'commit'` 的分支，
+ * 但中间的**行投影（lib/actions.js 的 audit()）没有这个字段** ——
+ * 面板永远读到 undefined，分支从不执行，界面照旧画成
+ * `1.3.0 → 291034081160`（版本号与 commit sha 并列）。
+ *
+ * 同一类事故已有前科（2026-12-14 的 description/category* 四字段）；
+ * 两次都是「两头各自都对，中间被吃掉」。所以这里把中间那层钉成不变量：
+ * 只要 client 读一个字段，投影就必须给一个，双向都不许单边演化。
+ *
+ * 静态那半（源码正则）只能证明「写了这个 key」；所以下面还有一条
+ * **行为级**断言：注入带 basis 的假审计结果，跑真的 audit()，看输出里还有没有。
+ */
+const _act = fs.readFileSync(path.join(ROOT, 'plugins/dsh-auto-update/lib/actions.js'), 'utf8')
+const _projStart = _act.indexOf('rows: (result.rows || []).map')
+ok('投影: 能定位到 rows 投影段', _projStart > 0, String(_projStart))
+const _projSeg = _projStart > 0 ? _act.slice(_projStart, _projStart + 12000) : ''
+// 投影有两种写法：`k: r.x` 与 `...(r.x ? { x: ... } : {})`。两边都要认。
+const _projKeys = new Set([
+  ...(_projSeg.match(/^ {8}([a-zA-Z_][a-zA-Z0-9_]*):/gm) || []).map((s) => s.trim().replace(/:$/, '')),
+  ...(_projSeg.match(/\.\.\.\(r\.([a-zA-Z_][a-zA-Z0-9_]*)/g) || []).map((s) => s.replace(/^\.\.\.\(r\./, '')),
+])
+const _clientReads = [...new Set((_cli.match(/row\.([a-zA-Z_][a-zA-Z0-9_]*)/g) || []).map((s) => s.slice(4)))]
+for (const f of _clientReads) {
+  ok(`投影不变量: client 读的 ${f} 必须被交出去`, _projKeys.has(f), `proj=${_projKeys.has(f)}`)
+}
+ok('投影不变量: 至少覆盖 25 个字段（防统计本身退化）', _clientReads.length >= 25, String(_clientReads.length))
+
+// 行为级：走真的 createActions().audit()，注入一条带全部「判据字段」的假行。
+const _actionsMod = await import('../plugins/dsh-auto-update/lib/actions.js')
+const _fakeRow = {
+  name: 'probe-row', kind: 'mcp', state: 'outdated', local: '1.3.0', latest: '291034081160',
+  upstream: 'github:o/r', channel: 'c', note: 'n', managed: 'panel', enabled: true,
+  basis: 'commit', localVersionUnreliable: true,
+  broken: { state: 'missing-exe' }, missingExe: 'C:/x/y.exe', classification: 'vendor-binary',
+  remedy: { auto: 'never', command: null, caveat: 'cv' },
+  source: { repo: 'o/r', path: 'p', verdict: 'v', url: 'u', reason: 'r', similarity: 0.5, linkable: true },
+  contentFingerprint: 'fp', description: 'd', category: 'network', categoryLabel: 'L', categoryWhy: 'W', categoryBy: 'regex',
+  metaFile: 'm', slug: 's', dir: 'D:/d', entryId: 'mcp-x', installed: null, exitCode: null, invocationState: 'ok',
+  blockedVersion: null, version: '1.3.0',
+}
+const _acts = _actionsMod.createActions({
+  cfg: {},
+  doAudit: async () => ({
+    at: 'now', total: 1, tally: { outdated: 1 }, githubCallsThisRun: 0,
+    deferredByBudget: [], sourceLookupsThisRun: 0, sourceLookupBudget: 0,
+    upstreamsRecorded: null, rows: [_fakeRow],
+  }),
+  doApply: async () => ({}),
+  summarise: () => ({}),
+  loadLastAudit: () => null,
+  pluginManagerOf: () => null,
+  ctx: null,
+})
+const _out = await _acts.audit({ force: true, type: 'mcp' })
+const _row = (_out.rows || [])[0] || {}
+for (const f of ['basis', 'localVersionUnreliable', 'broken', 'missingExe', 'classification', 'description', 'category', 'categoryLabel', 'categoryWhy', 'categoryBy']) {
+  ok(`投影行为: 注入的 ${f} 穿过 audit() 仍在`, _row[f] !== undefined && _row[f] !== null, JSON.stringify(_row[f]))
+}
+ok('投影行为: basis 的值是 commit 而不是布尔化', _row.basis === 'commit', String(_row.basis))
+ok('投影行为: 假行里没给的字段不凭空造出来', _row.nonexistentField === undefined, String(_row.nonexistentField))
+
+/* ── basis 完整性：commit 通道的每个 sha 出口都必须先标 basis ─────────
+ *
+ * 2026-12-16 全量真机：348 行里 **25 行**同时具备「`latest` 是 12 位十六进制 sha」
+ * 与「`basis` 缺失」—— 15 diverged + 8 outdated + 2 unknown。全部来自四个用
+ * 时间/正文判据的分支（`return out('outdated'|'diverged'|'unknown', q.latest, ...)`），
+ * 那四处都把 `local` 当 mtime/版本号、`latest` 当上游 head sha —— 典型 V1。
+ * 上一轮只给纯 commit 分支（`basis = 'commit'` 在 :919）补了标记，漏了这一片。
+ *
+ * 判据必须区分**通道**：`q.latest` 在 commit 通道里是 sha，在 release
+ * 通道（`semverFlow` 的 `query('release')`）里是版本号 —— 后者本来就不需要
+ * basis（两个 operands 同属 semver 尺度）。第一版不区分，把 semverFlow 的
+ * 四个版本比较出口也判红，那是假阳性。
+ * 所以：向前扫描最近的 `await query('x')` 判定 q 的来源，x === 'commit'
+ * 才要求 `basis = 'commit'`。
+ */
+const _upd2 = fs.readFileSync(path.join(ROOT, 'plugins/dsh-auto-update/lib/update.js'), 'utf8')
+const _shaExits = [..._upd2.matchAll(/out\(\s*'(outdated|diverged|unknown|current)'\s*,\s*q\.latest/g)]
+ok('basis 完整性: 至少能找到 4 个 q.latest 出口', _shaExits.length >= 4, String(_shaExits.length))
+let _commitExits = 0
+for (const m of _shaExits) {
+  // 向前找最近的 `const q = await query('<channel>')`
+  const before = _upd2.slice(0, m.index)
+  const chan = [...before.matchAll(/const q = await query\('(\w+)'\)/g)].pop()
+  const name = chan ? chan[1] : '?'
+  if (name === 'release') {
+    // 版本通道：两个 operands 同为 semver，不要求 basis，但不得被误标成 commit
+    const win = _upd2.slice(Math.max(0, m.index - 900), m.index)
+    ok(`basis 完整性: ${m[1]}(release 通道) 不得误标 basis=commit`, !/basis = 'commit'/.test(win), `at=${m.index}`)
+    continue
+  }
+  _commitExits += 1
+  // commit 通道：向前 900 字窗口里必须出现过 basis = 'commit'
+  const win = _upd2.slice(Math.max(0, m.index - 900), m.index)
+  ok(`basis 完整性: ${m[1]}(commit 通道) 出口前标了 basis`, /basis = 'commit'/.test(win), `at=${m.index}`)
+}
+ok('basis 完整性: commit 通道至少覆盖 5 个出口（防统计本身退化）', _commitExits >= 5, String(_commitExits))
+
 /* ── java -jar 分支要读 git（burp 形态） ───────────────── */
 // 真机：jar 在 `tools/burp-mcp-server/libs/`、`.git` 在祖父目录。
 // 不上溯就报「本地 1.3.0 无 commit 指纹」——与事实相反。
@@ -241,10 +342,25 @@ ok('jar: 分支把 commit 写进 out.gitCommit', /if \(jhead\) out\.gitCommit = 
 // 这一条把那个不变量钉住；它不依赖本机具体有哪些 MCP。
 {
   const { _internal } = await import('../plugins/dsh-auto-update/index.js')
-  const r = await _internal.doAudit({ ...(_internal.DEFAULT_CONFIG || {}), autoApply: false }, { force: false, type: 'mcp', ctx: null })
+  // `force: true` 是必须的（2026-12-18）。
+  //
+  // 不 force 时 doAudit 会复用 `last-audit.json` 里的行 —— 那是**按当时那份代码**
+  // 算出来的快照，新增字段（如 uv-tool 采集器给的 classification）不会出现在里面。
+  // 于是这条判据在不同时刻会给出相反结论：缓存旧 → 说「有孤儿」，
+  // 缓存新 → 说「没有」。判据必须判**当前代码的行为**，不能判历史快照。
+  // （本轮实测：同一条 skillspector，force=false 报孤儿、force=true 正常。）
+  const r = await _internal.doAudit({ ...(_internal.DEFAULT_CONFIG || {}), autoApply: false }, { force: true, type: 'mcp', ctx: null })
   const rows = (r.rows || []).filter((x) => x.kind === 'mcp')
-  const orphan = rows.filter((x) => !x.upstream && !x.classification).map((x) => x.name)
-  ok('MCP: 没有「既无上游又无分类」的条目', orphan.length === 0, orphan.join(','))
+  // 「可归因」有三种成立方式，不是两种（2026-12-18 扩）：
+  //   ① 有上游坐标            → 能查更新
+  //   ② 有人工归类            → 本来就没有上游
+  //   ③ 是本地安装的文件      → 装的就是本机那个 wheel，没有发布上游可查
+  // 第三条是 uv-tool 采集器带来的（skillspector 从本地 .whl 装）。
+  // 原来只认 ①②，于是 ③ 被当成孤儿 —— 那不是数据缺失，是判据少了第三种合法形态。
+  const orphan = rows
+    .filter((x) => !x.upstream && !x.classification && !x.localOnlyInstall)
+    .map((x) => x.name)
+  ok('MCP: 没有「既无上游又无分类又不是本地安装」的条目', orphan.length === 0, orphan.join(','))
   // 反向：分类只能是已知三种，不得写出第四种叫不出名字的
   const KNOWN = new Set(['self-developed', 'vendor-binary', 'vendor-remote'])
   const bad = rows.filter((x) => x.classification && !KNOWN.has(x.classification)).map((x) => `${x.name}=${x.classification}`)
