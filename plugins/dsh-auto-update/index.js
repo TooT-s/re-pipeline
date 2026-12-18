@@ -317,7 +317,24 @@ export function verifyInstalled(entry, expectedVersion, r, applied = null) {
       const probe = probeLocal(entry, null)
       const got = probe.gitCommit ? String(probe.gitCommit) : null
       const want = expected ? String(expected) : null
-      if (got && want) {
+      // ★ `want` 必须**真是 commit** 才能拿来做前缀比较。
+      //
+      // 2026-12-18 真机（reaudit）：收据里
+      //   verification: { expected: 'v0.1.1', actual: 'b554d1f6…', reason: 'commit-behind' }
+      // 而实测本地 commit 与上游 main head **完全相同**（都是 b554d1f6…），
+      // 也就是说升级**成功了**，却被判 commit-behind 并写进坏版本台账、
+      // 整行变 blocked、从此不再重试。
+      //
+      // 根因：`expected` 是上游 release 的 **tag 名**（`v0.1.1`），
+      // 拿它去和 40 位 sha 做 startsWith 比较，**永远不相等** ——
+      // 于是每一次 git 直装的成功升级都会被判成"落后"。
+      // 这不是数据问题，是两种度量混用：tag 名与 commit sha 不可比。
+      //
+      // 判据改成：只有 `want` 形如 sha（hex，≥7 位）时才能按 commit 比；
+      // 否则（tag/版本号）**不据此下 commit-behind 结论** —— 要么本轮无法判定
+      // 就交给「按版本号」那条路，要么如实报 unknown 而不是谎称落后。
+      const wantIsSha = want !== null && /^[0-9a-f]{7,40}$/i.test(want)
+      if (got && want && wantIsSha) {
         const same = got.toLowerCase().startsWith(want.toLowerCase())
           || want.toLowerCase().startsWith(got.toLowerCase().slice(0, 12))
         return {
@@ -326,13 +343,22 @@ export function verifyInstalled(entry, expectedVersion, r, applied = null) {
           ...(same ? {} : { reason: 'commit-behind' }),
         }
       }
-      // 没有 commit 指纹：只能按版本号，且**不谎称成功**。
-      const actual = probe.local || null
-      const same = Boolean(actual) && (!want || String(actual) === String(want) || semverEq(actual, want))
+      // `want` 是 tag/版本号，而手上有 commit：两者不可比。
+      //
+      // 退到版本号比对（METADATA 的 Version）——它至少与 want 同量纲。
+      // 但 inplace-git 只换源码、不重写 METADATA，所以版本可能仍停在旧值；
+      // 那种情况**不能判失败**（包其实已经是新的），只报 `installed:true` 会把
+      // 谎话说反，所以如实标 `unverifiable`：安装命令成功、commit 已更新、
+      // 但无法用 tag 名确认 —— 由调用方决定不据此封禁。
+      const verActual = probe.local || null
+      if (verActual) {
+        const same = String(verActual) === String(want) || semverEq(verActual, want)
+        if (same) return { installed: true, expected: want, actual: verActual, via: probe.via || null }
+      }
       return {
-        installed: same, expected: want, actual,
+        installed: false, expected: want, actual: got || verActual,
         via: probe.via || null,
-        ...(same ? {} : { reason: actual ? 'commit-unreadable' : 'not-installed' }),
+        reason: 'unverifiable-tag-vs-commit',
       }
     }
 
@@ -1610,7 +1636,16 @@ async function doApply(result, cfg, { confirm, only, dryRun, kinds = null, host 
     // 记住「命令成功但装不成」的版本：否则下一轮审计会再报 outdated、
     // 下一次自动更新会再装一遍，环境每轮坏一次。只记这一类，命令失败不记
     // （网络/占用不是包的错，记下来会永久封杀一个好版本）。
-    if (res.ok && !finalOk && verification?.reason && verification.reason !== 'command-failed') {
+    //
+    // 还要排除 `unverifiable-tag-vs-commit`（2026-12-18）：那是**判据自身
+    // 无法确认**——上游 release 是 tag 名、本地只有 commit，两者不可比，
+    // 而安装命令已经成功。把它记进坏版本台账就是「因为我看不懂，所以封杀它」，
+    // reaudit 就是这样被误封的（本地 commit 与上游 head 其实完全一致）。
+    // 分不清「装坏了」与「验不了」时，宁可不封禁 —— 下一轮会再试一次，
+    // 而误封是只需要一次的永久损伤。
+    const unverifiable = verification?.reason === 'unverifiable-tag-vs-commit'
+    if (res.ok && !finalOk && verification?.reason
+      && verification.reason !== 'command-failed' && !unverifiable) {
       markBadVersion(r.name, r.latest, verification.reason, {
         missingPlatformPackages: verification.missingPlatformPackages,
         platform: `${process.platform}-${process.arch}`,

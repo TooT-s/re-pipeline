@@ -4852,6 +4852,76 @@ export { apply }
   }
 }
 
+// ── 53. tag 名与 commit 不可比，不许据此判「落后」并封禁 ─────────────────
+//
+// 2026-12-18 真机（reaudit）：收据写
+//   verification: { expected:'v0.1.1', actual:'b554d1f6…', reason:'commit-behind' }
+// 而实测**本地 commit 与上游 main head 完全相同**（都是 b554d1f6…）——
+// 升级成功了，却被判落后、写进坏版本台账、整行变 blocked、从此不再重试。
+//
+// 根因：`expected` 是上游 release 的 **tag 名**，拿它跟 40 位 sha 做前缀比较
+// 永远不等。tag 名与 commit 是两种度量，不可比。
+{
+  const { verifyInstalled } = await import('../plugins/dsh-auto-update/index.js')
+  // 用本机真实存在的 git 直装包当样本；没有就跳过（不造假样本，见下条说明）。
+  const entry = {
+    name: 'reaudit', kind: 'mcp',
+    command: 'C:\\Users\\20484\\tools\\re-venv\\Scripts\\re-audit-mcp.exe', args: [],
+  }
+  const row = {
+    name: 'reaudit', kind: 'mcp', upstream: 'github:TLSRUF/re-audit',
+    local: '0.1.0', latest: 'v0.1.1',
+    command: 'C:\\Users\\20484\\tools\\re-venv\\Scripts\\re-audit-mcp.exe',
+  }
+  // ① 真机形态：expected 是 tag 名 → 不许报 commit-behind
+  const a = verifyInstalled(entry, 'v0.1.1', row, {})
+  ok('tag/commit: expected 是 tag 名时不报 commit-behind',
+    a.reason !== 'commit-behind', JSON.stringify(a.reason))
+  ok('tag/commit: 该情形如实标 unverifiable（安装命令成功但判据无法确认）',
+    a.reason === 'unverifiable-tag-vs-commit', JSON.stringify(a.reason))
+
+  // ② 对照：expected 真是 commit 且与本地一致 → 必须判 installed
+  //    （这条防「为了不误判而把判据整个删掉」—— 那会让真落后也放过）
+  const got = String(a.actual || '')
+  if (/^[0-9a-f]{7,40}$/i.test(got)) {
+    const b = verifyInstalled(entry, got, row, {})
+    ok('tag/commit: expected 是 commit 且相同 → installed:true', b.installed === true, JSON.stringify(b))
+    // ③ 对照：expected 是**不同**的 commit → 真落后必须抓到
+    const c = verifyInstalled(entry, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', row, {})
+    ok('tag/commit: expected 是不同 commit → commit-behind（真落后不许放过）',
+      c.reason === 'commit-behind', JSON.stringify(c.reason))
+  }
+}
+
+// ── 54. npm 全局包必须能代跑（不许只给命令文本）──────────────────────────
+//
+// 2026-12-19：采集器把 8 个 npm 全局包纳进来之后，4 条 outdated 全是
+// `auto:'never', canAuto:false` —— 检测得出「有新版」却不给「更新」按钮。
+// 根因：可代跑判据 `canNpm` 要求 `probe.pkg`，而 npm 全局包的可执行是
+// `<prefix>/<cli>.cmd` 这种 **shim**，路径里没有 node_modules 段，pkg 恒为 null。
+{
+  const { isAutoShaped, remedyFor } = await import('../plugins/dsh-auto-update/lib/update.js')
+  ok('npm-global: npm-global 属于可代跑形态', isAutoShaped('npm-global') === true, '')
+  // ★ 行为级：直接调 remedyFor，喂一条 managed='npm-global' 的 entry。
+  //
+  // 第一版只断言源码里出现 `isNpmGlobalManaged` 这个名字 —— 变异自检发现它
+  // **查的是声明而不是行为**：把 canNpm 那行改回不认 npm-global 之后，
+  // 变量声明还在，断言依然全绿。这与本项目反复吃过的「判据空转」是同一形态。
+  {
+    const entry = { name: 'ocr', kind: 'mcp', managed: 'npm-global', command: 'C:\\npm\\ocr.cmd' }
+    const probe = { local: '1.14.9', via: 'package.json(collector)' }
+    const r = remedyFor(entry, { eco: 'npm', ref: '@alibaba-group/open-code-review' }, '1.14.9', '1.14.15', 'desktop', probe)
+    ok('npm-global: remedy.auto 必须是 npm-global（可代跑）', r?.auto === 'npm-global', 'got=' + JSON.stringify(r?.auto))
+    ok('npm-global: 命令用**包名**而不是 CLI 名',
+      String(r?.command || '').includes('@alibaba-group/open-code-review'), String(r?.command))
+  }
+  // 阴性对照：非 npm-global 且 probe 没有 pkg 的（裸二进制）不许被判成可代跑。
+  {
+    const entry = { name: 'x', kind: 'mcp', managed: 'panel', command: 'C:\\x\\a.exe' }
+    const r = remedyFor(entry, { eco: 'npm', ref: 'somepkg' }, '1.0.0', '2.0.0', 'desktop', { local: '1.0.0', via: 'binary' })
+    ok('npm-global 阴性: 裸二进制不给可代跑', r?.auto === 'never', 'got=' + JSON.stringify(r?.auto))
+  }}
+
 if (fails.length) {
   console.log(`GATE FAIL  pass=${pass} fail=${fails.length}`)
   for (const f of fails) console.log('  - ' + f)

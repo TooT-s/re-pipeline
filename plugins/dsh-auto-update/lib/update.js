@@ -1641,7 +1641,20 @@ export function remedyFor(entry, upstream, local, latest, profile, probe = null)
     // `npm i -g` 装、面板只是登记了它的启动命令）。真正的判据是：这个 MCP 的本地实体
     // 是否落在某个 npm 包的目录里（probe.pkg 由 probeBinary 分支从命令路径回溯得到）。
     // 落不进去的（python/脚本/裸二进制/自定义 exe）一律 never，只给命令。
-    const canNpm = upstream.eco === 'npm' && (entry.managed === 'dsh-native' || Boolean(probe?.pkg))
+    //
+    // ★ `managed === 'npm-global'` 必须直接算作可代跑（2026-12-19）。
+    //
+    // 这个标记**由采集器自己给出**：它读的是 `<npm prefix>/node_modules/<pkg>/
+    // package.json`，那正是「这个工具确实是 npm 全局装的」的权威证据。
+    // 而它的可执行是 `<prefix>/<cli>.cmd` 这种 **shim**，路径里没有 node_modules
+    // 段，所以 `probe.pkg` 恒为 null —— 第一版漏了这一支，结果 8 条 npm 全局行
+    // 全部 `auto:'never', canAuto:false`：检测得出「有新版」，却只给一段命令文本、
+    // 不给「更新」按钮（真机：ocr / fast-anything / agent-browser / pnpm 四条都点不动）。
+    //
+    // 判据仍然要「有 npm 坐标」：没有上游就无从代跑。
+    const isNpmGlobalManaged = entry.managed === 'npm-global' && upstream?.eco === 'npm'
+    const canNpm = upstream.eco === 'npm'
+      && (entry.managed === 'dsh-native' || isNpmGlobalManaged || Boolean(probe?.pkg))
     // uv tool / pipx 装的 Python CLI（semble）：`uv tool upgrade <name>` 与 npm 全局同性质，
     // 也是包管理器形态，所以同样可以无人值守执行。
     const canUv = upstream.eco === 'pypi' && probe?.pkgEco === 'pypi'
