@@ -1621,6 +1621,34 @@ async function doApply(result, cfg, { confirm, only, dryRun, kinds = null, host 
   // 「跳过」不算真升过一次，否则会谎报 restartRequired。
   // 用户点了按钮、什么都没装，却被要求重启 —— 下一次重启就没有理由了。
   const anyOk = applied.some((a) => a.ok && !a.skippedBecause)
+
+  // ── 升级成功后，就地修正 `last-audit.json` 里那几行 ─────────────────────
+  //
+  // 2026-12-18 真机：`chrome-devtools` 点更新 → 等了读秒 → 「没什么反应」，
+  // 那一行**还在**，再点更新直接秒完成。
+  //
+  // 根因不是升级失败，是**升级后的重跑审计命中了复用窗口**：
+  //   · 客户端升级完调 `runAudit(false)`（force=false）；
+  //   · `doAudit` 的整轮结果复用（reuseResultMinutes 默认 10）发现 4 分钟前
+  //     那份快照还在窗口内，于是**原样返回升级前的结果**；
+  //   · 那一行自然还是 outdated，用户看到"没反应"；再点一次，doApply 的
+  //     执行前复检发现已是最新，秒回「无需重启」—— 这就是"直接完成"。
+  //
+  // 两种修法里选了**就地修正**而不是"升级后强制 force 重跑一次全量"：
+  // 全量实测 5–13 分钟，而升级这个动作**已经知道结果**了 —— `applied[]` 里
+  // 带着 `verification.actual`（重跑探针实测到的版本）。拿这个事实去改快照，
+  // 与真跑一轮得到的结论**完全等价**，且是即时的。
+  //
+  // 只改**成功**的条目；失败的保持原样（下一轮还会如实报 outdated）。
+  // 改完把 `at` 刷新成现在，这样窗口内再点检查拿到的是修正后的快照。
+  if (anyOk) {
+    try {
+      const last = loadLastAudit()
+      const { changed, snapshot } = patchSnapshotAfterApply(last, applied)
+      if (changed && snapshot) saveLastAudit(snapshot)
+    } catch { /* 修正失败不影响升级结论本身 */ }
+  }
+
   return {
     applied,
     manual,
@@ -1638,6 +1666,60 @@ async function doApply(result, cfg, { confirm, only, dryRun, kinds = null, host 
         : (applied.some((a) => a.blockedBy === 'in-use')
           ? '没装成，但不是命令出错：目标可执行文件正被运行中的 MCP server 占用（旧版本未变动）。关掉该进程或重启 DSH 后重跑即可。'
           : '没有任何条目成功；详见 applied[].error / stderr。'),
+  }
+}
+
+/**
+ * 把「刚装成功的条目」就地写回最后一次审计快照。
+ *
+ * 单独抽出来是为了**可测**：整段逻辑埋在内联块里时，门禁只能靠跑真 doApply
+ * （会触发真实安装）来覆盖，那不现实；导出来之后可以喂假快照与假 applied 直接验。
+ *
+ * @param {object|null} last - `loadLastAudit()` 的结果（会被修改并返回）。
+ * @param {Array<object>} applied - doApply 的 applied[]，每项含 name/kind/ok/verification。
+ * @returns {{changed:number, snapshot:object|null}} 改了几行、改后的快照。
+ */
+export function patchSnapshotAfterApply(last, applied) {
+  if (!last?.rows?.length || !Array.isArray(applied)) return { changed: 0, snapshot: last || null }
+  const byKey = new Map()
+  for (const a of applied) {
+    // 只收**成功且没被跳过**的；装成功的判据是验证读到的**实际版本**。
+    // 拿不到 actual 就不动那一行 —— 猜一个值会把快照改成假的。
+    if (!a?.ok || a.skippedBecause) continue
+    const actual = a?.verification?.actual ?? null
+    if (actual) byKey.set(`${a.kind}\u0000${a.name}`, String(actual))
+  }
+  if (!byKey.size) return { changed: 0, snapshot: last }
+  let changed = 0
+  const rows = last.rows.map((row) => {
+    const v = byKey.get(`${row.kind}\u0000${row.name}`)
+    if (v === undefined) return row
+    if (String(row.local) === v && row.state === 'current') return row
+    changed += 1
+    // 版本已等于刚装上的那一版且验证通过 → current；remedy 必须一起清掉，
+    // 否则面板还会画一个「更新」按钮（那正是用户点下去"直接完成"的原因）。
+    return {
+      ...row,
+      local: v,
+      state: 'current',
+      latest: row.latest ?? null,
+      note: `已于本轮升级到 ${v}（由安装后的实测验证确认）`,
+      remedy: null,
+    }
+  })
+  if (!changed) return { changed: 0, snapshot: last }
+  const tally = {}
+  for (const r of rows) tally[r.state] = (tally[r.state] || 0) + 1
+  const now = new Date().toISOString()
+  return {
+    changed,
+    snapshot: {
+      ...last,
+      rows,
+      tally,
+      at: now,
+      patchedByApply: { at: now, rows: changed },
+    },
   }
 }
 

@@ -2895,6 +2895,71 @@ section('审计行的来源必须直接可见')
     (r1?.result?.cancelledRows ?? 0) > 0, JSON.stringify({ cancelledRows: r1?.result?.cancelledRows }))
 }
 
+// ── 升级成功后，那一行必须从快照里消失（不许靠等复用窗口过期）──────────
+//
+// 2026-12-18 真机：`chrome-devtools` 点更新 → 等了读秒 → 「没什么反应」，
+// 那一行**还在**；再点更新直接秒完成。
+//
+// 根因不是升级失败，而是升级后的重跑审计**命中了整轮复用窗口**
+// （reuseResultMinutes 默认 10）：`runAudit(false)` 拿到 4 分钟前那份
+// 升级前快照原样返回，于是那一行照旧是 outdated。再点一次时 doApply 的
+// 执行前复检发现已是最新，就秒回「无需重启」—— 这就是"直接完成"。
+//
+// 修法不是"升级后强制 force 重跑全量"（那要 5–13 分钟），而是**就地修正**：
+// `applied[]` 里已有 `verification.actual`（安装后重跑探针实测到的版本），
+// 拿这个事实改快照，与真跑一轮等价且是即时的。
+{
+  const { patchSnapshotAfterApply } = await import('../plugins/dsh-auto-update/index.js')
+  const mkSnap = () => ({
+    at: '2026-12-18T00:00:00Z', auditType: 'all', total: 2,
+    tally: { outdated: 1, current: 1 },
+    rows: [
+      { name: 'chrome-devtools', kind: 'mcp', state: 'outdated', local: '1.16.0', latest: '1.17.0', remedy: { auto: 'npm-global' } },
+      { name: 'other', kind: 'mcp', state: 'current', local: '2.0.0', latest: '2.0.0', remedy: null },
+    ],
+  })
+
+  // ① 阳性：成功的升级必须把那一行改成 current，并**清掉 remedy**
+  {
+    const r = patchSnapshotAfterApply(mkSnap(), [
+      { name: 'chrome-devtools', kind: 'mcp', ok: true, verification: { installed: true, actual: '1.17.0' } },
+    ])
+    const row = r.snapshot.rows.find((x) => x.name === 'chrome-devtools')
+    eq('apply 后快照: 成功升级的行改成 current', row?.state, 'current')
+    eq('apply 后快照: local 换成实测版本', String(row?.local), '1.17.0')
+    // remedy 不清掉，面板还会画一个「更新」按钮 —— 那正是用户点下去"直接完成"的原因
+    eq('apply 后快照: remedy 被清掉（否则还画更新按钮）', row?.remedy, null)
+    check('apply 后快照: 标明这份快照被升级动作修正过', Boolean(r.snapshot.patchedByApply), '')
+    check('apply 后快照: tally 跟着重算', r.snapshot.tally?.current === 2, JSON.stringify(r.snapshot.tally))
+    // 兄弟行必须原样
+    const sib = r.snapshot.rows.find((x) => x.name === 'other')
+    check('apply 后快照: 兄弟行未被改动',
+      sib?.state === 'current' && sib?.local === '2.0.0', JSON.stringify(sib))
+  }
+
+  // ② 阴性：失败的不许改（否则会把没装成的说成已是最新）
+  {
+    const r = patchSnapshotAfterApply(mkSnap(), [
+      { name: 'chrome-devtools', kind: 'mcp', ok: false, verification: { installed: false, actual: null } },
+    ])
+    eq('apply 后快照阴性: 升级失败时一行都不改', r.changed, 0)
+  }
+  // ③ 阴性：ok:true 但验证读不到 actual（不许猜一个版本）
+  {
+    const r = patchSnapshotAfterApply(mkSnap(), [
+      { name: 'chrome-devtools', kind: 'mcp', ok: true, verification: { installed: true, actual: null } },
+    ])
+    eq('apply 后快照阴性: 没有实测版本时不猜', r.changed, 0)
+  }
+  // ④ 阴性：skippedBecause（already-latest）不算真升级
+  {
+    const r = patchSnapshotAfterApply(mkSnap(), [
+      { name: 'chrome-devtools', kind: 'mcp', ok: true, skippedBecause: 'already-latest', verification: { actual: '1.17.0' } },
+    ])
+    eq('apply 后快照阴性: 被跳过的条目不算升级', r.changed, 0)
+  }
+}
+
 // 汇总
 // ══════════════════════════════════════════════════════════════════════
 
