@@ -42,6 +42,15 @@ export function createAuditJob(runFn) {
    * 会自然跑完（行内有 90 秒硬超时），所以 abort 之后最多再等一行的时间。
    */
   let controller = null
+  /**
+   * 世代号：每开一轮 +1。
+   *
+   * 用途只有一个 —— 让**被取代的旧轮次**在收尾时闭嘴。用户「停止 → 再检查」时，
+   * 旧轮的 worker 还在收尾（已发出的行各有 90 秒硬超时），它的 `finally` 若照常
+   * 执行 `state.running = false; inflight = null`，就会把**刚开的新一轮**抹掉。
+   * 加了这个号之后，旧轮次发现 `myGen !== generation` 就什么都不写。
+   */
+  let generation = 0
   let state = {
     running: false,
     startedAt: null,
@@ -94,7 +103,23 @@ export function createAuditJob(runFn) {
    *   `joined: true` 表示这次调用没有发起新审计，拿到的是别人那次的结果。
    */
   const run = async (opts = {}) => {
-    if (inflight !== null) {
+    // ★ 已被中止的那一轮**不能等**。
+    //
+    // 2026-12-18 真机：「点检查 → 点停止 → 再点检查」会卡住，然后才继续执行。
+    // 根因是这里无条件 `await inflight`：中止只是**发了信号**，被中止的那轮
+    // 还有已发出的行在收尾（那是设计，各带 90 秒硬超时），于是再点检查就变成
+    // 「先等上一轮跑完」——面板上表现为卡住，卡完才轮到新的那轮。
+    //
+    // 语义上：用户已经叫停，那一轮的结果他**明确表示不要了**；再点检查就该
+    // 立刻开新的一轮，而不是去等一份被作废的答案。
+    //
+    // 实现约束：旧的 inflight 仍在跑，不能直接覆盖它 —— 否则旧那轮的 `finally`
+    // 会把**新** job 的 state 写成「已结束」（`running=false, inflight=null`），
+    // 新一轮就此被抹掉。所以用**世代号**（generation）隔离：每次开新一轮就 +1，
+    // 旧轮次的 finally 发现自己的世代已经过期，就什么都不碰。
+    const supersedeAborted = inflight !== null && state.aborted === true
+
+    if (inflight !== null && !supersedeAborted) {
       state.joinedCount += 1
       // ★ force 必须被如实交代。
       //
@@ -129,16 +154,25 @@ export function createAuditJob(runFn) {
       error: null,
       joinedCount: 0,
       aborted: false,
+      // 这一轮是被「上一轮被中止」挤出来的：面板可以据此说明「上一轮作废了」。
+      ...(supersedeAborted ? { supersededAbortedRound: true } : {}),
     }
     controller = typeof AbortController === 'function' ? new AbortController() : null
+    // 世代号：旧轮次的 finally 只有在「自己还是当前世代」时才有权改写 state。
+    // 没有它，被中止那轮收尾时会把新一轮写成 running=false / inflight=null。
+    const myGen = ++generation
+    // 这一轮自己的 controller，避免旧轮次 finally 把新一轮的置空。
+    const myController = controller
     let lastResult = null
 
-    inflight = (async () => {
+    const myInflight = (async () => {
       try {
         lastResult = await runFn(
-          { ...opts, ...(controller ? { signal: controller.signal } : {}) },
+          { ...opts, ...(myController ? { signal: myController.signal } : {}) },
           (done, total) => {
             // 进度只影响展示，绝不能因为回调本身出错而弄坏审计。
+            // 过期轮次的进度同样不许写 —— 否则新的那轮会被旧数字覆盖。
+            if (myGen !== generation) return
             try {
               state.done = Number(done) || 0
               state.total = Number(total) || 0
@@ -147,23 +181,31 @@ export function createAuditJob(runFn) {
         )
         return lastResult
       } catch (error) {
-        state.error = String(error?.message ?? error)
+        if (myGen === generation) state.error = String(error?.message ?? error)
         throw error
       } finally {
-        state.running = false
-        state.finishedAt = Date.now()
-        inflight = null
-        controller = null
+        // ★ 只有当前世代才有权收尾。过期轮次（被新一代取代的）什么都不碰。
+        if (myGen === generation) {
+          state.running = false
+          state.finishedAt = Date.now()
+          inflight = null
+          controller = null
+        }
       }
     })()
+    inflight = myInflight
 
     try {
-      const result = await inflight
+      const result = await myInflight
       return { result, joined: false }
     } catch (error) {
       // 审计失败也要把 state.error 带回去，否则面板只能显示一个空洞的
       // 「检查中」变回「立即检查」，用户无从知道是失败了还是没跑。
-      return { result: lastResult, joined: false, error: state.error || String(error?.message ?? error) }
+      return {
+        result: lastResult, joined: false,
+        ...(myGen === generation ? {} : { superseded: true }),
+        error: state.error || String(error?.message ?? error),
+      }
     }
   }
 
@@ -187,6 +229,10 @@ export function createAuditJob(runFn) {
       return { ok: true, aborted: true, already: true, reason: '中止请求已发出，等已发出的那几行收尾' }
     }
     state.aborted = true
+    // 只 abort **当前世代**的 controller。
+    //
+    // `controller` 是模块级变量，新一轮会把它换掉；而某个旧轮次的收尾代码
+    // 若还持有旧引用就不能再碰它。这里读的是当下的那一个，正好对应当前世代。
     try { controller?.abort() } catch { /* abort 失败不该让调用方崩 */ }
     return { ok: true, aborted: true, already: false, reason: '已请求中止：正在跑的那几行会收尾，其余不再开始' }
   }

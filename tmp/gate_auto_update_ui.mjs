@@ -2843,6 +2843,58 @@ section('审计行的来源必须直接可见')
     `a=${a.elapsedMs} b=${b.elapsedMs} delta=${b.elapsedMs - a.elapsedMs}`)
 }
 
+// ── 停止之后再检查：必须立刻开新一轮，不许等被中止的旧轮 ─────────────────
+//
+// 2026-12-18 真机：「点检查 → 点停止 → 再点检查」会卡住，然后才继续执行。
+// 两个缺陷叠加：
+//   ① `run()` 无条件 `await inflight` —— 中止只发了信号，旧轮还在收尾
+//      （已发出的行各带 90 秒硬超时），再点检查就成了「先等它跑完」。
+//   ② 旧轮的 `finally` 会写 `state.running=false; inflight=null`，
+//      即使不等，也会把**刚开的新一轮**抹掉。
+//
+// 判据用假 runFn 精确复现这个时序，不依赖真网络。
+{
+  const { createAuditJob } = await import('../plugins/dsh-auto-update/lib/audit-job.js')
+  let round = 0
+  const job = createAuditJob(async (opts, onProgress) => {
+    round += 1
+    const my = round
+    const sig = opts.signal
+    const total = 20
+    for (let i = 0; i < total; i++) {
+      if (sig?.aborted) { onProgress(i, total); return { at: 'x', total: i, cancelledRows: total - i, round: my } }
+      await new Promise((r) => setTimeout(r, 80))
+      onProgress(i + 1, total)
+    }
+    return { at: 'x', total, round: my }
+  })
+
+  const p1 = job.run({ force: false })
+  await new Promise((r) => setTimeout(r, 260))
+  const ab = job.abort()
+  check('停止后重开: abort 被接受', ab?.accepted !== false && ab?.aborted === true, JSON.stringify(ab))
+
+  // ★ 关键：再点检查必须**立刻**回到 running 的新一轮，而不是等旧轮收尾。
+  const t0 = Date.now()
+  const p2 = job.run({ force: false })
+  await new Promise((r) => setTimeout(r, 120))
+  const s = job.snapshot()
+  check('停止后重开: 新的一轮已经开跑（不是卡在等待）',
+    s.running === true && s.done >= 1, JSON.stringify({ running: s.running, done: s.done }))
+
+  const r2 = await p2
+  const dt2 = Date.now() - t0
+  check('停止后重开: 第二轮完整跑完（20 行，不是被旧轮抹掉）',
+    r2?.result?.round === 2 && r2?.result?.total === 20, JSON.stringify({ round: r2?.result?.round, total: r2?.result?.total }))
+  check('停止后重开: 第二轮没有被旧轮收尾拖住', dt2 < 3000, 'dt2=' + dt2)
+
+  const r1 = await p1
+  check('停止后重开: 第一轮真的被中止（没跑满 20 行）',
+    (r1?.result?.total ?? 99) < 20, JSON.stringify({ total: r1?.result?.total }))
+  check('停止后重开: 第一轮如实报出未跑的行数',
+    (r1?.result?.cancelledRows ?? 0) > 0, JSON.stringify({ cancelledRows: r1?.result?.cancelledRows }))
+}
+
 // 汇总
 // ══════════════════════════════════════════════════════════════════════
 

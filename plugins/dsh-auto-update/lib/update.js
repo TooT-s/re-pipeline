@@ -1747,15 +1747,24 @@ export async function audit(inv, options = {}) {
       if (idx >= list.length) return
       const entry = list[idx]
       // 取消检查点：每行开始前一次。已发出的那一行会自然跑完（有 90 秒硬超时）。
+      //
+      // ⚠ 这里必须 **break** 而不是 `continue`。
+      //
+      // 第一版写的是 continue ——「把剩下的行标成没检查，然后接着下一行」。
+      // 听起来对，实际是让 worker **空转跑完全部剩余行**：342 行里已跑 100 行时
+      // 点停止，剩下 242 行仍然要一条条走完循环（每条都写 results、都回调进度），
+      // 于是「停止」之后 `done/total` 继续爬到 342/342、`running` 迟迟不转 false。
+      // 2026-12-18 真机：点停止 20 秒后 job 仍在跑，用户再点检查就卡住（见 run()
+      // 里 inflight 的处理）。用户的原话是「点停止再点检查会卡住，然后继续执行检查」
+      // —— 前半句是这里的空转，后半句是 run() 的重复等待。
+      //
+      // break 之后，未处理的行保持 `results[idx] === undefined`，由下面的
+      // `for (const row of results) if (row)` 自然过滤掉，并靠 `cancelledRows`
+      // 把「有多少行没查」如实报出去。**不写占位行**：写 242 个 unknown 会在面板上
+      // 变成 242 行「无法判定」，而真相是「用户让它们别查了」—— 那是两件事。
       if (aborted()) {
-        cancelledRows++
-        results[idx] = {
-          name: entry.name, kind: entry.kind, managed: entry.managed || null, state: 'unknown',
-          local: null, latest: null, via: 'cancelled', upstream: null, channel: 'manual',
-          note: '本轮审计被用户中止，这一条没有检查', remedy: null,
-        }
-        reportProgress()
-        continue
+        cancelledRows += list.length - idx
+        return
       }
       const probe = probeLocal(entry, overrides)
       const needGithub = probe.upstream?.eco === 'github' || (!probe.upstream && entry.kind === 'skill' && entry.repo)
