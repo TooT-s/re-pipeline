@@ -751,6 +751,20 @@ export async function judge(entry, ctx, opts = {}) {
   let upstream = probe.upstream
   let local = probe.local
   let via = probe.via
+  // 采集器在行上直接写明的版本（`npm i -g` 的全局包走这条）。
+  //
+  // npm 全局包的可执行是 `<prefix>/<cli>.cmd`（shim），不是包目录，所以
+  // `probeLocal` 只看到「一个裸二进制」，跑 `--version` 又常常不打印版本
+  // （实测 pnpm.cmd 直接空输出），于是 `local` 恒为 null —— 上游版本读到了、
+  // 本地读不到，7 条全判 unknown（2026-12-18）。
+  //
+  // 而采集器读的是 `<node_modules>/<pkg>/package.json` 的 `version`，
+  // 那是**同一个包**的权威版本声明，比跑 --version 可靠。所以：
+  // probe 读不到时才采用它（probe 是现场证据，优先级仍然更高）。
+  if (!local && entry.version) {
+    local = String(entry.version)
+    via = via && via !== 'none' ? via : 'package.json(collector)'
+  }
   // 采集器在行上直接写明的坐标（`pypi:cad` / `npm:x`）。
   //
   // `uv tool install` 装的独立 CLI 就走这条：它的 command 是

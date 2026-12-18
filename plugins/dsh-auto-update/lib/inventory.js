@@ -795,6 +795,127 @@ function uvToolsRoot() {
   return home ? join(home, '.local', 'share', 'uv', 'tools') : null
 }
 
+/**
+ * `npm i -g` 装的**全局包**（2026-12-18 补的第二类遗漏形态）。
+ *
+ * ## 为什么与 uv tool 必须分开写
+ *
+ * 两类安装形态的元数据**完全不同**，判据不能复用：
+ *   uv tool   → `uv-receipt.toml` 里有 requirements/entrypoints，权威且干净；
+ *   npm -g    → 没有 receipt，只有 `node_modules/<name>/package.json`，
+ *               而 bin 的形态有两种（字符串 / `{name: path}` 映射），
+ *               还要排除「这个包只是别人的依赖」这种情况。
+ *
+ * ## 实测缺口（2026-12-18）
+ *
+ * 本机 11 个 npm 全局包里 **8 个完全不可见**：
+ *   @alibaba-group/open-code-review、@el4cteo/fast-anything、@mnemon-dev/mnemon、
+ *   apk-mitm、pnpm、webcrack …（另有 chrome-devtools-mcp 恰好因被 MCP 配置
+ *   引用而以另一个显示名出现，不算漏）。
+ * 审计原来只盘点「配置里登记过的 MCP + skill + 插件」，这些纯 CLI 工具没有
+ * 任何配置引用它们，于是永远不出现 —— 也就永远看不到有新版。
+ *
+ * ## 两个必须守住的边界
+ *
+ * 1. **只收顶层包**：`node_modules/<name>/node_modules/**` 里的是依赖，不是全局安装。
+ *    scope 包（`@scope/name`）是真包，要收；但 `@scope/.hidden` 是 npm 的暂存目录
+ *    （实测 `@anthropic-ai/.claude-code-ReTmIQKT`），它的名字以点开头，跳过。
+ * 2. **已被 MCP 行引用的跳过**：同一个包既是 MCP 又是 CLI 时，交给 MCP 行判
+ *    （那行知道真实调用参数），不重复列两行、更不让两行给出不同结论。
+ *
+ * @param {Set<string>} alreadyReferenced - 已被其它行引用的包名（小写）。
+ * @returns {Array<object>} 形状与其它行一致（kind:'mcp'，managed:'npm-global'）。
+ */
+export function collectNpmGlobals(alreadyReferenced = new Set()) {
+  const root = npmGlobalRoot()
+  const out = []
+  if (!root) return out
+  // 已引用集合可能是**包名**（`@alibaba-group/open-code-review`）也可能是
+  // **CLI 名**（`ocr`）—— 调用方两种口径都会放进来，所以两个都要比。
+  // 实测 2026-12-18：只比包名时，`ocr`（= @alibaba-group/open-code-review 的
+  // 可执行名）照样被收进来，与引用它的那行重复。门禁的阴性对照抓到的就是这个。
+  const want = (pkgName, cliName) => {
+    const s = alreadyReferenced
+    return !s.has(String(pkgName).toLowerCase()) && !s.has(String(cliName).toLowerCase())
+  }
+
+  const pushPkg = (dir, name) => {
+    const pj = readJson(join(dir, 'package.json'))
+    if (!pj || !pj.version) return
+    // 没有 bin 的是「库」不是「工具」：没有可执行入口就没有「该不该升级」可言，
+    // 全收进来只会让面板多一堆用户根本不会用的条目。
+    const bin = pj.bin
+    const hasBin = typeof bin === 'string'
+      || (bin && typeof bin === 'object' && Object.keys(bin).length > 0)
+    if (!hasBin) return
+    // 可执行名（用户认的是它）：字符串形态用包名尾段，映射形态取第一个键。
+    const cliName = typeof bin === 'string'
+      ? String(name).split('/').pop()
+      : Object.keys(bin)[0]
+    if (!want(name, cliName)) return
+    // shim 路径：npm 把它放在 <prefix>/<cliName>.cmd（Windows）或 <prefix>/<cliName>。
+    // 这个路径是 probe 认 npm 形态的依据，必须给真实的那个。
+    const prefix = root.replace(/[\\/]node_modules[\\/]?$/, '')
+    const shim = process.platform === 'win32'
+      ? join(prefix, `${cliName}.cmd`)
+      : join(prefix, cliName)
+    out.push({
+      name: cliName,
+      kind: 'mcp',
+      managed: 'npm-global',
+      source: `npm-global:${name}`,
+      transport: 'stdio',
+      command: existsSync(shim) ? shim : null,
+      args: [], url: null, enabled: true, entryId: null,
+      npmGlobal: { dir, packageName: name, cliName, shim: existsSync(shim) ? shim : null },
+      version: String(pj.version),
+      // 上游坐标：全局包一定来自 npm registry。
+      upstream: `npm:${name}`,
+      description: shortDescriptionOf(pj.description),
+      aboutSource: 'npm-global',
+      toolCount: null,
+    })
+  }
+
+  let entries = []
+  try { entries = readdirSync(root, { withFileTypes: true }) } catch { return out }
+  for (const ent of entries) {
+    if (!ent.isDirectory()) continue
+    const name = ent.name
+    if (name.startsWith('.')) continue            // 隐藏/暂存目录
+    const full = join(root, name)
+    if (name.startsWith('@')) {
+      // scope 目录：再下一层才是真包
+      let subs = []
+      try { subs = readdirSync(full, { withFileTypes: true }) } catch { continue }
+      for (const sub of subs) {
+        if (!sub.isDirectory() || sub.name.startsWith('.')) continue
+        pushPkg(join(full, sub.name), `${name}/${sub.name}`)
+      }
+    } else {
+      pushPkg(full, name)
+    }
+  }
+  return out
+}
+
+/** npm 全局 node_modules 根。只读环境变量，不猜。 */
+function npmGlobalRoot() {
+  if (process.platform === 'win32') {
+    const roaming = process.env.APPDATA
+    return roaming ? join(roaming, 'npm', 'node_modules') : null
+  }
+  const home = process.env.HOME
+  return home ? join(home, '.npm-global', 'lib', 'node_modules') : null
+}
+
+/** package.json 的 description 压成一句（复用 skill 那套 60 字截断口径）。 */
+function shortDescriptionOf(s) {
+  const t = String(s || '').replace(/\s+/g, ' ').trim()
+  if (!t) return null
+  return t.length <= 120 ? t : t.slice(0, 118) + '…'
+}
+
 export function inventory() {
   const native = collectNativeMcp()
   const panel = collectPanelMcp()
@@ -829,16 +950,38 @@ export function inventory() {
   let uvTools = []
   try { uvTools = collectUvTools(referenced) } catch { uvTools = [] }
 
+  // 第二类遗漏形态：`npm i -g` 的全局包（2026-12-18）。
+  //
+  // 与 uv 一样先算「已被引用」再补没人管的。这里额外要排除两类噪音：
+  //   · 对上 `mcp` 行里出现的 npm 包名（`upstream: 'npm:x'` / channel 含 npm）；
+  //   · 对上命令路径里出现的 `node_modules/<name>` 段。
+  // 否则 chrome-devtools-mcp 这类会被 MCP 行与全局行各列一次。
+  const referencedNpm = new Set()
+  for (const r of mcp) {
+    const up = String(r.upstream || '')
+    const m = /^npm:(.+)$/i.exec(up)
+    if (m) referencedNpm.add(m[1].toLowerCase())
+    const cmd = String(r.command || '')
+    const seg = /[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/i.exec(cmd)
+    if (seg) referencedNpm.add(seg[1].replace(/[\\/]/g, '/').toLowerCase())
+    // 显示名通常就是 CLI 名（chrome-devtools ↔ chrome-devtools-mcp 不一致，
+    // 但行上的 name 与派生的 cliName 至少一边会对上，所以两边都放进去）。
+    if (r.name) referencedNpm.add(String(r.name).toLowerCase())
+  }
+  let npmGlobals = []
+  try { npmGlobals = collectNpmGlobals(referencedNpm) } catch { npmGlobals = [] }
+
   return {
     at: new Date().toISOString(), profile: PROFILE, profileDir: PROFILE_DIR,
     counts: {
       mcp: mcp.length, nativeMcp: native.length, panelMcp: panel.length,
-      skills: skills.length, plugins: plugins.length, uvTools: uvTools.length,
+      skills: skills.length, plugins: plugins.length,
+      uvTools: uvTools.length, npmGlobals: npmGlobals.length,
     },
-    // uv tool 行并进 mcp 数组：它们走的是同一条判定链（kind:'mcp' + uv-tool 形态
-    // 已被 probe/judge 支持），分开放反而要在 update 侧再写一遍分支。
-    // `managed:'uv-tool'` 是区分它们的标记。
-    mcp: [...mcp, ...uvTools],
+    // uv tool 与 npm 全局行都并进 mcp 数组：它们走同一条判定链
+    // （kind:'mcp' + 各自的 probe 形态），分开放反而要在 update 侧再写分支。
+    // `managed` 是区分它们的标记。
+    mcp: [...mcp, ...uvTools, ...npmGlobals],
     skills, plugins,
   }
 }

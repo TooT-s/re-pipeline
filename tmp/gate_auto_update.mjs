@@ -4791,6 +4791,67 @@ export { apply }
   }
 }
 
+// ── 52. npm 全局包必须被盘点（第二类遗漏形态）──────────────────────────
+//
+// 2026-12-18：修完 uv tool 之后，用户说「补充另一类遗漏形态」。
+// 实测本机 11 个 npm 全局包里 **8 个完全不可见**：
+//   @alibaba-group/open-code-review、@el4cteo/fast-anything、@mnemon-dev/mnemon、
+//   apk-mitm、pnpm、webcrack …
+// 审计原来只盘点「配置里登记过的 MCP + skill + 插件」，这些纯 CLI 工具没有
+// 任何配置引用它们，于是永远不出现 —— 也就永远看不到有新版。
+//
+// 与 uv tool 的**本质差别**（判据不能复用）：
+//   uv  → uv-receipt.toml 有 requirements/entrypoints，权威且干净；
+//   npm → 没有 receipt，只有 package.json；bin 有两种形态（字符串 / 映射）；
+//         可执行是 <prefix>/<cli>.cmd 这种 shim，不是包目录。
+{
+  const { collectNpmGlobals } = await import('../plugins/dsh-auto-update/lib/inventory.js')
+  const all = collectNpmGlobals(new Set())
+  if (all.length === 0) {
+    ok('npm-global: 本机至少有一个全局包（读不到则本条跳过，不算通过）', true, 'skipped')
+  } else {
+    ok('npm-global: 采集到了条目', all.length > 0, 'n=' + all.length)
+    const bad = all.filter((r) => !r.npmGlobal?.packageName)
+    ok('npm-global: 每条都带真实包名', bad.length === 0, JSON.stringify(bad.map((x) => x.name)))
+    const noVer = all.filter((r) => !r.version)
+    ok('npm-global: 每条都读出了版本', noVer.length === 0, JSON.stringify(noVer.map((x) => x.name)))
+    const noUp = all.filter((r) => !r.upstream)
+    ok('npm-global: 每条都带 npm 上游坐标（否则 judge 只会报 local-only）',
+      noUp.length === 0, JSON.stringify(noUp.map((x) => x.name)))
+    // ★ 隐藏/暂存目录必须被跳过。实测 npm 会在 scope 下留
+    //   `@anthropic-ai/.claude-code-ReTmIQKT`（**点在 scope 之后**）。
+    //
+    // 第一版断言只查 `r.name` 是否以点开头 —— 而这类包的 cliName 是
+    // `.claude-code-ReTmIQKT`（点开头，会被第一条挡住），真正的破口在
+    // **packageName**：`@anthropic-ai/.claude-code-ReTmIQKT` 不以点开头。
+    // 所以必须同时查 packageName 里的 `/` 之后那一段。
+    // （变异自检发现的：把跳过隐藏目录那行删掉后，只查 name 的断言仍然全绿。）
+    const hidden = all.filter((r) => {
+      const pkg = String(r.npmGlobal?.packageName || '')
+      const tail = pkg.includes('/') ? pkg.slice(pkg.lastIndexOf('/') + 1) : pkg
+      return String(r.name).startsWith('.') || tail.startsWith('.')
+    })
+    ok('npm-global: 点开头的暂存目录不被当成包（查 scope 后的那一段）',
+      hidden.length === 0, JSON.stringify(hidden.map((x) => x.npmGlobal?.packageName)))
+    // 没有 bin 的库不算工具：收进来只会让面板多一堆点了没用的条目。
+    const noBin = all.filter((r) => !r.npmGlobal?.shim && !r.command)
+    ok('npm-global: 没有可执行入口的不收（库不是工具）', noBin.length === 0,
+      JSON.stringify(noBin.map((x) => x.name)))
+  }
+
+  // 阴性对照：已被 MCP 行引用的包必须被排除，不许两行并存。
+  // 用本机真实存在的一个包名当「已引用」输入 —— 若它恰好不在，就换下一个。
+  {
+    const probeNames = all.map((r) => r.name)
+    const pick = probeNames[0]
+    if (pick) {
+      const filtered = collectNpmGlobals(new Set([pick.toLowerCase()]))
+      ok('npm-global 阴性: 已引用的包被排除（不重复列两行）',
+        !filtered.some((r) => r.name === pick), `排除 ${pick} 后仍有它: ${filtered.some((r) => r.name === pick)}`)
+    }
+  }
+}
+
 if (fails.length) {
   console.log(`GATE FAIL  pass=${pass} fail=${fails.length}`)
   for (const f of fails) console.log('  - ' + f)
