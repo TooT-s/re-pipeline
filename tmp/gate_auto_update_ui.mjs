@@ -2820,6 +2820,29 @@ section('审计行的来源必须直接可见')
   }
 }
 
+// ── job 快照：已结束的 elapsedMs 是历史事实，不许随查询时间增长 ────────────
+//
+// 2026-12-18 实测：状态快照报 `elapsedMs: 7033966`（**117 分钟**），
+// 而那一轮真实墙钟只有几分钟 —— job 结束很久之后，每次轮询仍在用
+// 「现在减开始」重算。面板据此显示「已跑 117 分钟」，读起来像卡死。
+//
+// 这是「读一个快照时顺带改写了事实」的典型形态：running 为 false 时，
+// elapsedMs 必须是 finishedAt - startedAt，且两次轮询之间**逐字节相同**。
+{
+  const { createAuditJob } = await import('../plugins/dsh-auto-update/lib/audit-job.js')
+  const job = createAuditJob(async () => {
+    await new Promise((r) => setTimeout(r, 350))
+    return { at: 'x', total: 1, rows: [] }
+  })
+  await job.run({ force: false })
+  const a = job.snapshot()
+  await new Promise((r) => setTimeout(r, 900))
+  const b = job.snapshot()
+  check('job: 结束时有真实耗时（>0，证明这条判据不是恒真）', a.elapsedMs >= 300, 'a=' + a.elapsedMs)
+  check('job: 结束后的 elapsedMs 不随轮询增长', a.elapsedMs === b.elapsedMs,
+    `a=${a.elapsedMs} b=${b.elapsedMs} delta=${b.elapsedMs - a.elapsedMs}`)
+}
+
 // 汇总
 // ══════════════════════════════════════════════════════════════════════
 

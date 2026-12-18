@@ -70,7 +70,16 @@ export function createAuditJob(runFn) {
     error: state.error,
     // 已经跑了几秒：面板可以用它区分「刚开始」与「已经很久了」，
     // 而不是只会写「检查中」三个字。
-    elapsedMs: state.startedAt ? Date.now() - state.startedAt : 0,
+    //
+    // ⚠ 跑完之后必须钉在 `finishedAt`，不能继续用 `Date.now()`。
+    // 2026-12-18 实测：状态快照里报 `elapsedMs: 7033966`（117 分钟），
+    // 而那一轮真实墙钟只有几分钟 —— 因为 job 结束很久之后每次轮询仍在
+    // 用「现在减开始」重新算。面板拿它显示「已跑 117 分钟」，读起来像
+    // 卡死了，而它早就结束了。这是「读快照时顺带改写了事实」的典型形态：
+    // 已结束的耗时是**历史事实**，不该随查询时间增长。
+    elapsedMs: state.startedAt
+      ? Math.max(0, (state.running ? Date.now() : (state.finishedAt || Date.now())) - state.startedAt)
+      : 0,
     joinedCount: state.joinedCount,
     // 面板据此决定「停止」按钮该不该出现、以及点了之后怎么措辞。
     aborted: state.aborted === true,
