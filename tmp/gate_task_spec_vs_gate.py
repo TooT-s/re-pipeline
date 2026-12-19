@@ -100,6 +100,32 @@ def main():
             pass_n += 1
             continue
 
+        # S4 (R137, 2026-12-20): the tracked copy and the deployed copy must be byte-identical.
+        # The prompt used to live ONLY under ~/.dsh/profiles/ablation/tasks/, outside any repo:
+        # R134 edited the docstring, never saw the prompt, and reported the task fixed. A file
+        # no repo tracks cannot be diffed, reviewed, or rolled back. Now the tracked copy is the
+        # one this gate reads, and any drift from the deployed copy fails loudly.
+        dep = c.get("visible_spec_deployed_copy")
+        if dep:
+            tracked_path = os.path.join(ROOT, c["visible_spec_extra"][0]) \
+                if c.get("visible_spec_extra") else None
+            dep_text = read((dep, None))
+            trk_text = io.open(tracked_path, encoding="utf-8", errors="replace").read() \
+                if tracked_path and os.path.exists(tracked_path) else None
+            if dep_text is None:
+                print(f"  FAIL  S4 {task}: 部署副本取不到 -> {dep}")
+                fail_n += 1
+            elif trk_text is None:
+                print(f"  FAIL  S4 {task}: 仓库副本取不到 -> {tracked_path}")
+                fail_n += 1
+            elif dep_text != trk_text:
+                print(f"  FAIL  S4 {task}: 仓库副本与部署副本不一致（改了其中一份没同步）"
+                      f" tracked={len(trk_text)}B deployed={len(dep_text)}B")
+                fail_n += 1
+            else:
+                print(f"  PASS  S4 {task}: 仓库副本与部署副本逐字节一致（{len(trk_text)}B）")
+                pass_n += 1
+
         # S1 the gate states its contract in its own header
         has_contract = all(k in gate for k in c["contract_terms"])
         if has_contract:
