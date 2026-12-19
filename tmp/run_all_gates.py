@@ -117,6 +117,15 @@ ghidra_hard heavy_timeout shell_apk triage_hard jeb_disasm
 # 前两次尝试就是被解释器坑了：它们 import `ops/uc_batch_lib.py` →
 # `from unicorn import ...`，只有 D:/python.exe 有 unicorn，
 # 用 sys.executable 跑必然 ModuleNotFoundError → rc=1 → 假 RED。
+# 2026-12-19：已知红、但**必须留着**的判据。它们在 `--changed` 与默认档里不参与门控
+# （否则一个真实缺口会把所有人的提交堵死），但 `--only` 点名可以跑，且台账里必须有记录 ——
+# 悄悄不登记，是这个缺口长期没人看见的原因。
+OPTIONAL_GATES = [
+    # 实测红：corpus/manifest.json 登记了 3 个分发包 ZIP（493 MB），磁盘与 git 里都不存在。
+    # 要么恢复文件，要么退役登记项，二者都不做，manifest 就是假的。
+    "corpus_integrity",
+]
+
 ORDER += [
     "cached_builduc",      # D:/python.exe；对照 20/20 一致
     "hunt_hit_criteria",   # D:/python.exe；13 passed 0 failed
@@ -342,11 +351,17 @@ def _git_changed(ref):
 
 if ONLY:
     picked = [g.strip() for g in ONLY.split(",") if g.strip()]
-    unknown = [g for g in picked if g not in set(ORDER)]
+    # R44b: --only must accept OPTIONAL_GATES too. Otherwise a gate registered as optional is
+    # unreachable by name as well as by --changed, and the list is decorative.
+    unknown = [g for g in picked if g not in set(ORDER) | set(OPTIONAL_GATES)]
     if unknown:
         print("--only 里有 ORDER 不认识的 gate：%s" % unknown, flush=True)
         sys.exit(2)
-    SELECTED = [g for g in ORDER if g in set(picked)]
+    # R44c: SELECTED was built from ORDER only, so an optional gate passed by name was validated
+    # as known and then dropped — the run reported "选择结果为空 … 不要当作通过" (correctly refusing
+    # to call it a pass, but never actually running the gate). Build from both lists, keeping
+    # ORDER's order first.
+    SELECTED = [g for g in list(ORDER) + list(OPTIONAL_GATES) if g in set(picked)]
     selection_note = "--only %s" % ONLY
 elif MODE == "full":
     SELECTED = list(ORDER)

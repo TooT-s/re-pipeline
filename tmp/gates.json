@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 34,
+  "fast": 35,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 71,
+ "count": 72,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -180,6 +180,15 @@
    ],
    "desc": "gate-bench: caps.total 不许把 min(limit, real) 当成「上游一共这么多」。",
    "tier": "slow"
+  },
+  "corpus_integrity": {
+   "cost": 1.2,
+   "deps": [
+    "corpus/manifest.json",
+    "ops/samples-batch.py"
+   ],
+   "desc": "gate_corpus_integrity.py — enforce \"verify before use\" for the sample corpus.",
+   "tier": "fast"
   },
   "coverage_denominator": {
    "cost": 251.1,
@@ -652,5 +661,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11935.5
+ "total_cost": 11936.7
 }

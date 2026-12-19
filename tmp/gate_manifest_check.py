@@ -62,6 +62,13 @@ def order_of():
         names += re.findall(r'"([a-z0-9_]+)"', m.group(1))
     for m in re.finditer(r'^ORDER \+= \["([a-z0-9_]+)"\]', src, re.M):
         names.append(m.group(1))
+    # OPTIONAL_GATES: registered, deliberately excluded from the default tier (a known-red gate
+    # must not block everyone's commit), but still a real registration — it must appear in the
+    # ledger and be runnable via --only. Counting it here stops C4 from reporting it as
+    # "on disk, unregistered", which is what happened on the first attempt.
+    m_opt = re.search(r'^OPTIONAL_GATES = \[(.*?)\]', src, re.S | re.M)
+    if m_opt:
+        names += re.findall(r'"([a-z0-9_]+)"', m_opt.group(1))
     seen, out = set(), []
     for n in names:
         if n not in seen:
