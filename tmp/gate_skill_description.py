@@ -37,7 +37,7 @@ CAP = 500
 RUN = 80
 
 TRIGGER = re.compile(
-    r"(use when|use this when|use for|when the (person|user)|when asked| triggered by|"
+    r"(use\s+(?:this\s+)?(?:skill\s+)?when|use for|when the (person|user)|when asked|triggered by|"
     r"触发|适用于|当用户|当需要|该技能用于|使用时)",
     re.I,
 )
