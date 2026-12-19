@@ -43,6 +43,7 @@ MANUAL_COST = {
     "count_claims": 0.1,       # 2026-12-20 实测 100ms（读两份文档 + 台账计数）
     "slim_content": 0.2,       # 2026-12-20 实测 200ms（解析两份文档的代码块/节/表头）
     "delivery_provenance": 0.3, # 2026-12-20 实测 300ms（读交付物+计分卡+git show ablation/C）
+    "task_spec_vs_gate": 0.2, # 2026-12-20 实测 200ms（git show 两条 ref + 术语比对）
     "gh_mcp": 2.26,            # 2026-12-14 实测 2258ms
     "bili_objective_ttl": 0.2, # 2026-12-15 实测 160-200ms（3 轮 0.16/0.16/0.16 + runner 0.2）
     # 2026-12-16 实测（本机，node 直跑 + runner 的 python 转发开销可忽略）：
@@ -100,6 +101,8 @@ MANUAL_DEPS = {
     # R52: reads ~/.dsh/skills 与 ~/.agents/skills —— 用户目录，不在仓库里。
     # 用 AGENTS.md 作为「叙述性依赖」：AGENTS.md 若改变了技能策略，这条判据就该重跑。
     "skill_description": ["AGENTS.md"],
+    "task_spec_vs_gate": ["tmp/agent-text-audit/task-contracts.json",
+                          "tmp/agent-text-audit/PREREGISTRATION.md"],
     "delivery_provenance": ["AGENTS.md", "reports/agent-text-ablation-scorecard.md"],
     "slim_content": ["AGENTS.md", "tmp/agent-text-audit/AGENTS.slim.md"],
     "count_claims": ["AGENTS.md", "tmp/agent-text-audit/AGENTS.slim.md", "tmp/gates.json"],

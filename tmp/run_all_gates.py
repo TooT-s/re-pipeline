@@ -128,6 +128,9 @@ OPTIONAL_GATES = [
     # 47 个技能的「何时该加载」写在第 500 字符之后 —— 模型在目录里根本看不到。
     # 它改的是用户已安装的技能（多数来自市场），所以只报告、不自动改写。
     "skill_description",
+    # 已知红：T3 种子文档与 P1 判据语义冲突（见 reports/t3-spec-vs-gate-conflict.md）。
+    # 修种子之前它不该阻断别人的提交，但必须可见、可按名跑。
+    "task_spec_vs_gate",
 ]
 
 ORDER += [

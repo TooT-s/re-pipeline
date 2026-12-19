@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 44,
+  "fast": 45,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 81,
+ "count": 82,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -712,6 +712,15 @@
    "desc": "gate: 「证据文本截断后当判据」扫描器的判据有效性。",
    "tier": "fast"
   },
+  "task_spec_vs_gate": {
+   "cost": 0.2,
+   "deps": [
+    "tmp/agent-text-audit/PREREGISTRATION.md",
+    "tmp/agent-text-audit/task-contracts.json"
+   ],
+   "desc": "gate_task_spec_vs_gate.py — a hidden gate may not demand a semantic the visible spec denies.",
+   "tier": "fast"
+  },
   "timeout_evidence": {
    "cost": 10.0,
    "deps": [
@@ -780,5 +789,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11938.7
+ "total_cost": 11938.9
 }
