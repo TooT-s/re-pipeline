@@ -183,3 +183,6 @@ corpus/**/*.part
 !/tmp/agent-text-audit/verify_cells.py
 !/tmp/agent-text-audit/task-contracts.json
 !/tmp/agent-text-audit/tasks/T3.txt
+# 父目录被 * 排除时，必须先放行目录本身，negation 才会对里面的文件生效。
+!/tmp/agent-text-audit/tasks/
+!/tmp/agent-text-audit/tasks/*
