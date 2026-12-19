@@ -279,8 +279,8 @@
   "lines": "L221",
   "quote": "完整报告：[reports/semble-vs-xerj-bench.md](reports/semble-vs-xerj-bench.md)。",
   "class": "keep-minimal",
-  "evidence": "File exists: `reports/semble-vs-xerj-bench.md` (288 lines, verified with wc -l). A pointer, not a rule.",
-  "mechanism": "Keep as-is (or drop once the table above is deleted with it). No machine emits a doc cross-reference."
+  "evidence": "File exists: `reports/semble-vs-xerj-bench.md` (288 lines, verified with wc -l). A pointer, not a rule. | R71: 它是该报告的**唯一指针**；曾因「事实已内联」被删，而内联事实又被判为「报告里有」，形成循环 —— 两边都消失。",
+  "mechanism": "引擎分工（实测 n=17, k=10）：自然语言检索 → semble（rank1 3/8 vs 0/8，token 约 1/4）；已知符号 → `xerj_def`（9/9 rank1）。并集只多 1 个命中却要 2 倍 token。完整实测：[reports/semble-vs-xerj-bench.md](reports/semble-vs-xerj-bench.md)。"
  },
  {
   "id": "1A-1",
@@ -813,5 +813,50 @@
   "class": "enforce",
   "evidence": "Ran both: `D:/python.exe tmp/gate_gh_batch.py` -> \"PASS 455   FAIL 0\"; `D:/python.exe tmp/mut/run_mutants2.py` -> \"杀死 17/17\" (each mutant shows PASS 454 / FAIL 1 / KILLED).",
   "mechanism": "Enforced by the two scripts named; both execute and print the stated numbers."
+ },
+ {
+  "id": "head-0",
+  "section": "0.5",
+  "lines": "",
+  "quote": "### 0.5 样本库现状（详情见 [reports/sample-library-state.md](reports/sample-library-state.md)）",
+  "class": "keep-minimal",
+  "mechanism": "0.5 样本库现状（详情见 [reports/sample-library-state.md](reports/sample-library-state.md)）",
+  "evidence": "R68: 标题的唯一实质内容是指向证据文档的链接；标题此前未被分类，导致指针在精简版里静默消失。没有 emitter 会输出它。"
+ },
+ {
+  "id": "head-1",
+  "section": "0.5",
+  "lines": "",
+  "quote": "### 0.6 格式家族碰撞（详情见 [reports/format-family-collision.md](reports/format-family-collision.md)）",
+  "class": "keep-minimal",
+  "mechanism": "0.6 格式家族碰撞（详情见 [reports/format-family-collision.md](reports/format-family-collision.md)）",
+  "evidence": "R68: 标题的唯一实质内容是指向证据文档的链接；标题此前未被分类，导致指针在精简版里静默消失。没有 emitter 会输出它。"
+ },
+ {
+  "id": "head-2",
+  "section": "0.5",
+  "lines": "",
+  "quote": "### 0.7 门禁：按需跑，不要每次全量（详见 [reports/gate-ledger-defects.md](reports/gate-ledger-defects.md)）",
+  "class": "keep-minimal",
+  "mechanism": "0.7 门禁：按需跑，不要每次全量（详见 [reports/gate-ledger-defects.md](reports/gate-ledger-defects.md)）",
+  "evidence": "R68: 标题的唯一实质内容是指向证据文档的链接；标题此前未被分类，导致指针在精简版里静默消失。没有 emitter 会输出它。"
+ },
+ {
+  "id": "1A-ptr-lies",
+  "section": "1A",
+  "lines": "",
+  "quote": "gh-batch 的五处谎报及其判据见 [reports/gh-batch-lie-fixes.md](reports/gh-batch-lie-fixes.md)。",
+  "class": "keep-minimal",
+  "mechanism": "gh-batch 的五处谎报及其判据见 [reports/gh-batch-lie-fixes.md](reports/gh-batch-lie-fixes.md)。",
+  "evidence": "R69: 这是指向证据文档的唯一指针，删除后该文档不可达。"
+ },
+ {
+  "id": "1A-ptr-net",
+  "section": "1A",
+  "lines": "",
+  "quote": "大陆网络为何随时会断：[reports/gh-network-in-mainland-china.md](reports/gh-network-in-mainland-china.md)。",
+  "class": "keep-minimal",
+  "mechanism": "大陆网络为何随时会断：[reports/gh-network-in-mainland-china.md](reports/gh-network-in-mainland-china.md)。",
+  "evidence": "R69: 这是指向证据文档的唯一指针，删除后该文档不可达。"
  }
 ]

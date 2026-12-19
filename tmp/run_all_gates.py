@@ -149,6 +149,11 @@ ORDER += [
     # 2026-12-19：撤回必须开场可见。7 份报告把「上一版结论被推翻」埋在 2–17KB 处，
     # 而 dsh-crash-multisession-rca §2.3 甚至推翻了**另一份报告**的结论、那份自身无标记。
     "report_retraction",   # PASS 3 / FAIL 0（补了 7 条读前须知之后）
+    # 2026-12-19：delete-dup 声称「事实由某份报告产出」时，那份报告必须仍有指针可达 ——
+    # 否则事实和指针会一起被删（R71 的循环删除）。实测：回退到修前台账时 E2 立刻报出
+    # 10 条 semble-vs-xerj-bench 的循环依赖。
+    "ledger_emitter",      # PASS 5 / FAIL 0
+
 
     # 2026-12-19：AGENTS.md 引用的每个路径都必须存在。本轮手工发现 4 处死引用
     # （.WNCRY 三个脚本根本不存在、shell-bench.txt 不存在），这类缺陷 100% 可机器判定。

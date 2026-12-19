@@ -35,6 +35,9 @@
 
 <!-- section 0.5 -->
 - 同上（与 §0.3 重复）：先 `verify` 这一条目前靠人，`cmd_so` 不校验。
+- 0.5 样本库现状（详情见 [reports/sample-library-state.md](reports/sample-library-state.md)）
+- 0.6 格式家族碰撞（详情见 [reports/format-family-collision.md](reports/format-family-collision.md)）
+- 0.7 门禁：按需跑，不要每次全量（详见 [reports/gate-ledger-defects.md](reports/gate-ledger-defects.md)）
 
 <!-- section 0.6 -->
 - 真值只能来自独立实现：两家相同不算数，两家 == 第三实现才算。
@@ -56,7 +59,7 @@
 <!-- section 1 -->
 - One engine per question; open the cited file:line instead of pasting bulk output.
 - Exact literal/regex, or a file you already have open: grep tool, then read — no index needed.
-- Keep as-is (or drop once the table above is deleted with it). No machine emits a doc cross-reference.
+- 引擎分工（实测 n=17, k=10）：自然语言检索 → semble（rank1 3/8 vs 0/8，token 约 1/4）；已知符号 → `xerj_def`（9/9 rank1）。并集只多 1 个命中却要 2 倍 token。完整实测：[reports/semble-vs-xerj-bench.md](reports/semble-vs-xerj-bench.md)。
 
 <!-- section 1A -->
 - GitHub work goes through `ops/gh-batch.py`; the built-in plugins are gone (see below).
@@ -73,6 +76,8 @@
 - `stop_reason=transport` at per_page=25 means the window closed — wait, do not retry.
 - Keep as-is; it is a section header.
 - These five behaviours are pinned by gates; changing them means changing the gate first.
+- gh-batch 的五处谎报及其判据见 [reports/gh-batch-lie-fixes.md](reports/gh-batch-lie-fixes.md)。
+- 大陆网络为何随时会断：[reports/gh-network-in-mainland-china.md](reports/gh-network-in-mainland-china.md)。
 
 <!-- section 2 -->
 - Most datasets are `<prefix>-docs`; `*-docs` matches them all." The enumeration is illustrative; `xerj_map` is the authoritative list.

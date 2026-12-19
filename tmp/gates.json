@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 39,
+  "fast": 40,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 76,
+ "count": 77,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -412,6 +412,16 @@
    "desc": "gate: `cli-jeb disasm` 的判据与操作数渲染。",
    "tier": "medium"
   },
+  "ledger_emitter": {
+   "cost": 0.3,
+   "deps": [
+    "reports/semble-vs-xerj-bench.md",
+    "tmp/agent-text-audit/classification.json",
+    "tmp/agent-text-audit/skills-classification.json"
+   ],
+   "desc": "gate_ledger_emitter.py — a `delete-dup` may only cite an emitter that still reaches the model.",
+   "tier": "fast"
+  },
   "limit_effective": {
    "cost": 1237.1,
    "deps": [
@@ -733,5 +743,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11937.7
+ "total_cost": 11938.0
 }

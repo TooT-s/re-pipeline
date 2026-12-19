@@ -38,6 +38,7 @@ MANUAL_COST = {
     "doc_references": 0.2,     # 2026-12-19 实测 200ms（读 AGENTS.md + stat 路径）
     "skill_description": 0.6,  # 2026-12-19 实测 600ms（解析 290 个 SKILL.md 的 frontmatter）
     "report_retraction": 0.1,  # 2026-12-19 实测 100ms（扫 40 份报告的前 1-2KB 与标题）
+    "ledger_emitter": 0.3,     # 2026-12-19 实测 300ms（扫两个台账 623 条 + stat 路径）
     "gh_mcp": 2.26,            # 2026-12-14 实测 2258ms
     "bili_objective_ttl": 0.2, # 2026-12-15 实测 160-200ms（3 轮 0.16/0.16/0.16 + runner 0.2）
     # 2026-12-16 实测（本机，node 直跑 + runner 的 python 转发开销可忽略）：
@@ -95,6 +96,9 @@ MANUAL_DEPS = {
     # R52: reads ~/.dsh/skills 与 ~/.agents/skills —— 用户目录，不在仓库里。
     # 用 AGENTS.md 作为「叙述性依赖」：AGENTS.md 若改变了技能策略，这条判据就该重跑。
     "skill_description": ["AGENTS.md"],
+    "ledger_emitter": ["tmp/agent-text-audit/classification.json",
+                       "tmp/agent-text-audit/skills-classification.json",
+                       "reports/semble-vs-xerj-bench.md"],
     "report_retraction": ["reports/AGGREGATOR-PHILOSOPHY-AUDIT.md",
                          "reports/agent-text-ablation-scorecard.md",
                          "reports/agent-text-scope-and-coverage.md",
