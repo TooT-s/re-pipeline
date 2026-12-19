@@ -138,6 +138,10 @@ ORDER += [
     # 它们是 W1 必须在分支上、W2 默认档可跑、W3 --full 只在改 runner/manifest 时用。
     # 阳性对照：detach HEAD 后 W1 立刻判红（已实测 exit 1）。
     "workflow_discipline", # PASS 6 / FAIL 0
+    # 2026-12-19：把「声称已强制、实则无人管」这个反复出现的失败形态本身变成判据。
+    # 它读分类台账，拒绝任何「标 enforce 却不指出可核对产物」的行；阳性对照用 R45 之前的
+    # 真实台账（5 条 proposed:）验证过会变红。
+    "claim_discipline",    # PASS 3 / FAIL 0
 ]
 
 # 2026-12-14：`gh_mcp` 是 `tmp/` 下唯一「盘上有、ORDER 里没有」的 gate。

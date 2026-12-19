@@ -160,7 +160,7 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 
 gate 的描述不在本文档里，在 **`tmp/gates.json`**（机器可读：tier / cost / deps / desc）。
 查某条守什么：`D:/python.exe tmp/build_gate_manifest.py`（重算）或直接读 json。
-**加 gate 的规则**：必须有 `deps`、有 docstring、有实测耗时，且总数 <= 72；
+**加 gate 的规则**：必须有 `deps`、有 docstring、有实测耗时。上限分两个数，各自盯一件事：**默认档总耗时 <= 3 分钟**（每次提交真正要付的代价，现 36 条 / 128.7 s）与**全量总耗时 <= 240 分钟**（发版才付，现 73 条 / 199 分钟）。原来的「总数 <= 72」把这两件事混成一个数 —— 结果是一条 0.1 s 的只读判据和一条 60 分钟的反编译判据占同样预算，于是「先删再增」会把人推向**删便宜的覆盖面、留贵的**，方向正好反了。
 `tmp/gate_manifest_check.py` 会把不合规的判红 —— 加 gate 的边际成本由所有人承担，
 收益只由加的人享受，所以必须先删再增。
 

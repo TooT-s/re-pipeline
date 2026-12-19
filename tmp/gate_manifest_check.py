@@ -35,8 +35,15 @@ MANIFEST = os.path.join(ROOT, "tmp", "gates.json")
 RUNNER = os.path.join(ROOT, "tmp", "run_all_gates.py")
 AGENTS = os.path.join(ROOT, "AGENTS.md")
 
-# 64 条现存 + 8 条余量。加满之后再要加，必须先删一条。
-BUDGET = 72
+# 2026-12-19：原来的单一 BUDGET=72 把两件不同的事混成一个数 —— 一条 0.1 s 的只读判据
+# 与一条 60 分钟的反编译判据占同样预算，于是「先删再增」会把人推向删便宜的覆盖面、留贵的，
+# 方向正好反了。改成两个各自可测的限：
+#   · 默认档（每次提交真正要付的）总耗时 —— 这才是「2 分钟」那条理由在保护的东西
+#   · 全量总耗时（发版才付）
+# 条数上限保留为一个宽松的兜底（不是主判据），防止有人用一千条 0.01 s 的桩把台账灌满。
+BUDGET = 90
+FAST_BUDGET_S = 180.0     # 默认档 <= 3 分钟（实测现 128.7 s）
+FULL_BUDGET_S = 14400.0   # 全量 <= 240 分钟（实测现 199 分钟）
 
 # AGENTS.md 的注入上限实测 65244 B（65370 B 的文件被截成 65244 B）。
 # 判据取 48 KB：留出 16 KB 余量，既允许加新规则，又不允许把搬走的历史塞回来。
@@ -154,7 +161,19 @@ def main():
             bad_tier.append("%s(%s/%ss)" % (n, t, c))
     check("C5 tier 与实测自洽", not bad_tier, "不一致=%s" % (bad_tier or "无"))
 
-    check("C6 条数 <= %d" % BUDGET, len(gates) <= BUDGET,
+    # C6a/C6b: the two limits that carry the original rationale, measured from the ledger.
+    try:
+        _g = json.load(open(MANIFEST, encoding="utf-8"))
+        _gates = _g.get("gates") or {}
+        _fast = sum((v.get("cost") or 0) for v in _gates.values() if v.get("tier") == "fast")
+        _full = _g.get("total_cost") or 0
+        check("C6a 默认档总耗时 <= %.0fs" % FAST_BUDGET_S, _fast <= FAST_BUDGET_S,
+              "%.1fs（%d 条 fast）" % (_fast, sum(1 for v in _gates.values() if v.get("tier") == "fast")))
+        check("C6b 全量总耗时 <= %.0fs" % FULL_BUDGET_S, _full <= FULL_BUDGET_S,
+              "%.0fs（%.0f 分钟）" % (_full, _full / 60))
+    except Exception as _ex:
+        check("C6a/C6b 可计算", False, repr(_ex)[:80])
+    check("C6c 条数 <= %d（兜底）" % BUDGET, len(gates) <= BUDGET,
           "现 %d 条（占比 %.0f%%）" % (len(gates), 100 * len(gates) / BUDGET))
 
     broken = []

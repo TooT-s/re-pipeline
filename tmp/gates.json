@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 35,
+  "fast": 36,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 72,
+ "count": 73,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -180,6 +180,14 @@
    ],
    "desc": "gate-bench: caps.total 不许把 min(limit, real) 当成「上游一共这么多」。",
    "tier": "slow"
+  },
+  "claim_discipline": {
+   "cost": 0.1,
+   "deps": [
+    "tmp/agent-text-audit/classification.json"
+   ],
+   "desc": "gate_claim_discipline.py — a claim of enforcement must name the thing that enforces it.",
+   "tier": "fast"
   },
   "corpus_integrity": {
    "cost": 1.2,
@@ -661,5 +669,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11936.7
+ "total_cost": 11936.8
 }
