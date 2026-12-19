@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 33,
+  "fast": 34,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 70,
+ "count": 71,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -611,6 +611,15 @@
    "desc": "gate: 本地版本读取器六探针——每条都配阴性对照，不拿错误字段当版本号",
    "tier": "fast"
   },
+  "workflow_discipline": {
+   "cost": 0.2,
+   "deps": [
+    "tmp/gates.json",
+    "tmp/run_all_gates.py"
+   ],
+   "desc": "gate_workflow_discipline.py — enforce the three workflow rules AGENTS.md §0.4/§0.7 states.",
+   "tier": "fast"
+  },
   "xrefs_limit": {
    "cost": 824.5,
    "deps": [
@@ -643,5 +652,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11935.3
+ "total_cost": 11935.5
 }

@@ -125,6 +125,10 @@ ORDER += [
     "gh_mcp",              # PASS 35 / FAIL 0；变异体 KILLED 7 / SURVIVED 0
     "runner_classify",     # PASS 14 / FAIL 0；变异体 zero-substring 被杀
     "manifest_check",      # PASS 7 / FAIL 0；守 gates.json 自身（防增殖）
+    # 2026-12-19：把 AGENTS.md §0.4/§0.7 里三条「声称已机械化、实际没人管」的规则落成判据。
+    # 它们是 W1 必须在分支上、W2 默认档可跑、W3 --full 只在改 runner/manifest 时用。
+    # 阳性对照：detach HEAD 后 W1 立刻判红（已实测 exit 1）。
+    "workflow_discipline", # PASS 6 / FAIL 0
 ]
 
 # 2026-12-14：`gh_mcp` 是 `tmp/` 下唯一「盘上有、ORDER 里没有」的 gate。

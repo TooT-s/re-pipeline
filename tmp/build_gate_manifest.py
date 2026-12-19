@@ -32,6 +32,7 @@ COST_LOG = os.path.join(TMP, "_all_gates_run7.log")
 MANUAL_COST = {
     "runner_classify": 0.11,   # 2026-12-14 实测 112ms
     "manifest_check": 0.09,    # 2026-12-14 实测 92ms
+    "workflow_discipline": 0.2,  # 2026-12-19 实测 200ms（--fast；--strict 才真跑默认档）
     "gh_mcp": 2.26,            # 2026-12-14 实测 2258ms
     "bili_objective_ttl": 0.2, # 2026-12-15 实测 160-200ms（3 轮 0.16/0.16/0.16 + runner 0.2）
     # 2026-12-16 实测（本机，node 直跑 + runner 的 python 转发开销可忽略）：
@@ -80,6 +81,8 @@ MANUAL_DEPS = {
     "proc_tree_selfcheck": ["ops/cli_backends.py"],
     "runner_classify": ["tmp/run_all_gates.py"],
     "manifest_check": ["tmp/gates.json", "tmp/build_gate_manifest.py"],
+    # 守 AGENTS.md §0.4/§0.7 的三条工作流规则；改到 runner 或台账时它必须重跑。
+    "workflow_discipline": ["tmp/run_all_gates.py", "tmp/gates.json"],
     "sturb_equiv": ["ops/sturb_pure.py", "ops/uc_batch_lib.py"],
     "sturb_full_selfcheck": ["ops/uc_batch_lib.py"],
     "sturb_score": ["ops/uc_batch_lib.py"],
