@@ -176,3 +176,4 @@ corpus/**/*.part
 !/tmp/agent-text-audit/AGENTS.full.bak
 !/tmp/agent-text-audit/swap_agents.py
 !/tmp/agent-text-audit/AGENTS.full.bak
+!/tmp/agent-text-audit/AGENTS.r1-choice-C.md
