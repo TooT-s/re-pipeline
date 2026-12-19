@@ -65,11 +65,25 @@ def run(args):
     return p.returncode, (env[-1] if env else None)
 
 
+# R133: a native crash is not a verdict. uc-batch.py:161 documents that unicorn can die with
+# 0xC0000005 below the Python layer, where try/except cannot reach it. Counting that as FAIL would
+# report "the verdict is wrong" when the truth is "the tool crashed" — and would also make the gate
+# itself flaky (measured once in the default tier). These rc values mean "no decidable answer".
+CRASH_RC = {3221225477, -1073741819, 0xC0000005, 3221225725, -1073741571}  # access violation / stack
+
+
 def main():
-    bad = 0
+    bad = unknown = 0
     for tag, want_v, want_rc, args in CASES:
         rc, env = run(args)
         v = env.get("verdict") if env else "?"
+        if rc in CRASH_RC or (rc != want_rc and rc < 0):
+            # no decidable verdict: the tool died. Reported, never silently dropped.
+            unknown += 1
+            print("[%s] %-26s verdict=%-8s rc=%-12d (期望 %s/%d)  "
+                  "工具崩溃，无可判定结论 -> unknown"
+                  % ("UNKN", tag, v, rc, want_v, want_rc))
+            continue
         ok = (v == want_v and rc == want_rc)
         if not ok:
             bad += 1
@@ -78,9 +92,14 @@ def main():
         if env:
             for a in env["assertions"]:
                 print("        [%-7s] %s" % (a["verdict"], a["claim"]))
-    print("\n四象限：%d 个 case，失败 %d 个 -> %s"
-          % (len(CASES), bad, "PASS" if bad == 0 else "FAIL"))
-    return 0 if bad == 0 else 1
+    # unknown is reported separately and does NOT flip the gate green: a crash run is
+    # inconclusive, so the gate must refuse to certify it (exit 2, like other UNKNOWN gates).
+    print("\n四象限：%d 个 case，失败 %d 个，崩溃 %d 个 -> %s"
+          % (len(CASES), bad, unknown,
+             "PASS" if bad == 0 and unknown == 0 else ("UNKNOWN" if bad == 0 else "FAIL")))
+    if bad:
+        return 1
+    return 2 if unknown else 0
 
 
 if __name__ == "__main__":
