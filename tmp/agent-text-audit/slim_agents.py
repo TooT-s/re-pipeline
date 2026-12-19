@@ -155,6 +155,12 @@ def main():
         ("§1A", "`{verdict, payload, envelope}` 的三段结构", "实测 `--envelope` 返回 14 个顶层键，`verdict`/`payload` 在顶层，**没有**嵌套的 `envelope` 键。"),
         ("§3", "`watchdog.log` 是「bounded, ~1500 lines」", "实际 111 行 / 6094 字节。1500 是**裁剪尾巴**，真正的界是 200 KB。"),
         ("§3", "「根路径会断连（curl 报 000）」", "实测 `http://127.0.0.1:9200/` 三次全是 **200**。规则（探 `/_cluster/health`）仍然对，但给出的理由是陈旧的。"),
+        ("§4", "`iconv -f GBK -t UTF-8` 作为绕开非 UTF-8 的修法", "`iconv: command not found` —— 它只存在于 ctx_execute 的 Git Bash，不在 ops_bash。照做会直接失败。"),
+        ("§4", "「`rg -a` 在 NUL 串附近什么也不返回」", "实测 `rg -a -c` 在 `app.asar` 上返回 3 与 115 个命中。这条「工具坏了」的结论是错的。"),
+        ("§5", "「mojibakes — identically under both shells」", "只在 ops_bash 乱码；同一管道在 ctx_execute 里正确打印中文。"),
+        ("§5", "「在 ops_bash 里显式调 Git Bash 的 `bash.exe` 再跑 awk 才会崩」", "`bash.exe -lc` 返回 OK；只有 `bash.exe -c`（继承 winuxcmd 前缀 PATH）才崩。条件写窄了。"),
+        ("§5", "「旧脚本现在全是 `.WNCRY` 加密样本」", "三个脚本**根本不存在**，且 `reports/` 与 `tmp/` 下 `*.WNCRY` 命中数为 **0**。"),
+        ("§5", "基准倍数（`bash -lc` ≈4–5x、`pwsh` ≈10x）", "复测：直跑 79/85/90 ms、`bash -lc` 208/221/233（≈2.6x）、`pwsh` 430/444/471（≈5x）。**量级方向对，倍数错了近一倍**，且原 harness 全部缺失。"),
     ]
     rep.append("| 位置 | 陈述 | 实测 |")
     rep.append("|---|---|---|")

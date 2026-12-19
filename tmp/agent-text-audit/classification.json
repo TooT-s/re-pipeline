@@ -2585,7 +2585,7 @@
   "lines": "L425",
   "quote": "（`| wc -l`、`| head`、`Select-Object -First N`）",
   "class": "delete-dup",
-  "evidence": "ops_bash tool description (prompt.js renderBashGuidance + the resident ops_bash description) already says: 'Bound long output at the source (| Select-Object -First N, or redirect to a file and read a slice) instead of printing it and trimming afterwards.'",
+  "evidence": "Emitting source located: profiles/desktop/cordis.patch.yml:901 (standard.extraGuidance) already carries 'Bound long output at the source (| Select-Object -First N, or redirect to a file and read a slice) instead of printing it and trimming afterwards.'",
   "mechanism": "dup of the ops_bash tool description's bound-at-source sentence",
   "source_file": "class-3.json"
  },
@@ -2764,19 +2764,19 @@
   "section": "4",
   "lines": "L449-L450",
   "quote": "**`Read` 拒绝非 UTF-8 字节**（`invalid UTF-8 text` 是错误不是截断，`ctx_execute(file=…)` 同样撞墙）：",
-  "class": "keep-minimal",
-  "evidence": "Reproduced: ops_inspect_local_file reports/@WanaDecryptor@.exe.lnk -> 'error: ERR_INVALID_ENCODING / File is not valid UTF-8'. DISCREPANCY on the remedy: `iconv` is NOT on PATH in ops_bash ('niu: line 1: iconv: command not found', rc=1) though it exists in ctx_execute (/usr/bin/iconv, libiconv 1.19); the python decode path works",
-  "mechanism": "Read 拒非 UTF-8；在 ctx_execute 里 iconv 或用 python 以 replace 解码。",
+  "class": "delete-dup",
+  "evidence": "The reader emits it verbatim: ops_inspect_local_file reports/@WanaDecryptor@.exe.lnk -> 'error: ERR_INVALID_ENCODING / inspect_local_file: File is not valid UTF-8 / Next: ... do not replace invalid bytes with lossy text'",
+  "mechanism": "dup of the reader's own ERR_INVALID_ENCODING preflight message",
   "source_file": "class-3.json"
  },
  {
   "id": "4-49",
   "section": "4",
-  "lines": "L451-L452",
-  "quote": "**`.asar` 是一个文件不是目录**：`cd` 报 `Not a directory`，`rg -a` 在 NUL 串附近什么也不返回",
+  "lines": "L450",
+  "quote": "  用 `iconv -f GBK -t UTF-8`，或在子进程里 `open(p,'rb').read().decode('utf-8','replace')`。",
   "class": "keep-minimal",
-  "evidence": "Reproduced the cd half: `cd .../resources/app.asar` -> 'Not a directory'. The rg half did NOT reproduce: `rg -a -c flutter app.asar` -> 3 and `rg -a -c onProgress` -> 115 (matched), so `rg -a` does find strings in the asar",
-  "mechanism": ".asar 是文件；cd 报 Not a directory，按字节偏移读。",
+  "evidence": "Meaningful (no tool emits the remedy) but WRONG FOR ops_bash: `iconv` is not on PATH there ('niu: line 1: iconv: command not found', rc=1); it exists only in ctx_execute (/usr/bin/iconv, libiconv 1.19). The python arm works in both",
+  "mechanism": "用 python 的 decode('utf-8','replace')；iconv 只在 ctx_execute 里有",
   "source_file": "class-3.json"
  },
  {
@@ -2792,6 +2792,16 @@
  {
   "id": "4-50",
   "section": "4",
+  "lines": "L451-L452",
+  "quote": "**`.asar` 是一个文件不是目录**：`cd` 报 `Not a directory`，`rg -a` 在 NUL 串附近什么也不返回",
+  "class": "keep-minimal",
+  "evidence": "Reproduced the cd half: `cd .../resources/app.asar` -> 'Not a directory'. The rg half did NOT reproduce: `rg -a -c flutter app.asar` -> 3 and `rg -a -c onProgress` -> 115 (matched), so `rg -a` does find strings in the asar",
+  "mechanism": ".asar 是文件；cd 报 Not a directory，按字节偏移读。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-51",
+  "section": "4",
   "lines": "L452-L453",
   "quote": "「grep 没找到」什么都不能证明。按字节偏移读（`re.finditer` 后",
   "class": "keep-minimal",
@@ -2800,17 +2810,17 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "4-51",
+  "id": "4-52",
   "section": "4",
   "lines": "L453",
   "quote": "偏移必须是 int（否则 `int() argument must be a string, a bytes-like object or a number`）",
-  "class": "delete-dup",
-  "evidence": "The quoted text is the interpreter's own message; D:/python.exe `int((1,2))` -> \"TypeError: int() argument must be a string, a bytes-like object or a real number, not 'tuple'\" (Python prints it)",
-  "mechanism": "python 自己会打印该 TypeError，不必抄进文档",
+  "class": "enforce",
+  "evidence": "The quoted text is the interpreter's own message (and stale: current Python says 'or a real number, not 'tuple''). D:/python.exe `int((1,2))` -> \"TypeError: int() argument must be a string, a bytes-like object or a real number, not 'tuple'\"",
+  "mechanism": "enforced by CPython itself at the slice (float -> 'slice indices must be integers'); the doc adds no gate — drop the quoted message and keep only 'offsets must be int'",
   "source_file": "class-3.json"
  },
  {
-  "id": "4-52",
+  "id": "4-53",
   "section": "4",
   "lines": "L454-L455",
   "quote": "若 `ctx_*` 全缺：MCP server 没起——确认",
@@ -2820,17 +2830,17 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "4-53",
+  "id": "4-54",
   "section": "4",
   "lines": "L455-L456",
   "quote": "`plugins/context-mode-mcp/cordis.patch.yml` 里的解释器是 Node ≥ 24.15。",
-  "class": "delete-dup",
+  "class": "keep-minimal",
   "evidence": "The requirement is emitted by the server itself: server.mjs has `var NODE_MIN = \"24.15.0\"` and 'Context Mode needs Node 24.15.0 or newer'. Verified on disk: cordis.patch.yml:7 points at 'C:\\Program Files\\nodejs\\node.exe', which is v24.18.0; cli.mjs exists (490255 B)",
-  "mechanism": "server.mjs NODE_MIN 会自己报版本要求",
+  "mechanism": "ctx MCP server 启动时自报 NODE_MIN 24.15.0，不需要抄进文档",
   "source_file": "class-3.json"
  },
  {
-  "id": "4-54",
+  "id": "4-55",
   "section": "4",
   "lines": "L457-L459",
   "quote": "`--agent codex` 是必需而非装饰：没有 agent id 服务器对每次调用都回 `Error: Project source --agent is",
@@ -2840,7 +2850,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "4-55",
+  "id": "4-56",
   "section": "4",
   "lines": "L458-L459",
   "quote": "hook 那一半从未安装也未被使用——只有",
@@ -2865,7 +2875,7 @@
   "lines": "L395",
   "quote": "| `pwsh` | PowerShell 7.6.6 | 同上 | Windows 原生语义：cmdlet、注册表、服务、COM |",
   "class": "delete-dup",
-  "evidence": "ops_bash: `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion` -> 7.6.6 (self-reported). 'Windows-native semantics only (cmdlets, registry, services, COM)' is verbatim in the resident ops_bash tool description (reproduced from profiles/desktop/node_modules/dsh-ops/lib/shells/prompt.js).",
+  "evidence": "Version self-reported: `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion` -> 7.6.6. The routing half is verbatim in profiles/desktop/cordis.patch.yml:901: 'Keep pwsh for Windows-native semantics only (cmdlets, registry, services, COM).'",
   "mechanism": "version from pwsh itself; the 'Windows-native only' rule is already in the ops_bash tool description",
   "source_file": "class-3.json"
  },
@@ -2905,7 +2915,7 @@
   "lines": "L477-L478",
   "quote": "`pwsh` 只留给真正的 Windows 原生语义",
   "class": "delete-dup",
-  "evidence": "Resident ops_bash tool description already ends with: 'Keep pwsh for Windows-native semantics only (cmdlets, registry, services, COM)' — same sentence, and it is also the L395 table row",
+  "evidence": "Verbatim in profiles/desktop/cordis.patch.yml:901 (standard.extraGuidance): 'Keep pwsh for Windows-native semantics only (cmdlets, registry, services, COM).' — identical to this sentence and to the L395 row",
   "mechanism": "dup of the ops_bash tool description and of L395",
   "source_file": "class-3.json"
  },
@@ -2942,6 +2952,16 @@
  {
   "id": "5-14",
   "section": "5",
+  "lines": "L486",
+  "quote": "- **niubash 的路径改写比 MSYS 窄，但不是没有**（2026-12-12 实测同一条命令跑两边）：",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: niubash rewrites position operands (/etc/passwd -> ...\\niubash-prepared\\e3765d43...\\winuxcmd\\etc\\passwd, /usr/share -> ...\\winuxcmd\\usr\\share) but leaves --out=/etc/y and --path=/a/b alone; Git Bash rewrites both. Measurement, no script emits it",
+  "mechanism": "niubash 也改写位置操作数，只是不改 --flag=value；真实盘符用 /c、/d。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-15",
+  "section": "5",
   "lines": "L487-L489",
   "quote": "`python -c ... /etc/passwd --out=/etc/y --path=/a/b` →",
   "class": "keep-minimal",
@@ -2950,7 +2970,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-15",
+  "id": "5-16",
   "section": "5",
   "lines": "L491-L492",
   "quote": "即：**位置操作数两边都被映射到各自的虚拟根**（只是根不同），而**只有 Git Bash 还会改写",
@@ -2960,7 +2980,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-16",
+  "id": "5-17",
   "section": "5",
   "lines": "L493-L495",
   "quote": "niubash 的 `/usr`、`/etc`、`/opt`、`/var` 是**它自己的**虚拟根",
@@ -2970,33 +2990,23 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-17",
+  "id": "5-18",
+  "section": "5",
+  "lines": "L496",
+  "quote": "- **`/proc` 两边答案相反，且 `test -e` 会骗你**（2026-12-12 各复测两次）。",
+  "class": "delete-dup",
+  "evidence": "Summary line whose details are spelled out twice more in the same three bullets: L497-L499 (niubash: ls/cat fail while test -e returns TRUE) and L499-L501 (Git Bash: ls succeeds, wc -l = 17)",
+  "mechanism": "dup of its own L497-L501 detail lines",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-19",
   "section": "5",
   "lines": "L497-L498",
   "quote": "niubash（`ops_bash`）：`ls -d /proc` → `No such file or directory`；",
   "class": "keep-minimal",
   "evidence": "Reproduced verbatim: `ls -d /proc` -> \"ls: cannot access '/proc': No such file or directory\"; `cat /proc/self/cmdline` -> \"niu: line 1: cat: /proc/self/cmdline: No such file or directory\"; `stat /proc/self/cmdline` -> cannot statx",
   "mechanism": "niubash 里 /proc 不存在。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "5-18",
-  "section": "5",
-  "lines": "L499",
-  "quote": "但 `test -e /proc/self/cmdline` 返回**真**——假阳性。",
-  "class": "keep-minimal",
-  "evidence": "Reproduced: `test -e /proc/self/cmdline && echo TRUE` -> TRUE while ls/cat/stat all fail -> genuine false positive in niubash",
-  "mechanism": "test -e 在 niubash 里对 /proc 会假阳性。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "5-19",
-  "section": "5",
-  "lines": "L499-L501",
-  "quote": "`ls -d /proc` 成功、`wc -l < /proc/self/status` → 17，**而原生 `python` 的",
-  "class": "keep-minimal",
-  "evidence": "Reproduced exactly: ctx_execute `ls -d /proc` -> /proc; `wc -l < /proc/self/status` -> 17; native `D:/python.exe -c os.path.isdir('/proc')` -> False",
-  "mechanism": "Git Bash 的 /proc 只对 MSYS 程序可见。",
   "source_file": "class-3.json"
  },
  {
@@ -3012,6 +3022,26 @@
  {
   "id": "5-20",
   "section": "5",
+  "lines": "L499",
+  "quote": "但 `test -e /proc/self/cmdline` 返回**真**——假阳性。",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: `test -e /proc/self/cmdline && echo TRUE` -> TRUE while ls/cat/stat all fail -> genuine false positive in niubash",
+  "mechanism": "test -e 在 niubash 里对 /proc 会假阳性。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-21",
+  "section": "5",
+  "lines": "L499-L501",
+  "quote": "`ls -d /proc` 成功、`wc -l < /proc/self/status` → 17，**而原生 `python` 的",
+  "class": "keep-minimal",
+  "evidence": "Reproduced exactly: ctx_execute `ls -d /proc` -> /proc; `wc -l < /proc/self/status` -> 17; native `D:/python.exe -c os.path.isdir('/proc')` -> False",
+  "mechanism": "Git Bash 的 /proc 只对 MSYS 程序可见。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-22",
+  "section": "5",
   "lines": "L502-L504",
   "quote": "两处都是同一条规律（虚拟根只对本工具链生效），**别交叉引用结论**。",
   "class": "keep-minimal",
@@ -3020,7 +3050,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-21",
+  "id": "5-23",
   "section": "5",
   "lines": "L505-L507",
   "quote": "**`jq` 在 `ops_bash` 里不在 PATH**（`command -v jq` → 空），`bash -lc` 才把 `D:\\jq`",
@@ -3030,7 +3060,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-22",
+  "id": "5-24",
   "section": "5",
   "lines": "L508-L509",
   "quote": "**`LC_CTYPE` 仍未设置**（实测 `lc=unset`），所以 `${#中文}` = **6**（按字节）、",
@@ -3040,7 +3070,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-23",
+  "id": "5-25",
   "section": "5",
   "lines": "L510-L511",
   "quote": "在**启动 DSH 的环境**里设 `LC_CTYPE=C.UTF-8`（不是 `LC_ALL=C`），一行即可。",
@@ -3050,7 +3080,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-24",
+  "id": "5-26",
   "section": "5",
   "lines": "L512",
   "quote": "任何 CJK 长度/截断计算都不要用 `${#v}` / `${v:0:n}`，用 python。",
@@ -3060,7 +3090,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-25",
+  "id": "5-27",
   "section": "5",
   "lines": "L513-L515",
   "quote": "**别在 `ops_bash` 里再套一层 Git Bash**：显式调用 `bash.exe` 会把 Git Bash 那套",
@@ -3070,7 +3100,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-26",
+  "id": "5-28",
   "section": "5",
   "lines": "L516-L518",
   "quote": "Python printing Chinese through a pipe mojibakes — identically under both shells —",
@@ -3080,33 +3110,13 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-27",
+  "id": "5-29",
   "section": "5",
   "lines": "L519-L520",
   "quote": "`UnicodeEncodeError: 'gbk' codec can't encode character` kills the call.",
   "class": "keep-minimal",
   "evidence": "Reproduced: `D:/python.exe -c \"print('\\u01c6')\"` -> \"UnicodeEncodeError: 'gbk' codec can't encode character '\\u01c6' in position 0: illegal multibyte sequence\", rc=1 (fatal, not mojibake)",
   "mechanism": "GBK 编不出的字符会直接抛 UnicodeEncodeError 终止调用。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "5-28",
-  "section": "5",
-  "lines": "L521-L522",
-  "quote": "`sys.stdout.reconfigure(encoding='utf-8')`，或干脆写文件再读。",
-  "class": "keep-minimal",
-  "evidence": "reconfigure arm verified ('中文ok'). The 'write a file then read it' arm needs care: python is native, so python's '/tmp/u8.txt' is NOT niubash's /tmp (which maps to %LOCALAPPDATA%\\Temp) — my write+cat lost the file",
-  "mechanism": "用 sys.stdout.reconfigure(encoding='utf-8') 或写文件（注意 /tmp 不是同一路径）。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "5-29",
-  "section": "5",
-  "lines": "L523",
-  "quote": "**Exit codes**: `ops_bash` 传播正确（未知命令 127、`false`→1、`sh -c 'exit 42'`→42）；",
-  "class": "keep-minimal",
-  "evidence": "Reproduced all three in ops_bash: unknown command -> 127, `false` -> 1, `sh -c 'exit 42'` -> 42",
-  "mechanism": "ops_bash 退出码透传正确。",
   "source_file": "class-3.json"
  },
  {
@@ -3122,15 +3132,35 @@
  {
   "id": "5-30",
   "section": "5",
-  "lines": "L524",
-  "quote": "`pwsh` 里缺失命令塌缩成 1，所以 pwsh 下的\"exit code 1\"不能当作程序跑过的证据。",
+  "lines": "L521-L522",
+  "quote": "`sys.stdout.reconfigure(encoding='utf-8')`，或干脆写文件再读。",
   "class": "keep-minimal",
-  "evidence": "Reproduced: `pwsh -NoProfile -NonInteractive -Command nosuchcommandxyz` -> rc=1 (and 'exit 1' -> 1), i.e. a missing command is indistinguishable from a real exit 1 at the status level",
-  "mechanism": "pwsh 下缺失命令也是 1，不能当程序跑过的证据。",
+  "evidence": "reconfigure arm verified ('中文ok'). The 'write a file then read it' arm needs care: python is native, so python's '/tmp/u8.txt' is NOT niubash's /tmp (which maps to %LOCALAPPDATA%\\Temp) — my write+cat lost the file",
+  "mechanism": "用 sys.stdout.reconfigure(encoding='utf-8') 或写文件（注意 /tmp 不是同一路径）。",
   "source_file": "class-3.json"
  },
  {
   "id": "5-31",
+  "section": "5",
+  "lines": "L523",
+  "quote": "**Exit codes**: `ops_bash` 传播正确（未知命令 127、`false`→1、`sh -c 'exit 42'`→42）；",
+  "class": "keep-minimal",
+  "evidence": "Reproduced all three in ops_bash: unknown command -> 127, `false` -> 1, `sh -c 'exit 42'` -> 42",
+  "mechanism": "ops_bash 退出码透传正确。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-32",
+  "section": "5",
+  "lines": "L524",
+  "quote": "`pwsh` 里缺失命令塌缩成 1，所以 pwsh 下的\"exit code 1\"不能当作程序跑过的证据。",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: `pwsh -NoProfile -NonInteractive -Command nosuchcommandxyz` -> rc=1, same as `-Command 'exit 1'` -> 1, so a missing command is indistinguishable from a real exit 1 at the status level",
+  "mechanism": "pwsh 下缺失命令也是 1，不能当程序跑过的证据。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-33",
   "section": "5",
   "lines": "L525-L527",
   "quote": "**Do not compare counts across shells.** Same tree: `find . -name \"*.md\" -type f` =",
@@ -3140,7 +3170,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-32",
+  "id": "5-34",
   "section": "5",
   "lines": "L528-L530",
   "quote": "工作区 guard 的 `SHELL_TOOLS` 只登记了 `['bash', 'pwsh']`",
@@ -3150,7 +3180,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-33",
+  "id": "5-35",
   "section": "5",
   "lines": "L530-L532",
   "quote": "它的 sandbox / approvals / job 管控在 dsh-ops 驱动层",
@@ -3160,7 +3190,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-34",
+  "id": "5-36",
   "section": "5",
   "lines": "L532",
   "quote": "真正的越界风险在 `ctx_execute`（§4）。",
@@ -3170,7 +3200,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-35",
+  "id": "5-37",
   "section": "5",
   "lines": "L533-L536",
   "quote": "**旧基准脚本已不可用**：`reports/shell-interop-bench.ps1`、",
@@ -3180,7 +3210,7 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "5-36",
+  "id": "5-38",
   "section": "5",
   "lines": "L536-L537",
   "quote": "的探针方法重写，不要引用不存在的路径。",

@@ -102,10 +102,11 @@
 - 按任务选语言：shell 管道、python 解析、javascript 处理 JSON。
 - ctx_execute 不受 DSH 权限预设与文件 sandbox 管辖。
 - ops_bash 就是 bash；bash 未挂载不等于只能走 ctx_execute。
-- Read 拒非 UTF-8；在 ctx_execute 里 iconv 或用 python 以 replace 解码。
+- 用 python 的 decode('utf-8','replace')；iconv 只在 ctx_execute 里有
 - .asar 是文件；cd 报 Not a directory，按字节偏移读。
 - 在 asar 里按 finditer 的偏移取 data[n-450:n+450] 并清 NUL。
 - ctx_* 全缺先查 MCP server 是否起来。
+- ctx MCP server 启动时自报 NODE_MIN 24.15.0，不需要抄进文档
 - 只用 context-mode 的 MCP 工具，hook 那半没装。
 - workspace 内 shell 活默认走 ops_bash。
 - ctx_execute 不受 DSH 权限预设/文件 sandbox 约束。
@@ -114,13 +115,14 @@
 - Keep: shell 习惯小节标题
 - niubash 36/39 探针通过且不改写 --flag=value。
 - awk 差异是跨工具链 exec 差异，不是 shell 差异。
+- niubash 也改写位置操作数，只是不改 --flag=value；真实盘符用 /c、/d。
 - 同一条命令两边 argv 对照。
 - 位置操作数两边都映射；只有 Git Bash 改写 --flag=value。
 - /usr /etc /opt /var 是 niubash 虚拟根；真实盘符用 /c、/d。
 - niubash 里 /proc 不存在。
+- 标注测量来源与报范围而非点值。
 - test -e 在 niubash 里对 /proc 会假阳性。
 - Git Bash 的 /proc 只对 MSYS 程序可见。
-- 标注测量来源与报范围而非点值。
 - 虚拟根只对本工具链生效，别交叉引用。
 - jq 不在 niubash PATH；需要时用绝对路径或 bash -lc。
 - LC_CTYPE 未设，CJK 长度按字节。
