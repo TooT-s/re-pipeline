@@ -73,7 +73,10 @@ def order_of():
     # must not block everyone's commit), but still a real registration — it must appear in the
     # ledger and be runnable via --only. Counting it here stops C4 from reporting it as
     # "on disk, unregistered", which is what happened on the first attempt.
-    m_opt = re.search(r'^OPTIONAL_GATES = \[(.*?)\]', src, re.S | re.M)
+    # R51: the naive r'\[(.*?)\]' stops at the first ']' anywhere, so an entry added after a
+    # comment containing brackets went unseen ("on disk, unregistered"). Anchor on the closing
+    # bracket at the start of a line instead.
+    m_opt = re.search(r'^OPTIONAL_GATES = \[\n(.*?)^\]', src, re.S | re.M)
     if m_opt:
         names += re.findall(r'"([a-z0-9_]+)"', m_opt.group(1))
     seen, out = set(), []

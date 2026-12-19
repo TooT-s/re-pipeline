@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 37,
+  "fast": 38,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 74,
+ "count": 75,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -518,6 +518,14 @@
    "desc": "gate_shell_apk.py — 壳 APK 上「dex 缺失」判据的判据审计门",
    "tier": "slow"
   },
+  "skill_description": {
+   "cost": 0.6,
+   "deps": [
+    "AGENTS.md"
+   ],
+   "desc": "gate_skill_description.py — a skill's trigger must survive the catalog truncation.",
+   "tier": "fast"
+  },
   "skill_source": {
    "cost": 22.9,
    "deps": [
@@ -677,5 +685,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11937.0
+ "total_cost": 11937.6
 }
