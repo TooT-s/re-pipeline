@@ -35,7 +35,11 @@ import re
 import sys
 
 ROOT = r"C:\Users\20484\Documents\Default Project"
-RETRACT = re.compile(r"(撤回|作废|已被推翻|这个结论是错的|不成立，撤回|superseded by|已被取代)", re.I)
+RETRACT = re.compile(
+    r"(撤回|作废|已被推翻|这个结论是错的|不成立|已被实测否掉|实测否掉|否掉|superseded by|已被取代)",
+    re.I)
+# my own banner must not count as the document's retraction
+BANNER = re.compile(r"读前须知（\d{4}-\d{2}-\d{2} 补）", re.I)
 
 
 def main():
@@ -56,13 +60,25 @@ def main():
             t = open(f, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
-        hits = list(RETRACT.finditer(t))
-        if not hits:
+        # tell "this report retracts a conclusion" from "this report talks about retractions"
+        # The banner I generate sits before the first '## ' — it is precisely the "announced"
+        # condition this gate is asking for, so it stays in the text. (R58: an earlier attempt
+        # removed it before checking, which made every fixed report look unfixed.)
+        body_t = t
+        real = []
+        for m in RETRACT.finditer(body_t):
+            w = body_t[max(0, m.start() - 120):m.start() + 160]
+            # a genuine retraction is followed by what became false
+            if re.search(r"(结论|归因|建议|判断|这条|那句|本节|原|该节).{0,40}(不|错|作废|撤回)", w) or \
+               re.search(r"(撤回|作废|已被推翻)[^。]{0,60}(结论|归因|建议|判断|断言|推荐)", w):
+                real.append(m)
+        if not real:
             continue
+        hits = real
         with_retract += 1
         m = re.search(r"^##\s", t, re.M)
         body_at = m.start() if m else len(t)
-        first = hits[0].start()
+        first = real[0].start() if real else 0
         # a title or filename that already retracts counts as "told before the body"
         title = ""
         tm = re.search(r"^#\s+(.+)$", t, re.M)
