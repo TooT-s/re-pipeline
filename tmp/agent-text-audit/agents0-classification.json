@@ -814,45 +814,45 @@
   "section": "0.7",
   "lines": "L151",
   "quote": "| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |",
-  "class": "delete-dup",
-  "evidence": "`run_all_gates.py --list` prints default: fast 33 条 (2.1 分钟), 另有 37 条中/慢/未知; gates.json fast=33. STALE: 32 -> 33 ('约 2 分钟' still ~2.1 min).",
-  "mechanism": "none; `run_all_gates.py --list`"
+  "class": "keep-minimal",
+  "evidence": "`run_all_gates.py --list` prints default: fast 33 条 (2.1 分钟), 另有 37 条中/慢/未知; gates.json fast=33. STALE: 32 -> 33 ('约 2 分钟' still ~2.1 min). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |"
  },
  {
   "id": "0.7-5",
   "section": "0.7",
   "lines": "L152",
   "quote": "| `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |",
-  "class": "delete-dup",
-  "evidence": "ops/tmp run_all_gates.py --changed implemented (lines 268,285-385: selects gates whose deps intersect git-changed files; no changes falls back to fast).",
-  "mechanism": "none; `run_all_gates.py --changed` self-documents"
+  "class": "keep-minimal",
+  "evidence": "ops/tmp run_all_gates.py --changed implemented (lines 268,285-385: selects gates whose deps intersect git-changed files; no changes falls back to fast). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "| `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |"
  },
  {
   "id": "0.7-6",
   "section": "0.7",
   "lines": "L153",
   "quote": "| `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |",
-  "class": "delete-dup",
-  "evidence": "--only implemented (lines 272, 343-346, unknown names reported).",
-  "mechanism": "none; runner self-documents"
+  "class": "keep-minimal",
+  "evidence": "--only implemented (lines 272, 343-346, unknown names reported). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "| `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |"
  },
  {
   "id": "0.7-7",
   "section": "0.7",
   "lines": "L154",
   "quote": "| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 22 条 | 约 45 分钟 |",
-  "class": "delete-dup",
-  "evidence": "`run_all_gates.py --tier medium --list` prints 23 条, 预计 26.4 分钟; gates.json medium=23, sum cost 1583.9s. STALE: 22 -> 23 and 45 -> ~26 min.",
-  "mechanism": "none; runner --list"
+  "class": "keep-minimal",
+  "evidence": "`run_all_gates.py --tier medium --list` prints 23 条, 预计 26.4 分钟; gates.json medium=23, sum cost 1583.9s. STALE: 22 -> 23 and 45 -> ~26 min. | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 22 条 | 约 45 分钟 |"
  },
  {
   "id": "0.7-8",
   "section": "0.7",
   "lines": "L155",
   "quote": "| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |",
-  "class": "delete-dup",
-  "evidence": "`run_all_gates.py --full --list` prints 70 条, 预计 198.9 分钟; gates.json count=70 total_cost=11935.3 (198.9 min). STALE: 68 -> 70 ('199 分钟' still accurate).",
-  "mechanism": "none; runner --list"
+  "class": "keep-minimal",
+  "evidence": "`run_all_gates.py --full --list` prints 70 条, 预计 198.9 分钟; gates.json count=70 total_cost=11935.3 (198.9 min). STALE: 68 -> 70 ('199 分钟' still accurate). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |"
  },
  {
   "id": "0.7-9",
@@ -868,9 +868,9 @@
   "section": "0.7",
   "lines": "L157-L158",
   "quote": "改到哪些 `ops/*.py` 就 `--changed` 补中/慢档；",
-  "class": "delete-dup",
-  "evidence": "`run_all_gates.py --changed` already intersects deps with git changes (lines 285-385); gate deps recorded in tmp/gates.json and validated by gate_manifest_check C1/C7.",
-  "mechanism": "none; `run_all_gates.py --changed` implements it"
+  "class": "keep-minimal",
+  "evidence": "`run_all_gates.py --changed` already intersects deps with git changes (lines 285-385); gate deps recorded in tmp/gates.json and validated by gate_manifest_check C1/C7. | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "改到哪些 `ops/*.py` 就 `--changed` 补中/慢档；"
  },
  {
   "id": "0.7-11",
@@ -895,18 +895,18 @@
   "section": "0.7",
   "lines": "L161",
   "quote": "gate 的描述不在本文档里，在 **`tmp/gates.json`**（机器可读：tier / cost / deps / desc）。",
-  "class": "delete-dup",
-  "evidence": "tmp/gates.json has 70 gate entries, each with tier/cost/deps/desc (sample: aggregator_bytes {cost:10.6,deps:[ops/cli_backends.py],desc:...,tier:'fast'}).",
-  "mechanism": "none; tmp/gates.json"
+  "class": "keep-minimal",
+  "evidence": "tmp/gates.json has 70 gate entries, each with tier/cost/deps/desc (sample: aggregator_bytes {cost:10.6,deps:[ops/cli_backends.py],desc:...,tier:'fast'}). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "gate 的描述不在本文档里，在 **`tmp/gates.json`**（机器可读：tier / cost / deps / desc）。"
  },
  {
   "id": "0.7-14",
   "section": "0.7",
   "lines": "L162",
   "quote": "查某条守什么：`D:/python.exe tmp/build_gate_manifest.py`（重算）或直接读 json。",
-  "class": "delete-dup",
-  "evidence": "tmp/build_gate_manifest.py exists; it regenerates tmp/gates.json (ast.get_docstring for desc + _all_gates_run7.log costs + MANUAL_COST), no subprocess calls; '重算' is accurate but it writes the whole json rather than querying one gate.",
-  "mechanism": "none; read tmp/gates.json directly; build_gate_manifest.py regenerates"
+  "class": "keep-minimal",
+  "evidence": "tmp/build_gate_manifest.py exists; it regenerates tmp/gates.json (ast.get_docstring for desc + _all_gates_run7.log costs + MANUAL_COST), no subprocess calls; '重算' is accurate but it writes the whole json rather than querying one gate. | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
+  "mechanism": "查某条守什么：`D:/python.exe tmp/build_gate_manifest.py`（重算）或直接读 json。"
  },
  {
   "id": "0.7-15",
@@ -922,9 +922,9 @@
   "section": "0.7",
   "lines": "L164",
   "quote": "`tmp/gate_manifest_check.py` 会把不合规的判红",
-  "class": "enforce",
-  "evidence": "Executed: PASS 9 FAIL 0 (C1-C8 all pass, 70/72 gates, AGENTS.md 38982 B <= 48KB); code checks C1-C8 lines 106-168.",
-  "mechanism": "existing: tmp/gate_manifest_check.py"
+  "class": "keep-minimal",
+  "evidence": "Executed: PASS 9 FAIL 0 (C1-C8 all pass, 70/72 gates, AGENTS.md 38982 B <= 48KB); code checks C1-C8 lines 106-168. | R41: 判据存在但没有指针，等于不可达；保留调用方式",
+  "mechanism": "台账自检：`D:/python.exe tmp/gate_manifest_check.py`（不合规会判红）。"
  },
  {
   "id": "0.7-17",

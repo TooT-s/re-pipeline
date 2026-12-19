@@ -32,8 +32,17 @@
 - `cli-bn` 曾把 zip 容器当成 x86 解析却报 `verdict=pass`。
 
 <!-- section 0.7 -->
+- 改到哪些 `ops/*.py` 就 `--changed` 补中/慢档；
+- gate 的描述不在本文档里，在 **`tmp/gates.json`**（机器可读：tier / cost / deps / desc）。
+- 查某条守什么：`D:/python.exe tmp/build_gate_manifest.py`（重算）或直接读 json。
+- 台账自检：`D:/python.exe tmp/gate_manifest_check.py`（不合规会判红）。
 - 加 gate 的边际成本由所有人承担，所以必须先删再增。
 - 每次全量 = 3.3 小时换不来更多信息。
+| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |
+| `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
+| `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |
+| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 22 条 | 约 45 分钟 |
+| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |
 
 <!-- section 1 -->
 - One engine per question; open the cited file:line instead of pasting bulk output.

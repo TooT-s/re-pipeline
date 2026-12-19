@@ -111,7 +111,13 @@ def main():
             txt = m.group(1).strip()
         if not txt:
             continue
-        out.append(f"- {txt}")
+        # R40: a keep-minimal row that came from a MARKDOWN TABLE row must not be turned into a
+        # bullet — `- | cmd | tier | time |` is neither a list item nor a table, it is broken.
+        # Emit such rows as a proper table so the file stays valid markdown.
+        if txt.lstrip().startswith("|"):
+            out.append(txt)
+        else:
+            out.append(f"- {txt}")
     out.append("")
     io.open(os.path.join(AUD, "AGENTS.slim.md"), "w", encoding="utf-8", newline="\n").write("\n".join(out) + "\n")
 
