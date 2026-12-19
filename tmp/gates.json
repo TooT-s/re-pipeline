@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 36,
+  "fast": 37,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 73,
+ "count": 74,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -261,6 +261,14 @@
     "ops/cli_backends.py"
    ],
    "desc": "GATE 2：比对两份执行签名，给出 gate 判定。",
+   "tier": "fast"
+  },
+  "doc_references": {
+   "cost": 0.2,
+   "deps": [
+    "AGENTS.md"
+   ],
+   "desc": "gate_doc_references.py — every path AGENTS.md points at must exist.",
    "tier": "fast"
   },
   "envelope_mutations": {
@@ -669,5 +677,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11936.8
+ "total_cost": 11937.0
 }

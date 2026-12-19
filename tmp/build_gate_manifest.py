@@ -35,6 +35,7 @@ MANUAL_COST = {
     "workflow_discipline": 0.2,  # 2026-12-19 实测 200ms（--fast；--strict 才真跑默认档）
     "corpus_integrity": 1.2,   # 2026-12-19 实测 1.2s（--fast 1s；含阳性对照约 5s）
     "claim_discipline": 0.1,   # 2026-12-19 实测 100ms（纯读台账）
+    "doc_references": 0.2,     # 2026-12-19 实测 200ms（读 AGENTS.md + stat 路径）
     "gh_mcp": 2.26,            # 2026-12-14 实测 2258ms
     "bili_objective_ttl": 0.2, # 2026-12-15 实测 160-200ms（3 轮 0.16/0.16/0.16 + runner 0.2）
     # 2026-12-16 实测（本机，node 直跑 + runner 的 python 转发开销可忽略）：
@@ -87,6 +88,7 @@ MANUAL_DEPS = {
     "workflow_discipline": ["tmp/run_all_gates.py", "tmp/gates.json"],
     "corpus_integrity": ["corpus/manifest.json", "ops/samples-batch.py"],
     "claim_discipline": ["tmp/agent-text-audit/classification.json"],
+    "doc_references": ["AGENTS.md"],
     "sturb_equiv": ["ops/sturb_pure.py", "ops/uc_batch_lib.py"],
     "sturb_full_selfcheck": ["ops/uc_batch_lib.py"],
     "sturb_score": ["ops/uc_batch_lib.py"],

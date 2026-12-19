@@ -142,6 +142,10 @@ ORDER += [
     # 它读分类台账，拒绝任何「标 enforce 却不指出可核对产物」的行；阳性对照用 R45 之前的
     # 真实台账（5 条 proposed:）验证过会变红。
     "claim_discipline",    # PASS 3 / FAIL 0
+    # 2026-12-19：AGENTS.md 引用的每个路径都必须存在。本轮手工发现 4 处死引用
+    # （.WNCRY 三个脚本根本不存在、shell-bench.txt 不存在），这类缺陷 100% 可机器判定。
+    # 白名单里的「已知缺失」会被 D3 反查：文件一旦回来却还在名单里，也会判红。
+    "doc_references",      # PASS 4 / FAIL 0
 ]
 
 # 2026-12-14：`gh_mcp` 是 `tmp/` 下唯一「盘上有、ORDER 里没有」的 gate。
