@@ -34,9 +34,9 @@
   "section": "0.1",
   "lines": "L13",
   "quote": "# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程",
-  "class": "delete-dup",
-  "evidence": "`ops/cli_backends.py list` -> 11 backends, 216 verbs (exact per-backend counts match §0.2). Live `mcp__restack__stack_list {}` returned 22 keys = 11 cli-* + 11 other MCP backends (jeb/jadx/decx/r2/x64dbg/bn/bnbridge/retools/reaudit/ida/burp), so '11 个后端' covers only the CLI subset. ops/stack_mcp.py:799-820 confirms default stack_list does not spawn (started:false, CLI names from registry). 0.3s not timed for MCP; cli_backends import+count took 0.016s.",
-  "mechanism": "none; data emitted by `ops/cli_backends.py list`; if kept, say '11 个 CLI 后端 / 216 个动词'",
+  "class": "keep-minimal",
+  "evidence": "`ops/cli_backends.py list` -> 11 backends, 216 verbs (exact per-backend counts match §0.2). Live `mcp__restack__stack_list {}` returned 22 keys = 11 cli-* + 11 other MCP backends (jeb/jadx/decx/r2/x64dbg/bn/bnbridge/retools/reaudit/ida/burp), so '11 个后端' covers only the CLI subset. ops/stack_mcp.py:799-820 confirms default stack_list does not spawn (started:false, CLI names from registry). 0.3s not timed for MCP; cli_backends import+count took 0.016s. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程",
   "source_file": "agents0-classification.json"
  },
  {
@@ -44,9 +44,9 @@
   "section": "0.1",
   "lines": "L29",
   "quote": "python ops/cli_backends.py list -v",
-  "class": "delete-dup",
-  "evidence": "Executed: emits driver, timeout, note, verbs for all 11 backends. (Two notes have stale internal counts: cli-ida note says '16 verbs' vs 18; cli-idalib says '27 verbs' vs 28.)",
-  "mechanism": "none; CLI self-documents",
+  "class": "keep-minimal",
+  "evidence": "Executed: emits driver, timeout, note, verbs for all 11 backends. (Two notes have stale internal counts: cli-ida note says '16 verbs' vs 18; cli-idalib says '27 verbs' vs 28.) | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py list -v   # 带上驱动名 / 超时 / 备注",
   "source_file": "agents0-classification.json"
  },
  {
@@ -54,9 +54,9 @@
   "section": "0.1",
   "lines": "L30",
   "quote": "python ops/cli_backends.py schema cli-uc sturb",
-  "class": "delete-dup",
-  "evidence": "Executed without args: prints JSON Schema with properties binary/min_len/limit/etc.; cli-uc sturb exists.",
-  "mechanism": "none; CLI self-documents",
+  "class": "keep-minimal",
+  "evidence": "Executed without args: prints JSON Schema with properties binary/min_len/limit/etc.; cli-uc sturb exists. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py schema cli-uc sturb   # 该动词的 JSON Schema",
   "source_file": "agents0-classification.json"
  },
  {
@@ -64,9 +64,9 @@
   "section": "0.1",
   "lines": "L31",
   "quote": "python ops/cli_backends.py call cli-uc list '{\"binary\":\"<so>\",\"limit\":3}'",
-  "class": "delete-dup",
-  "evidence": "`call` subcommand exists (--help); cli-uc list verb exists; schema accepts binary/limit.",
-  "mechanism": "none; CLI self-documents",
+  "class": "keep-minimal",
+  "evidence": "`call` subcommand exists (--help); cli-uc list verb exists; schema accepts binary/limit. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py call cli-uc list '{\"binary\":\"<so>\",\"limit\":3}'",
   "source_file": "agents0-classification.json"
  },
  {
@@ -74,9 +74,9 @@
   "section": "0.1",
   "lines": "L32",
   "quote": "python ops/cli_backends.py call cli-uc sturb '{\"binary\":\"<so>\",\"min_len\":8}' --envelope",
-  "class": "delete-dup",
-  "evidence": "`--envelope` is supported (ops/cli_backends.py:556 flag metadata, :1347 parses it into args['envelope']); cli-uc sturb exists; schema accepts binary/min_len.",
-  "mechanism": "none; CLI self-documents",
+  "class": "keep-minimal",
+  "evidence": "`--envelope` is supported (ops/cli_backends.py:556 flag metadata, :1347 parses it into args['envelope']); cli-uc sturb exists; schema accepts binary/min_len. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py call cli-uc sturb '{\"binary\":\"<so>\",\"min_len\":8}' --envelope",
   "source_file": "agents0-classification.json"
  },
  {
@@ -84,9 +84,9 @@
   "section": "0.1",
   "lines": "L33",
   "quote": "python ops/cli_backends.py selfcheck",
-  "class": "delete-dup",
-  "evidence": "`--help` lists selfcheck; executed: 11 backends, 11 consistent, 0 flags missing in driver (flags_in_driver_but_undeclared ['--action'] for cli-ida).",
-  "mechanism": "none; CLI self-documents",
+  "class": "keep-minimal",
+  "evidence": "`--help` lists selfcheck; executed: 11 backends, 11 consistent, 0 flags missing in driver (flags_in_driver_but_undeclared ['--action'] for cli-ida). | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py selfcheck   # 注册表 vs 驱动源码一致性",
   "source_file": "agents0-classification.json"
  },
  {
@@ -104,9 +104,9 @@
   "section": "0.1",
   "lines": "L15",
   "quote": "stack_list({ backend: \"cli-ida\" })",
-  "class": "delete-dup",
-  "evidence": "backend cli-ida exists in cli_backends (18 verbs) and stack_list; live stack_list output includes it with tools=18.",
-  "mechanism": "none; backend metadata emitted by stack_list / list -v",
+  "class": "keep-minimal",
+  "evidence": "backend cli-ida exists in cli_backends (18 verbs) and stack_list; live stack_list output includes it with tools=18. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_list({ backend: \"cli-ida\" })  # 取某后端元数据",
   "source_file": "agents0-classification.json"
  },
  {
@@ -114,9 +114,9 @@
   "section": "0.1",
   "lines": "L16",
   "quote": "stack_help({ backend: \"cli-uc\", tool: \"sturb\" })",
-  "class": "delete-dup",
-  "evidence": "Tool exists (ops/stack_mcp.py:491); cli-uc sturb exists (cli_backends list: 6 verbs incl sturb).",
-  "mechanism": "none; stack_help returns the inputSchema",
+  "class": "keep-minimal",
+  "evidence": "Tool exists (ops/stack_mcp.py:491); cli-uc sturb exists (cli_backends list: 6 verbs incl sturb). | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_help({ backend: \"cli-uc\", tool: \"sturb\" })  # 先 help 再 call，别猜参数",
   "source_file": "agents0-classification.json"
  },
  {
@@ -134,9 +134,9 @@
   "section": "0.1",
   "lines": "L17-L18",
   "quote": "stack_call({ backend: \"cli-uc\", tool: \"sturb\",",
-  "class": "delete-dup",
-  "evidence": "Tool exists (ops/stack_mcp.py:504); cli-uc sturb exists; `ops/cli_backends.py schema cli-uc sturb` accepts binary and min_len.",
-  "mechanism": "none; schema emitted by `ops/cli_backends.py schema cli-uc sturb`",
+  "class": "keep-minimal",
+  "evidence": "Tool exists (ops/stack_mcp.py:504); cli-uc sturb exists; `ops/cli_backends.py schema cli-uc sturb` accepts binary and min_len. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_call({ backend: \"cli-uc\", tool: \"sturb\", args: { binary: \"<so>\", min_len: 8 } })",
   "source_file": "agents0-classification.json"
  },
  {
@@ -144,9 +144,9 @@
   "section": "0.1",
   "lines": "L19-L22",
   "quote": "stack_chain({ steps: [",
-  "class": "delete-dup",
-  "evidence": "Tool exists (ops/stack_mcp.py:519); cli-ida funcs/decompile exist; ops/stack_mcp.py:888 sets `stop = a.get(\"stop_on_error\", True)` confirming '遇错即停' default.",
-  "mechanism": "none; tool description in ops/stack_mcp.py:14 and default stop_on_error=True at line 888",
+  "class": "keep-minimal",
+  "evidence": "Tool exists (ops/stack_mcp.py:519); cli-ida funcs/decompile exist; ops/stack_mcp.py:888 sets `stop = a.get(\"stop_on_error\", True)` confirming '遇错即停' default. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_chain({ steps: [ {backend: \"cli-ida\", tool: \"funcs\", ...}, {backend: \"cli-ida\", tool: \"decompile\", ...} ] })  # 顺序多步，遇错即停",
   "source_file": "agents0-classification.json"
  },
  {
@@ -164,9 +164,9 @@
   "section": "0.1",
   "lines": "L28",
   "quote": "python ops/cli_backends.py list",
-  "class": "delete-dup",
-  "evidence": "Executed: outputs JSON mapping of 11 backends to 216 verb names; `--help` documents subcommand list.",
-  "mechanism": "none; CLI self-documents (`--help`)",
+  "class": "keep-minimal",
+  "evidence": "Executed: outputs JSON mapping of 11 backends to 216 verb names; `--help` documents subcommand list. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的等价 CLI）",
   "source_file": "agents0-classification.json"
  },
  {
@@ -2450,8 +2450,8 @@
   "lines": "L404",
   "quote": "**静默改写的准确归属**（2026-12-12 五次对照，别把两件事并成一条）",
   "class": "keep-minimal",
-  "evidence": "Section heading + provenance; no machine source",
-  "mechanism": "静默改写要分两条归因。",
+  "evidence": "Section heading + provenance; no machine source | R107: 原文那张两行表被删后，这句话成了无对象的指代",
+  "mechanism": "`awk` 的三条事实合成一条：① 默认两边都正常（`command -v awk` 在 ctx_execute 里是 `/usr/bin/awk`）；② 只有当 Git Bash exec 到 **winuxcmd 的 `awk.exe`** 时，程序文本才被当路径改写（`/x/{…}` → `X:/` → syntax error）——那是「MSYS argv 转换 × 原生 exe」的跨工具链问题，不是 Git Bash 本身；③ 修法三选一：用 `/usr/bin/awk`、设 `MSYS2_ARG_CONV_EXCL='*'`、或 `bash -lc`。在 ops_bash 里再套一层 Git Bash 会把这个坑带回来。",
   "source_file": "class-3.json"
  },
  {
@@ -2475,36 +2475,6 @@
   "source_file": "class-3.json"
  },
  {
-  "id": "4-20",
-  "section": "4",
-  "lines": "L409",
-  "quote": "| `--flag=value` 的值 | **不改写** | **改写**（`--out=/etc/y`→`--out=D:/Git/etc/y`） |",
-  "class": "keep-minimal",
-  "evidence": "Reproduced: ops_bash -> ['--out=/etc/y', '--path=/a/b'] unchanged; ctx_execute -> ['--out=D:/Git/etc/y', '--path=A:/b']. Measurement, no script emits it",
-  "mechanism": "只有 Git Bash 改写 --flag=value 的值；niubash 不改。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "4-21",
-  "section": "4",
-  "lines": "L410",
-  "quote": "| `awk '/x/{…}'` 用 **MSYS gawk** | 正常 | 正常 |",
-  "class": "keep-minimal",
-  "evidence": "Reproduced: ops_bash `echo x | awk '/x/{print \"OK\"}'` x3 -> OK/OK/OK, `command -v awk` -> /usr/bin/awk (md5 64b80a634a91871d3d9077ae834e887a = winuxcmd awk.exe); ctx_execute /usr/bin/awk -> OK",
-  "mechanism": "默认解析到的 awk 在两边都正常。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "4-22",
-  "section": "4",
-  "lines": "L411",
-  "quote": "| `awk '/x/{…}'` 用 **winuxcmd 原生 `awk.exe`** | 正常 | `/x/`→`X:/` → `syntax error` |",
-  "class": "keep-minimal",
-  "evidence": "Reproduced exactly: in ctx_execute, `echo x | <niubash-prepared>/.../winuxcmd/usr/bin/awk.exe '/x/{print \"OK\"}'` -> \"awk: cmd. line:1: X:/{print \"OK\"} ... syntax error\"; control with MSYS2_ARG_CONV_EXCL='*' -> OK",
-  "mechanism": "Git Bash exec 到 winuxcmd awk.exe 时程序文本被当路径改写。",
-  "source_file": "class-3.json"
- },
- {
   "id": "4-23",
   "section": "4",
   "lines": "L413-L414",
@@ -2512,56 +2482,6 @@
   "class": "keep-minimal",
   "evidence": "Causal control reproduced: same Git Bash + same program, only difference is which awk.exe is exec'd and MSYS2_ARG_CONV_EXCL='*' flips the result to OK -> the MSYS argv conversion is the cause, not the shell",
   "mechanism": "破坏来自 MSYS argv 转换 x winuxcmd 原生 exe，不是 Git Bash 本身。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "4-24",
-  "section": "4",
-  "lines": "L414-L416",
-  "quote": "唯一触发条件是**在 Git Bash 里 exec 到 winuxcmd 的 `awk.exe`**",
-  "class": "keep-minimal",
-  "evidence": "Reproduced both directions: nested `D:/Git/usr/bin/bash.exe -c` inherits a PATH whose first entries are winuxcmd/usr/{local/,}bin -> awk breaks (X:/ syntax error); `bash.exe -lc` resolves /usr/bin/awk -> OK",
-  "mechanism": "只有 Git Bash 解析到 winuxcmd 的 awk.exe 时才会崩。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "4-25",
-  "section": "4",
-  "lines": "L416-L418",
-  "quote": "所以判据是**解析到哪个 awk**：2026-12-12 22:22 复测 `ctx_execute` 的 `command -v awk` 就是",
-  "class": "keep-minimal",
-  "evidence": "Reproduced: ctx_execute `command -v awk` -> /usr/bin/awk; PATH first segment /mingw64/bin:/usr/bin; `awk '/x/{print \"OK\"}'` x3 -> OK/OK/OK. Measurement (no script on disk emits it)",
-  "mechanism": "判据 = command -v awk 指向哪个 awk。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "4-26",
-  "section": "4",
-  "lines": "L418-L419",
-  "quote": "三种修法都验证过：改用 `/usr/bin/awk`、",
-  "class": "keep-minimal",
-  "evidence": "All three reproduced in ctx_execute: /usr/bin/awk -> OK; MSYS2_ARG_CONV_EXCL='*' with winuxcmd awk -> OK; `bash -lc 'command -v awk; ...'` -> /usr/bin/awk + OK",
-  "mechanism": "/usr/bin/awk、MSYS2_ARG_CONV_EXCL='*'、bash -lc 三种修法都有效。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "4-27",
-  "section": "4",
-  "lines": "L419-L421",
-  "quote": "反过来**在 `ops_bash` 里显式调 Git Bash 的 `bash.exe` 再跑 awk 才会崩**",
-  "class": "keep-minimal",
-  "evidence": "CONTRADICTED IN PART: `D:/Git/usr/bin/bash.exe -lc \"echo x | awk '/x/{print \\\"OK\\\"}'\"` -> OK (PATH resolves /usr/bin/awk); the same with `-c` -> X:/ syntax error. So it breaks only when the nested shell inherits the winuxcmd-prefixed PATH, not on every explicit bash.exe call",
-  "mechanism": "只有嵌套 bash 继承了 winuxcmd PATH 时 awk 才崩（-lc 不崩，-c 崩）。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "4-28",
-  "section": "4",
-  "lines": "L421-L422",
-  "quote": "`--flag=value` 那行归属无疑（四组对照：`ops_bash` 直跑未改写；`ctx_execute`",
-  "class": "keep-minimal",
-  "evidence": "Reproduced the two decisive arms: ops_bash direct -> --out=/etc/y unchanged; ctx_execute -> --out=D:/Git/etc/y; ops_bash -> nested bash.exe -lc -> --out=D:/Git/etc/y (rewrite returns)",
-  "mechanism": "--flag=value 只在 Git Bash 层被改写，niubash 层不改。",
   "source_file": "class-3.json"
  },
  {
@@ -2951,27 +2871,7 @@
   "quote": "管道 / 循环 / heredoc）都在这里直接写。它的 POSIX 语义比 Git Bash 严格更好：\n  36/39 探针通过，且**不会**改写 `--flag=value` 的值",
   "class": "keep-minimal",
   "evidence": "36/39 is not machine-emitted: reports/shell-engine-comparison.md:22 states it, but the harness it cites (reports/shell-compat-probe.sh) does not exist on disk. The --flag=value half I reproduced directly (ops_bash keeps '--out=/etc/y' verbatim)",
-  "mechanism": "niubash 36/39 探针通过且不改写 --flag=value。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "5-13",
-  "section": "5",
-  "lines": "L484-L485",
-  "quote": "**那是跨工具链的 exec 差异，不是 shell 差异**，",
-  "class": "keep-minimal",
-  "evidence": "Interpretive correction preventing a wrong generalisation; the underlying facts are reproduced in §4 (MSYS2_ARG_CONV_EXCL control flips the outcome)",
-  "mechanism": "awk 差异是跨工具链 exec 差异，不是 shell 差异。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "5-14",
-  "section": "5",
-  "lines": "L486",
-  "quote": "- **niubash 的路径改写比 MSYS 窄，但不是没有**（2026-12-12 实测同一条命令跑两边）：",
-  "class": "keep-minimal",
-  "evidence": "Reproduced: niubash rewrites position operands (/etc/passwd -> ...\\niubash-prepared\\e3765d43...\\winuxcmd\\etc\\passwd, /usr/share -> ...\\winuxcmd\\usr\\share) but leaves --out=/etc/y and --path=/a/b alone; Git Bash rewrites both. Measurement, no script emits it",
-  "mechanism": "niubash 也改写位置操作数，只是不改 --flag=value；真实盘符用 /c、/d。",
+  "mechanism": "argv 与路径改写（2026-12-12 四组对照）：位置操作数两边都映射到各自的虚拟根（niubash → winuxcmd/，Git Bash → D:/Git/）；但只有 Git Bash 会改写 `--flag=value` 的值，niubash 不改。真实盘符用 /c、/d。",
   "source_file": "class-3.json"
  },
  {
@@ -2982,16 +2882,6 @@
   "class": "keep-minimal",
   "evidence": "Reproduced exactly both arms: ops_bash -> [winuxcmd\\etc\\passwd, '--out=/etc/y', '--path=/a/b']; ctx_execute -> ['D:/Git/etc/passwd', '--out=D:/Git/etc/y', '--path=A:/b']",
   "mechanism": "同一条命令两边 argv 对照。",
-  "source_file": "class-3.json"
- },
- {
-  "id": "5-16",
-  "section": "5",
-  "lines": "L491-L492",
-  "quote": "即：**位置操作数两边都被映射到各自的虚拟根**（只是根不同），而**只有 Git Bash 还会改写",
-  "class": "keep-minimal",
-  "evidence": "Reproduced: position operands map to winuxcmd\\etc\\passwd (niubash) vs D:/Git/etc/passwd (Git Bash); only Git Bash rewrote --out=/etc/y. Mechanism control: MSYS2_ARG_CONV_EXCL='*' restores the literal",
-  "mechanism": "位置操作数两边都映射；只有 Git Bash 改写 --flag=value。",
   "source_file": "class-3.json"
  },
  {

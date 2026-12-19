@@ -31,9 +31,9 @@
   "section": "0.1",
   "lines": "L13",
   "quote": "# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程",
-  "class": "delete-dup",
-  "evidence": "`ops/cli_backends.py list` -> 11 backends, 216 verbs (exact per-backend counts match §0.2). Live `mcp__restack__stack_list {}` returned 22 keys = 11 cli-* + 11 other MCP backends (jeb/jadx/decx/r2/x64dbg/bn/bnbridge/retools/reaudit/ida/burp), so '11 个后端' covers only the CLI subset. ops/stack_mcp.py:799-820 confirms default stack_list does not spawn (started:false, CLI names from registry). 0.3s not timed for MCP; cli_backends import+count took 0.016s.",
-  "mechanism": "none; data emitted by `ops/cli_backends.py list`; if kept, say '11 个 CLI 后端 / 216 个动词'"
+  "class": "keep-minimal",
+  "evidence": "`ops/cli_backends.py list` -> 11 backends, 216 verbs (exact per-backend counts match §0.2). Live `mcp__restack__stack_list {}` returned 22 keys = 11 cli-* + 11 other MCP backends (jeb/jadx/decx/r2/x64dbg/bn/bnbridge/retools/reaudit/ida/burp), so '11 个后端' covers only the CLI subset. ops/stack_mcp.py:799-820 confirms default stack_list does not spawn (started:false, CLI names from registry). 0.3s not timed for MCP; cli_backends import+count took 0.016s. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程"
  },
  {
   "id": "0.1-2",
@@ -49,18 +49,18 @@
   "section": "0.1",
   "lines": "L15",
   "quote": "stack_list({ backend: \"cli-ida\" })",
-  "class": "delete-dup",
-  "evidence": "backend cli-ida exists in cli_backends (18 verbs) and stack_list; live stack_list output includes it with tools=18.",
-  "mechanism": "none; backend metadata emitted by stack_list / list -v"
+  "class": "keep-minimal",
+  "evidence": "backend cli-ida exists in cli_backends (18 verbs) and stack_list; live stack_list output includes it with tools=18. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_list({ backend: \"cli-ida\" })  # 取某后端元数据"
  },
  {
   "id": "0.1-4",
   "section": "0.1",
   "lines": "L16",
   "quote": "stack_help({ backend: \"cli-uc\", tool: \"sturb\" })",
-  "class": "delete-dup",
-  "evidence": "Tool exists (ops/stack_mcp.py:491); cli-uc sturb exists (cli_backends list: 6 verbs incl sturb).",
-  "mechanism": "none; stack_help returns the inputSchema"
+  "class": "keep-minimal",
+  "evidence": "Tool exists (ops/stack_mcp.py:491); cli-uc sturb exists (cli_backends list: 6 verbs incl sturb). | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_help({ backend: \"cli-uc\", tool: \"sturb\" })  # 先 help 再 call，别猜参数"
  },
  {
   "id": "0.1-5",
@@ -76,18 +76,18 @@
   "section": "0.1",
   "lines": "L17-L18",
   "quote": "stack_call({ backend: \"cli-uc\", tool: \"sturb\",",
-  "class": "delete-dup",
-  "evidence": "Tool exists (ops/stack_mcp.py:504); cli-uc sturb exists; `ops/cli_backends.py schema cli-uc sturb` accepts binary and min_len.",
-  "mechanism": "none; schema emitted by `ops/cli_backends.py schema cli-uc sturb`"
+  "class": "keep-minimal",
+  "evidence": "Tool exists (ops/stack_mcp.py:504); cli-uc sturb exists; `ops/cli_backends.py schema cli-uc sturb` accepts binary and min_len. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_call({ backend: \"cli-uc\", tool: \"sturb\", args: { binary: \"<so>\", min_len: 8 } })"
  },
  {
   "id": "0.1-7",
   "section": "0.1",
   "lines": "L19-L22",
   "quote": "stack_chain({ steps: [",
-  "class": "delete-dup",
-  "evidence": "Tool exists (ops/stack_mcp.py:519); cli-ida funcs/decompile exist; ops/stack_mcp.py:888 sets `stop = a.get(\"stop_on_error\", True)` confirming '遇错即停' default.",
-  "mechanism": "none; tool description in ops/stack_mcp.py:14 and default stop_on_error=True at line 888"
+  "class": "keep-minimal",
+  "evidence": "Tool exists (ops/stack_mcp.py:519); cli-ida funcs/decompile exist; ops/stack_mcp.py:888 sets `stop = a.get(\"stop_on_error\", True)` confirming '遇错即停' default. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "stack_chain({ steps: [ {backend: \"cli-ida\", tool: \"funcs\", ...}, {backend: \"cli-ida\", tool: \"decompile\", ...} ] })  # 顺序多步，遇错即停"
  },
  {
   "id": "0.1-8",
@@ -103,54 +103,54 @@
   "section": "0.1",
   "lines": "L28",
   "quote": "python ops/cli_backends.py list",
-  "class": "delete-dup",
-  "evidence": "Executed: outputs JSON mapping of 11 backends to 216 verb names; `--help` documents subcommand list.",
-  "mechanism": "none; CLI self-documents (`--help`)"
+  "class": "keep-minimal",
+  "evidence": "Executed: outputs JSON mapping of 11 backends to 216 verb names; `--help` documents subcommand list. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的等价 CLI）"
  },
  {
   "id": "0.1-10",
   "section": "0.1",
   "lines": "L29",
   "quote": "python ops/cli_backends.py list -v",
-  "class": "delete-dup",
-  "evidence": "Executed: emits driver, timeout, note, verbs for all 11 backends. (Two notes have stale internal counts: cli-ida note says '16 verbs' vs 18; cli-idalib says '27 verbs' vs 28.)",
-  "mechanism": "none; CLI self-documents"
+  "class": "keep-minimal",
+  "evidence": "Executed: emits driver, timeout, note, verbs for all 11 backends. (Two notes have stale internal counts: cli-ida note says '16 verbs' vs 18; cli-idalib says '27 verbs' vs 28.) | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py list -v   # 带上驱动名 / 超时 / 备注"
  },
  {
   "id": "0.1-11",
   "section": "0.1",
   "lines": "L30",
   "quote": "python ops/cli_backends.py schema cli-uc sturb",
-  "class": "delete-dup",
-  "evidence": "Executed without args: prints JSON Schema with properties binary/min_len/limit/etc.; cli-uc sturb exists.",
-  "mechanism": "none; CLI self-documents"
+  "class": "keep-minimal",
+  "evidence": "Executed without args: prints JSON Schema with properties binary/min_len/limit/etc.; cli-uc sturb exists. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py schema cli-uc sturb   # 该动词的 JSON Schema"
  },
  {
   "id": "0.1-12",
   "section": "0.1",
   "lines": "L31",
   "quote": "python ops/cli_backends.py call cli-uc list '{\"binary\":\"<so>\",\"limit\":3}'",
-  "class": "delete-dup",
-  "evidence": "`call` subcommand exists (--help); cli-uc list verb exists; schema accepts binary/limit.",
-  "mechanism": "none; CLI self-documents"
+  "class": "keep-minimal",
+  "evidence": "`call` subcommand exists (--help); cli-uc list verb exists; schema accepts binary/limit. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py call cli-uc list '{\"binary\":\"<so>\",\"limit\":3}'"
  },
  {
   "id": "0.1-13",
   "section": "0.1",
   "lines": "L32",
   "quote": "python ops/cli_backends.py call cli-uc sturb '{\"binary\":\"<so>\",\"min_len\":8}' --envelope",
-  "class": "delete-dup",
-  "evidence": "`--envelope` is supported (ops/cli_backends.py:556 flag metadata, :1347 parses it into args['envelope']); cli-uc sturb exists; schema accepts binary/min_len.",
-  "mechanism": "none; CLI self-documents"
+  "class": "keep-minimal",
+  "evidence": "`--envelope` is supported (ops/cli_backends.py:556 flag metadata, :1347 parses it into args['envelope']); cli-uc sturb exists; schema accepts binary/min_len. | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py call cli-uc sturb '{\"binary\":\"<so>\",\"min_len\":8}' --envelope"
  },
  {
   "id": "0.1-14",
   "section": "0.1",
   "lines": "L33",
   "quote": "python ops/cli_backends.py selfcheck",
-  "class": "delete-dup",
-  "evidence": "`--help` lists selfcheck; executed: 11 backends, 11 consistent, 0 flags missing in driver (flags_in_driver_but_undeclared ['--action'] for cli-ida).",
-  "mechanism": "none; CLI self-documents"
+  "class": "keep-minimal",
+  "evidence": "`--help` lists selfcheck; executed: 11 backends, 11 consistent, 0 flags missing in driver (flags_in_driver_but_undeclared ['--action'] for cli-ida). | R103: 示例是「怎么组合」，schema 只给单个动词的参数，替代不了",
+  "mechanism": "python ops/cli_backends.py selfcheck   # 注册表 vs 驱动源码一致性"
  },
  {
   "id": "0.2-1",

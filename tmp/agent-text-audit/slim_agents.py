@@ -87,6 +87,35 @@ def main():
         if not re.search(r"\.(py|mjs|js|json|yml)\b|:\d+|`[^`]+`|\bPASS\b|\bFAIL\b", mech + ev):
             gaps.append(x)
 
+    # R110: read the live ledger so the emitted counts cannot drift from it.
+    _led = {"count": None, "fast": None, "med": None}
+    try:
+        _g = json.load(io.open(os.path.join(ROOT, "tmp", "gates.json"), encoding="utf-8"))
+        _led["count"] = _g.get("count")
+        _led["fast"] = (_g.get("by_tier") or {}).get("fast")
+        import collections as _c
+        _cc = _c.defaultdict(float)
+        for _n, _v in (_g.get("gates") or {}).items():
+            _cc[_v.get("tier")] += _v.get("cost") or 0
+        _led["med"] = round(_cc.get("medium", 0) / 60)
+    except Exception:
+        pass
+
+    def _fix_counts(t):
+        if _led["count"]:
+            t = re.sub(r"\d{1,3}\s*条全量", f"{_led['count']} 条全量", t)
+            t = re.sub(r"全量\s*\d{1,3}\s*条", f"全量 {_led['count']} 条", t)
+        if _led["fast"]:
+            t = re.sub(r"\d{1,3}\s*条\s*fast\s*档", f"{_led['fast']} 条 fast 档", t)
+            t = re.sub(r"fast\s*档\s*\d{1,3}\s*条", f"fast 档 {_led['fast']} 条", t)
+        if _led["med"]:
+            _medn = (_g.get("by_tier") or {}).get("medium")
+            if _medn:
+                t = re.sub(r"中档\s*\d{1,3}\s*条", f"中档 {_medn} 条", t)
+            t = re.sub(r"(中档\s*\d{1,3}\s*条\s*\|\s*约\s*)\d{1,3}(\s*分钟)",
+                       rf"\g<1>{_led['med']}\g<2>", t)
+        return t
+
     # ---- build the slim file, section by section, keep-minimal only
     out = ["# AGENTS.md", ""]
     out.append("<!-- Slimmed from the classified original. Only `keep-minimal` statements survive;")
@@ -115,11 +144,17 @@ def main():
         return None
 
     last = None
+    _code_open = [False]
     for x in items:
         if x.get("class") != "keep-minimal":
             continue
         sec = str(x.get("section"))
         if sec != last:
+            # R105: a heading ends any open code block; otherwise every command in the file ends
+            # up inside a single fence.
+            if _code_open[0]:
+                out.append("```")
+                _code_open[0] = False
             h = head_for(sec)
             out.append("")
             if h:
@@ -131,6 +166,29 @@ def main():
                 # R88: the heading itself already shows the pointer ("详情见 [reports/x.md]"),
                 # so emitting a second "详见 ..." bullet states it twice. Only add a line when
                 # the heading names a table/清单 that this file no longer carries.
+                # R115: §0.5 must carry its numbers, not just a pointer.
+                if "样本库现状" in h[1]:
+                    try:
+                        import json as _j
+                        _m = _j.load(io.open(os.path.join(ROOT, "corpus", "manifest.json"),
+                                             encoding="utf-8"))
+                        _items = _m.get("items") or {}
+                        _ret = _m.get("retired") or {}
+                        _na = sum(1 for v in _items.values() if (v.get("kind") == "apk"))
+                        _np = sum(1 for v in _items.values() if (v.get("kind") == "pe"))
+                        _nat = 0
+                        _nd = os.path.join(ROOT, "corpus", "native", "arm64-v8a")
+                        if os.path.isdir(_nd):
+                            _nat = sum(1 for f in os.listdir(_nd) if f.endswith(".so"))
+                        out.append("")
+                        out.append(f"- 真账 `corpus/manifest.json`：{len(_items)} 条已登记且全部在盘上"
+                                   f"（{_na} APK / {_np} PE）；另 {len(_ret.get('items') or {})} 条分发包"
+                                   f"**从未落盘**，已移入 `retired` 段保留 sha256 与 url。")
+                        out.append(f"- `corpus/native/arm64-v8a/`：{_nat} 个 .so（由 APK 抽取，按包名可追溯）。")
+                        out.append("- `stat` 按**真实 magic** 分桶（2026-12-08 起），`declared_wrong` 持续报"
+                                   "「声明与真实不符」；`tmp/gate_corpus_integrity.py` 守「登记的都必须存在」。")
+                    except Exception as _e:
+                        out.append(f"- （样本库数字读取失败：{_e}）")
                 if re.search(r"(清单|表格)", h[1]):
                     out.append("- 运行时用 `stack_list({})` 取清单（本文件不再复制那张表）。")
             else:
@@ -162,17 +220,35 @@ def main():
         # R40: a keep-minimal row that came from a MARKDOWN TABLE row must not be turned into a
         # bullet — `- | cmd | tier | time |` is neither a list item nor a table, it is broken.
         # Emit such rows as a proper table so the file stays valid markdown.
+        # R104: a run of command-shaped rows becomes ONE fenced block, not N bullets.
+        _cmd_shaped = bool(re.match(
+            r"^(python\s|D:/python\.exe\s|stack_(list|help|call|chain|deliver)\(|"
+            r"ops/|tmp/|node\s|git\s)", txt)) or txt.startswith("# MCP")
+        nonlocal_state = _cmd_shaped
+        if _cmd_shaped:
+            if not _code_open[0]:
+                out.append("```powershell")
+                _code_open[0] = True
+            out.append(_fix_counts(txt.lstrip("- ").strip()))
+            continue
+        if _code_open[0]:
+            out.append("```")
+            _code_open[0] = False
         if txt.lstrip().startswith("|"):
             # R81: one header per contiguous table run, not per row. R80 emitted a header before
             # every data row, turning a 5-row table into five 3-line tables with the meaningless
             # header "列1 | 列2 | 列3" repeated five times.
             cols = txt.count("|") - 1
             if not out or not out[-1].lstrip().startswith("|"):
-                out.append("| " + " | ".join(["项%d" % (i + 1) for i in range(cols)]) + " |")
+                # R107: real column names for the gate table, not 项1|项2|项3
+                _hdr = ["命令", "跑什么", "耗时"] if cols == 3 else ["列%d" % (i + 1) for i in range(cols)]
+                out.append("| " + " | ".join(_hdr) + " |")
                 out.append("|" + "---|" * cols)
-            out.append(txt)
+            out.append(_fix_counts(txt))
         else:
             out.append(f"- {txt}")
+    if _code_open[0]:
+        out.append("```")
     out.append("")
     io.open(os.path.join(AUD, "AGENTS.slim.md"), "w", encoding="utf-8", newline="\n").write("\n".join(out) + "\n")
 

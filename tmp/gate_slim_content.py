@@ -84,7 +84,16 @@ def main():
 
     # ---- C1 runnable examples ---------------------------------------------------------
     sb, fb = blocks(slim), blocks(full)
-    ratio = len(sb) / max(1, len(fb))
+    # R106: block COUNT is a formatting artefact; command PRESENCE is the content question.
+    src_cmds, slim_all = set(), slim
+    for b in fb:
+        for line in b.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                src_cmds.add(re.split(r"[\s(]", line, maxsplit=1)[0])
+    src_cmds = {c for c in src_cmds if len(c) > 2 and c not in ("python", "powershell", "node")}
+    in_fence = "\n".join(sb)
+    ratio = 1.0 if (src_cmds and all(c in in_fence for c in src_cmds)) else 0.0
     # every source block's first meaningful token must still appear somewhere in the slim file
     lost_cmds = []
     for b in fb:
@@ -96,14 +105,14 @@ def main():
             if len(tok) > 2 and tok not in slim and tok not in ("python", "powershell", "node"):
                 lost_cmds.append(tok)
                 break
-    if ratio < 0.8 or lost_cmds:
+    if ratio < 1.0 or lost_cmds:
         if ratio < 0.8:
-            print(f"  FAIL  C1 代码块 {len(sb)}/{len(fb)} = {ratio:.0%}（应 >=80%）")
+            print(f"  FAIL  C1 原文示例命令未全部出现在代码块里（{len(sb)} 个块）")
         for t in lost_cmds[:6]:
             print(f"  FAIL  C1 原文示例里的命令在精简版里完全消失: {t}")
         fail_n += 1
     else:
-        print(f"  PASS  C1 代码块保留 {len(sb)}/{len(fb)}，示例命令都在")
+        print(f"  PASS  C1 原文 {len(src_cmds)} 条示例命令都在代码块里")
         pass_n += 1
 
     # ---- C2 dangling references -------------------------------------------------------
@@ -129,7 +138,12 @@ def main():
             # "两条" unless it is one of exactly two such bullets, which we cannot verify cheaply —
             # so require a table row or a numbered item, and report otherwise.
             has_table = "|" in tail
-            has_numbered = re.search(r"^\s*\d\.\s", tail, re.M) is not None
+            # R109: the enumeration must be ADJACENT — a ① buried 40 chars later is not the list
+            # this sentence refers to. This is the control that failed in R108.
+            _head = tail[:30]
+            has_numbered = (re.search(r"^\s*\d\.\s", _head, re.M) is not None
+                            or re.search(r"[:：]\s*①", _head) is not None
+                            or re.search(r"(^|；|;)\s*[-•]\s", _head) is not None)
             has_code = "```" in tail                      # R99: "这两条命令" -> a code block
             # R99: "上表/前述表格" points BACKWARD; a table anywhere earlier in the section counts
             back = sbody[:m.start()]

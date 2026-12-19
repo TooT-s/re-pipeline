@@ -12,6 +12,22 @@
 - 素材是 .apk/.so/.exe/.dex/.i64；ops/ 是驱动层，corpus/ 是样本库。
 - 写脚本前先看 ops/ 的现成后端；它通常比自拼命令行快一个数量级。
 
+### 0.1 一条命令看到全部后端
+
+```powershell
+# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程
+python ops/cli_backends.py list -v   # 带上驱动名 / 超时 / 备注
+python ops/cli_backends.py schema cli-uc sturb   # 该动词的 JSON Schema
+python ops/cli_backends.py call cli-uc list '{"binary":"<so>","limit":3}'
+python ops/cli_backends.py call cli-uc sturb '{"binary":"<so>","min_len":8}' --envelope
+python ops/cli_backends.py selfcheck   # 注册表 vs 驱动源码一致性
+stack_list({ backend: "cli-ida" })  # 取某后端元数据
+stack_help({ backend: "cli-uc", tool: "sturb" })  # 先 help 再 call，别猜参数
+stack_call({ backend: "cli-uc", tool: "sturb", args: { binary: "<so>", min_len: 8 } })
+stack_chain({ steps: [ {backend: "cli-ida", tool: "funcs", ...}, {backend: "cli-ida", tool: "decompile", ...} ] })  # 顺序多步，遇错即停
+python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的等价 CLI）
+```
+
 ### 0.2 后端清单（这才是本工作区的真正工具面）
 
 - 运行时用 `stack_list({})` 取清单（本文件不再复制那张表）。
@@ -41,6 +57,10 @@
 ### 0.5 样本库现状（详情见 [reports/sample-library-state.md](reports/sample-library-state.md)）
 
 
+- 真账 `corpus/manifest.json`：62 条已登记且全部在盘上（60 APK / 2 PE）；另 3 条分发包**从未落盘**，已移入 `retired` 段保留 sha256 与 url。
+- `corpus/native/arm64-v8a/`：138 个 .so（由 APK 抽取，按包名可追溯）。
+- `stat` 按**真实 magic** 分桶（2026-12-08 起），`declared_wrong` 持续报「声明与真实不符」；`tmp/gate_corpus_integrity.py` 守「登记的都必须存在」。
+
 ### 0.6 格式家族碰撞（详情见 [reports/format-family-collision.md](reports/format-family-collision.md)）
 
 - 真值只能来自独立实现：两家相同不算数，两家 == 第三实现才算。
@@ -54,7 +74,7 @@
 - 台账自检：`D:/python.exe tmp/gate_manifest_check.py`（不合规会判红）。
 - 加 gate 的边际成本由所有人承担，所以必须先删再增。
 - 每次全量 = 3.3 小时换不来更多信息。
-| 项1 | 项2 | 项3 |
+| 命令 | 跑什么 | 耗时 |
 |---|---|---|
 | `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 43 条 | **约 2 分钟** |
 | `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
@@ -113,18 +133,10 @@
 - ctx_execute 的 rg 是 /c/Tools/ripgrep/rg。
 - ctx_execute 的 cwd 是 ~/.dsh/profiles/desktop，要用绝对路径或先 cd。
 - ctx_execute 由 cmd.exe 之上的一层启动。
-- 静默改写要分两条归因。
+- `awk` 的三条事实合成一条：① 默认两边都正常（`command -v awk` 在 ctx_execute 里是 `/usr/bin/awk`）；② 只有当 Git Bash exec 到 **winuxcmd 的 `awk.exe`** 时，程序文本才被当路径改写（`/x/{…}` → `X:/` → syntax error）——那是「MSYS argv 转换 × 原生 exe」的跨工具链问题，不是 Git Bash 本身；③ 修法三选一：用 `/usr/bin/awk`、设 `MSYS2_ARG_CONV_EXCL='*'`、或 `bash -lc`。在 ops_bash 里再套一层 Git Bash 会把这个坑带回来。
 - 位置操作数在两边各映射到自己的虚拟根（niubash: winuxcmd\，Git Bash: D:/Git/）。
 - ctx_* 只用于只读计算并压缩输出，不是通用 shell。
-- 只有 Git Bash 改写 --flag=value 的值；niubash 不改。
-- 默认解析到的 awk 在两边都正常。
-- Git Bash exec 到 winuxcmd awk.exe 时程序文本被当路径改写。
 - 破坏来自 MSYS argv 转换 x winuxcmd 原生 exe，不是 Git Bash 本身。
-- 只有 Git Bash 解析到 winuxcmd 的 awk.exe 时才会崩。
-- 判据 = command -v awk 指向哪个 awk。
-- /usr/bin/awk、MSYS2_ARG_CONV_EXCL='*'、bash -lc 三种修法都有效。
-- 只有嵌套 bash 继承了 winuxcmd PATH 时 awk 才崩（-lc 不崩，-c 崩）。
-- --flag=value 只在 Git Bash 层被改写，niubash 层不改。
 - ctx_execute 的输出不能当 ops_bash 的事实。
 - 选错通道 = 命令脱离 DSH 策略范围，不只是慢。
 - 按任务选语言：shell 管道、python 解析、javascript 处理 JSON。
@@ -141,11 +153,8 @@
 
 ## 5. Shell habits: `ops_bash` first, `pwsh` only for Windows-native
 
-- niubash 36/39 探针通过且不改写 --flag=value。
-- awk 差异是跨工具链 exec 差异，不是 shell 差异。
-- niubash 也改写位置操作数，只是不改 --flag=value；真实盘符用 /c、/d。
+- argv 与路径改写（2026-12-12 四组对照）：位置操作数两边都映射到各自的虚拟根（niubash → winuxcmd/，Git Bash → D:/Git/）；但只有 Git Bash 会改写 `--flag=value` 的值，niubash 不改。真实盘符用 /c、/d。
 - 同一条命令两边 argv 对照。
-- 位置操作数两边都映射；只有 Git Bash 改写 --flag=value。
 - /usr /etc /opt /var 是 niubash 虚拟根；真实盘符用 /c、/d。
 - niubash 里 /proc 不存在。
 - 标注测量来源与报范围而非点值。

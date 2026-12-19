@@ -35,8 +35,11 @@ SLIM = os.path.join(AD, "AGENTS.slim.md")
 BAK = os.path.join(AD, "AGENTS.full.bak")
 PY = r"D:\python.exe"
 
+# R111: slim_content belongs here — it is the gate born from the very failure this procedure
+# exists to prevent (a swap that passed every shape check and was still unreadable).
 GATES = ["gate_slim_artifact.py", "gate_doc_references.py", "gate_count_claims.py",
-         "gate_ledger_emitter.py"]
+         "gate_ledger_emitter.py", "gate_slim_content.py"]
+DRAFT_MODE = {"gate_slim_content.py"}   # needs --draft to judge the parked draft
 MUST = ["D:/python.exe", "run_all_gates.py", "--changed", "--only", "--tier", "--full",
         "gate_manifest_check.py", "gates.json", "stack_list", "阳性对照", "变异"]
 
@@ -51,7 +54,8 @@ def sha(p):
 
 def run_gate(name):
     p = os.path.join(ROOT, "tmp", name)
-    r = subprocess.run([PY, p], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    cmd = [PY, p] + (["--draft"] if name in DRAFT_MODE else [])
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     ok = r.returncode == 0
     tail = [l for l in (r.stdout or "").splitlines() if "GATE " in l]
     return ok, (tail[-1].strip() if tail else f"rc={r.returncode}")
@@ -102,7 +106,7 @@ def main():
         for p in problems:
             print("  -", p)
         return 1
-    print("\npreconditions OK (4 gates + must-have facts + non-identical)")
+    print(f"\npreconditions OK ({len(GATES)} gates + must-have facts + non-identical)")
 
     if mode == "check":
         print("dry check only; run with --apply to perform the swap")
