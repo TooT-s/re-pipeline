@@ -43,6 +43,7 @@
     "plugins/dsh-auto-update/lib/inplace-git.js",
     "plugins/dsh-auto-update/lib/inventory.js",
     "plugins/dsh-auto-update/lib/probe.js",
+    "plugins/dsh-auto-update/lib/self-made.js",
     "plugins/dsh-auto-update/lib/skill-source.js",
     "plugins/dsh-auto-update/lib/skillhub.js",
     "plugins/dsh-auto-update/lib/update.js",

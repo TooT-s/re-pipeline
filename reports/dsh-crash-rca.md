@@ -8,17 +8,86 @@
 
 ## 〇、一句话结论
 
-**两天 6 次事件分 4 类机制。其中 3 次「神秘退出」（`4294930435`）的真凶已定案到指令级：`4294930435` = `0xFFFF7003` = crashpad 的 `kTerminationCodeStartHandlerNotCalled` —— 崩溃上报组件连不上 handler，于是用这个哨兵码 `TerminateProcess` 掉自己。它不是崩溃码。** 而 handler 缺失同时意味着**真正崩溃时一份 dump 都产不出来**，这才是"感觉完全没有崩溃日志"的根因。
+**两天 6 次事件分 4 类机制。其中 3 次「神秘退出」（`4294930435`）的真凶已定案到指令级：`4294930435` = `0xFFFF7003` = crashpad 的 `kTerminationCodeStartHandlerNotCalled` —— 崩溃上报组件连不上 handler，于是用这个哨兵码 `TerminateProcess` 掉自己。它不是崩溃码。**
+
+> ### ⚠ 2026-12-06 修订：上一版的根因归因是错的
+>
+> 上一版写「安装包漏打了 `crashpad_handler.exe`」。**这个归因已被三组实验推翻**，真正的根因是 **DSH 从未调用 `crashReporter.start()`**。
+>
+> 1. **Electron 官方发行包本来就不含 `crashpad_handler.exe`** —— 横扫 44.7.0 / 43.3.0 / 42.2.0 / 40.3.0 / 38.2.0 / 35.7.5 / 33.4.11 / 30.5.1 / 28.3.3 共 **9 个版本，全部没有**。44.7.0 的 zip 仅 73 个条目（`electron.exe`、`*.pak`、6 个 dll、`icudtl.dat`、两个 snapshot、`version`、`locales/`、两个 LICENSE、`default_app.asar`、`vk_swiftshader_icd.json`），连 Electron 文档提到的 `*_wer.dll` 也没有。→「补一个 handler 二进制」这条路从根上不成立。
+> 2. **Electron 44 用 exe 自身充当 handler** —— 调 `crashReporter.start()` 后 `electron.exe` 会以 `--type=crashpad-handler --initial-client-data=...` 自我派生一个子进程，并创建 `Crashpad\settings.dat` + `Crashpad\reports\*.dmp`。
+> 3. **DSH 侧三个证据一致指向「从未 start()」** —— `app.asar` 里 `crashReporter`/`crashpad` **各 0 命中**；`HKCU\...\Windows Error Reporting\RuntimeExceptionHelperModules` 键**根本不存在**（Electron 只在 `start()` 成功时写它）；`%APPDATA%`、`%LOCALAPPDATA%` 下没有任何 `Crashpad` 目录。
+>
+> **决定性验证（主进程 `start()` 救活 node 子进程）**：
+>
+> ```text
+> 【现状】主进程不调 start() → spawn ELECTRON_RUN_AS_NODE 子进程 → process.crash()
+>   子进程退出码         = 4294930435 = 0xFFFF7003
+>   stderr 含 not connected = YES
+>   落盘 dump 数          = 0
+>
+> 【修复】主进程先 crashReporter.start() 再 spawn 同一段代码
+>   子进程退出码         = 3221225477 = 0xC0000005   ← 变成真实崩溃码
+>   stderr 含 not connected = no
+>   落盘 dump 数          = 1                        ← dump 到手
+> ```
+>
+> 主进程自身同理：GUI 模式下不调 `start()` 时 `process.crash()` → `0xFFFF7003`（`settings.dat=false`，无 dump）；调了 → `0xC0000005`（`settings.dat=true`），`Crashpad\reports\` 下产出真 dump。
+>
+> **这是「应用没启动 crash reporter」的既定后果，不是 Electron 的 bug，也不是打包缺陷。** 同一段 `process.crash()` 在普通 `node.exe` v24.18.0 上得到 `rc=1`（普通 JS 异常），在 Electron 的 node 模式下得到 `0xFFFF7003` —— 差别不在 JS，在于 Electron 的 crashpad 客户端未连接时会主动自杀。
+>
+> **外部对齐**：上游 [discussion #13707](https://github.com/deepseek-ai/deepseek-harness/discussions/13707) 报告了相同现象（`0xFFFF7003` ×6、`0xC0000005` ×2、renderer Network Service 崩溃 ×2、无 dump）。**但那份报告把原因诊断为「安装器没带 `chrome_crashpad_handler.exe`」，与本修订第 1 条直接矛盾** —— 它同样没有调 `start()`，所以诊断停在了「缺 handler」这个旁证上，没到真正的开关。本报告的第 1、2、3 条实验是它没做的。
 
 可靠性分级（重要，别混用）：
 
 | 结论 | 证据强度 |
 |---|---|
-| `4294930435` = `0xFFFF7003` = crashpad 哨兵 | **强**：exe 内逐条反汇编（`rva 0x7531aa0`）+ 常量上游定义 + 6 份日志 ×1 精确对应 + `debug.log` 3 行毫秒级吻合 |
-| 安装目录缺 `crashpad_handler.exe` | **强**：文件系统全表核对 |
-| B 类是 V8 cage 内 tagged 指针被当代码跳（`jmp rcx`） | **中**：寄存器/栈/内存段/页保护全部吻合，但**无符号级归因** |
+| `4294930435` = `0xFFFF7003` = crashpad 哨兵 | **强**：exe 内逐条反汇编（`rva 0x7531aa0`）+ 常量上游定义 + 6 份日志 ×1 精确对应 + `debug.log` 行毫秒级吻合 |
+| 根因是「从未调用 `crashReporter.start()`」 | **强**：asar 0 命中 + 注册表键不存在 + 无 Crashpad 目录 + **A/B 实验**（加 start 即从 `0xFFFF7003` 变为 `0xC0000005` 并产出 dump） |
+| Electron 官方包不含 `crashpad_handler.exe` | **强**：9 个版本 zip 中央目录横扫，全部无此文件 |
+| B 类是 V8 cage 内 tagged 指针被当代码跳 | **中**：寄存器/栈/内存段/页保护全部吻合，但**无符号级归因** |
 | `koffi.node` 是 B 类的污染者 | **弱（推测）**：唯一具备跨线程回调 V8 的模块，但栈上零 addon 帧 |
-| 补上 handler 就能修好 | **未验证**：见第七节第 1 条的自我更正 |
+| ~~补上 handler 就能修好~~ | **已推翻**：handler 本就不该存在；正确做法是主进程调 `crashReporter.start()` |
+
+> ### ⚠ 2026-12-09 追加：koffi 侧已做到指令级 + 源码行定位（但**不是** B 类）
+>
+> 12-08/12-09 的新一批 dump 里出现了**与 B 类不同**的形态：崩溃点就在 `koffi.node` 内，
+> 且能一路追到缺陷源码。详见 **[dsh-crash-koffi-rootcause.md](dsh-crash-koffi-rootcause.md)**，要点：
+>
+> - `dump 7758b250`：`koffi.node+0x14bb0` / READ / target `0x28`，对应指令 `mov rax,[rax+0x28]`，
+>   紧跟一条**返回值被丢弃的 `napi_unwrap()`**（`koffi-3.1.1/src/koffi/src/type.cc:166-173`，
+>   `NAPI_OK` 在 release 构建下被 `K_ASSERT` 编成 `(void)sizeof(...)`）→ `defn == nullptr` 即解引用。
+> - 本机内置 koffi 是 **3.1.1**（2026-07-10），卡在上游 **3.1.2**（「shutdown 期异步回调崩溃」，
+>   = issue #271）与 **3.1.6**（「未 load 库就 `koffi.register()` 崩溃」）两条修复线之前。
+> - **A/B 实测**：`3.1.1` 上两条 100% 复现的 koffi 崩溃（`+0x3A3B0`、`+0xD881`），`3.4.1` 上全部消失。
+>   **但这两条在 DSH 的调用路径上走不到**（两处 `koffi.register` 前都有 `load`；`koffi.reset` 零引用），
+>   所以它们是**版本有差异的能力证明，不是本机因果**。新报告 §6.5 专门写了这件事，
+>   包括我自己第一版 A/B 出现「10 格全 ok 实为 10 个 LOAD_ERR」的教训。
+> - 因此**「把 `koffi.node` 改名 `.bak` 试启动」这条二分法作废** —— app.asar 里 **11 个包 / 42 个文件**
+>   引用 koffi（真正运行时消费者 8 个：`dsh-win32-process` / `dsh-sandbox-windows-acl` /
+>   `dsh-subprocess-local` / `dsh-fs-local` / `dsh-session-persistence-jsonl` /
+>   `dsh-host-directory-picker-native` / `dsh-desktop-host` / `libreoffice-kit`），
+>   改掉会让 DSH 大面积失效，不是干净的对照。
+> - **可执行解法**：把内置 koffi **整树**换成 `3.4.1`（只换 `.node` 会被版本守卫拒绝），
+>   命令与风险见新报告 §5.1。
+> - B 类（V8 cage 内 tagged 指针当代码跳）**仍未归因**，本条不改变 §八 对 B 类的判断。
+>
+> ### ⚠ 2026-12-09 21:10 追加：三处结论被后续实验收紧
+>
+> 1. **「升级到 3.4.1 就能修掉 `0x14bb0`」这个说法已收回。** 逐字对比：
+>    `3.4.1/src/koffi/src/type.cc:232-235` 仍是
+>    `TypeObject *defn = nullptr; NAPI_OK(napi_unwrap(...)); ... return defn->GetType();`
+>    —— **没有加空值检查**。升级只做了两件别的事（删 `EXTERNAL_TYPES` 编译分支、
+>    `Finalize` 里补 `mut->defn = nullptr`）＋把断言条件放宽到 `napi_cannot_run_js`。
+>    所以升级是**减小暴露窗口**，缺陷在最新版仍活着；这条应作为上游 issue 提出。
+> 2. **「koffi 只在 office 路径上」也是错的。** `dsh-subprocess-local/lib/index.js:1611`
+>    在 win32 上**每次普通 spawn** 都走 `probeWindowsJob()` → `loadWin32ProcessBindings()`，
+>    且无环境变量开关。所以 koffi 在**每一次 bash / 子进程调用**的路径上。
+> 3. **「没有 dump」≠「没崩」而且反过来也成立。** 全量清点（`tmp/crash_ledger.py`）：
+>    10 次崩溃事件只有 4 份 dump（采集率 40%）；而 `7758b250` 那份 koffi dump
+>    **在 `logs\` 里没有对应记录**。两处证据源必须都查，只查一处会得出相反结论。
+>    另有 1 份 dump（`d0549d81`）进程内**没有任何 `.node`**，是 renderer 崩溃，
+>    不能算进 koffi 账上。细节见新报告 §6.6。
 
 ---
 
@@ -36,8 +105,8 @@
 
 两条结构性事实：
 
-1. **安装目录里没有 `crashpad_handler.exe`**（`Get-ChildItem -Recurse -Filter *crashpad*` → 0 命中；25 个 exe 全表核对无它）。注意：**主 exe 自身内部是认得这个文件名的**（以 UTF-16LE 存于 `@0xd6679a0`，紧邻 `CHROME_CRASHPAD_PIPE_NAME` / `--type=` / `--monitor-self`），只是同目录下缺这个二进制。
-2. `app.asar`（209,083,007 B / 21,722 文件）里 `crashReporter`、`crashpad`、`enable-crashpad`、`breakpad` **各 0 次命中** → DSH 自己从未调用 `crashReporter.start()`。
+1. **安装目录里没有 `crashpad_handler.exe`**（`Get-ChildItem -Recurse -Filter *crashpad*` → 0 命中；25 个 exe 全表核对无它）。~~这是打包遗漏。~~ **修订：这不是缺陷** —— Electron 官方发行包 9 个版本全都不含该文件，Electron 44 用 exe 自身以 `--type=crashpad-handler` 充当 handler。真正缺的是「主进程没调 `crashReporter.start()`」（见〇节修订）。
+2. `app.asar`（209,083,007 B / 21,722 文件）里 `crashReporter`、`crashpad`、`enable-crashpad`、`breakpad` **各 0 次命中** → **DSH 自己从未调用 `crashReporter.start()`**。**这一条才是根因**，另有两条独立佐证：`HKCU\Software\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules` 键不存在；`%APPDATA%` / `%LOCALAPPDATA%` 下无任何 `Crashpad` 目录。
 
 所以：Chromium 侧一份报告都没产出过，界面「什么都没发生」；现存唯一 dump 是 Windows WER 的产物，不是 Electron 的。
 
@@ -129,25 +198,45 @@ rva 0x7531b6d  ...  call __security_check_cookie (0x1431288b0)
 - 该记录点与字符串簇吻合：`.rdata 0xd74fd00` 处就是 `..\..\third_party\crashpad\crashpad\client\crashpad_client_win.cc`，紧接着 `CreateThread` / **`not connected`** / `crash server failed to launch, no dump captured` / `NtClose` —— 与 `debug.log` 里那行**逐字符一致**。
 - 唯一调用链（全镜像扫描）：`envelope rva 0x7087760`（29 B：`GetSingleton()` → `→ wrapper 0x7531aa0`）→ 无一字节 8 字节指针引用它（说明它由上游 CRT/at_quick_exit 或编译器注册，非业务代码直调）。
 
-### 3. 为什么会被走到 —— 缺失的 `crashpad_handler.exe`
+### 3. 为什么会被走到 —— 主进程从未调用 `crashReporter.start()`
 
-| 检查项 | 结果 |
-|---|---|
-| 安装目录 `*crashpad*` 文件 | **0 个**（25 个 exe 全表核对，只有 `dsoffice / rg / OpenConsole / node / pnpm vendor / python / elevate / main / uninstall`） |
-| 任何 `*handler*` 文件 | 只有 pnpm/python/undici 的 `.js`/`.h`/`.py`，无 `crashpad_handler.exe` |
-| `%LOCALAPPDATA%\DeepSeek Harness\Crashpad` | 不存在 |
-| `%APPDATA%\DeepSeek Harness\Crashpad` | 不存在 |
-| `%APPDATA%\@deepseek-ai\dsh-desktop\Crashpad` | 不存在 |
-| exe 内的 handler 名/开关 | `crashpad_handler.exe` **0 次**（名字是运行时拼的）；`disable-breakpad` 1 次、`noerrdialogs` 1 次、`crash server failed to launch` 2 次 |
+> **本节已修订。** 原版把原因写成「安装目录缺 `crashpad_handler.exe`」，该归因**已被推翻**，保留原表格作为证据记录，但结论改为下面的成因链。
 
-**成因链**：
+| 检查项 | 结果 | 修订后的意义 |
+|---|---|---|
+| 安装目录 `*crashpad*` 文件 | **0 个** | **正常**：Electron 官方包也不含（9 版本横扫全无） |
+| 任何 `*handler*` 文件 | 只有 pnpm/python/undici 的 `.js`/`.h`/`.py` | 同上，不是缺陷 |
+| `%LOCALAPPDATA%\DeepSeek Harness\Crashpad` | 不存在 | **关键**：`start()` 成功才会建 |
+| `%APPDATA%\DeepSeek Harness\Crashpad` | 不存在 | 同上 |
+| `%APPDATA%\@deepseek-ai\dsh-desktop\Crashpad` | 不存在 | 同上 |
+| `HKCU\...\WER\RuntimeExceptionHelperModules` | **键不存在** | **关键**：Electron 只在 `start()` 成功时写它 |
+| exe 内的 handler 名/开关 | `--type=crashpad-handler` ×1、`--initial-client-data` ×5 | 证明 Electron **有**自我派生 handler 的能力 |
+| asar 内 `crashReporter` | **0 次命中** | **决定性**：DSH 从未调用 |
 
-1. Electron 44 主进程默认初始化 crashpad 客户端（`CrashpadClient::StartHandler`），期望同目录下有一个 `crashpad_handler.exe`。
-2. DSH 的打包没有把该二进制带进来 → 启动 handler 失败 → 客户端把内部状态设为 **`-1`（not connected）**。
-3. 此后**任何一次需要 dump 的动作**（V8 致命错误、Node 的 abort 处理、显式 `DumpWithoutCrash`、关闭时的收尾）都会走到上面那段代码：记一行 `crashpad_client_win.cc:867] not connected`，然后 `TerminateProcess(GetCurrentProcess(), 0xFFFF7003)`。
-4. 外壳（`lib/main.js`）只把退出码原样字符串化，于是界面/日志里出现 `dsh desktop host exited with 4294930435`。
+**成因链（修订版）**：
 
-这解释了两个看似矛盾的现象：**既有「崩溃却不留 dump」，又有「没有崩溃却以神秘码退出」** —— 因为 handler 缺失把「尝试记录崩溃」这个动作本身变成了进程终止。
+1. Electron 44 的 GUI 主进程**不会**自动启动 crashpad —— 必须显式调 `crashReporter.start()`。官方文档：*"This method must be called before using any other `crashReporter` APIs. Once initialized this way, the crashpad handler collects crashes from all subsequently created processes."*
+2. DSH 的 `app.asar`（21,722 文件，199.4 MiB）里 `crashReporter` / `crashpad` / `enable-crashpad` **各 0 命中** → 从未调用。
+3. 于是 Electron 内的 crashpad 客户端状态恒为 **`-1`（`kNotConnected`）**。
+4. 此后**任何一次请求转储**的动作（`process.crash()`、V8 fatal、显式 `DumpWithoutCrash`）都走到 `CrashpadClient::NotConnectedToHandler()`：记一行 `crashpad_client_win.cc:867] not connected`，然后 `TerminateProcess(GetCurrentProcess(), 0xFFFF7003)`。
+5. 外壳（`lib/main.js`）只把退出码原样字符串化，界面上就是 `host exited with 4294930435`。
+
+**这解释了「崩溃却不留 dump」与「没崩溃却以神秘码退出」这对矛盾**：不是崩溃被吞了，而是**「尝试记录崩溃」这个动作本身变成了进程终止** —— 并且因为客户端从未连接，真崩时同样产不出 dump。
+
+**两条实证（2026-12-06）**：
+
+| 实验 | 不调 `start()` | 调 `start()` |
+|---|---|---|
+| GUI 主进程跑 `process.crash()` | `rc=0xFFFF7003`，`settings.dat=false`，无 dump | `rc=0xC0000005`，`settings.dat=true`，**产出 dmp** |
+| 主进程 spawn `ELECTRON_RUN_AS_NODE` 子进程跑 `process.crash()` | 子进程 `rc=0xFFFF7003`，`not connected=YES`，dump 数 0 | 子进程 `rc=0xC0000005`，`not connected=no`，**dump 数 1** |
+
+→ **修一条就同时治好「神秘退出码」和「没有 dump」。**
+
+**为什么不是「打包漏了 handler」**（三条硬证据）：
+
+1. Electron 官方 zip 9 个版本（44.7.0 / 43.3.0 / 42.2.0 / 40.3.0 / 38.2.0 / 35.7.5 / 33.4.11 / 30.5.1 / 28.3.3）**全部**不含 `crashpad_handler.exe`。
+2. 44.7.0 的 zip 只有 73 个条目，没有任何豁免的可能（连 `*_wer.dll` 都没有）。
+3. Electron 44 的 exe 在 `start()` 后**自己**以 `--type=crashpad-handler` 起子进程，实测产物 `Crashpad\reports\<uuid>.dmp` 完整可读。
 
 ### 4. 为什么 3 次里只有 #6 看得到 V8 致命错误
 
@@ -341,38 +430,75 @@ java.lang.java.lang.IllegalArgumentException: Path element starting with '.' is 
 
 ### 立刻（针对 A 类，也就是 3/6 次事件）
 
-**1. 报上游缺陷：安装包缺少 `crashpad_handler.exe`。**
-这是 A 类的直接根因，也是"崩溃不留 dump"和"神秘退出码"的共同来源。
+> **本节已重写。** 原版建议「补一个 `crashpad_handler.exe`」和「报上游缺 handler」，两者都建立在被推翻的归因上 —— handler 本就不该存在，补它改不了任何事。
 
-**更正一个我先前写得太满的说法**：起初我以为"只要补上 handler 就好"。但 exe 里那段代码的**前置判断**是 `cmp [状态], -1; jne 正常收尾` —— 也就是说这个子系统的初始化**确实会跑**（否则状态不会是 `-1` 而是保持初始值），而 `crashpad_handler.exe` 在 exe 里以 **UTF-16LE** 形式存在（`@0xd6679a0`，紧邻 `CHROME_CRASHPAD_PIPE_NAME` / `--type=` / `--monitor-self` / `--no-rate-limit`），说明 Electron 侧**有**启动 handler 的代码路径；同时 `app.asar` 里 `crashReporter` **0 次命中**，说明 DSH 从未调用 `crashReporter.start()`。
+**1. 正确修法：让 GUI 主进程在最早时机调用 `crashReporter.start()`（一行）。**
 
-所以需要上游澄清的是**两个**条件，不是一个：① 打包少带了 handler 二进制；② DSH 没有显式 `crashReporter.start()`，因此即便补上 handler，也可能只是把状态从 `-1` 变成"连上了但无处上报"。**这两点我都没能独立验证**（见第九节第 3、8 条），所以下面是"建议上游核对"，而不是"照做必好"。
+这是唯一能同时解决「`0xFFFF7003` 神秘退出」和「崩溃不留 dump」的改动，因为它把 crashpad 从「未连接」变成「已连接」——此后请求转储会真的写 dump，而不再自杀。
 
-**2. 临时缓解：尝试手工补一个 `crashpad_handler.exe`（有风险，需自担）。**
-本机全盘有 20 个 `crashpad_handler.exe`（腾讯系 11 个、网易、虎牙、百度网盘、Binary Ninja 等），但**没有一个是 Electron 44.7.0 的** —— DSH 用的是 `Electron/44.7.0` / `Chrome/152.0.7977.130`，而我在本机扫描的全部大 exe 里 **Electron 版本命中数为 0**（`find_electron.py` 扫描 6 个根目录、只收 >20 MB 的 exe、读前 4 MB 找 `Electron/x.y.z`）。crashpad 的 client↔handler 之间有序列化协议与版本约定，**跨大版本混用有可能让情况变糟**（比如从"静默失败"变成"每次退出都崩"）。
-若要试：先从最接近的取（`%LOCALAPPDATA%\Programs\Vector35\BinaryNinja\crashpad_handler.exe`，1,342,808 B，FileVersion `1.2.13.1-motley`），**先备份主 exe 目录**，改完立刻验证 `debug.log` 行数是否停在 3；一旦行数增长或出现新故障，马上删掉。
-更稳妥的取法是从 Electron 44.7.0 官方发行包（`electron-v44.7.0-win32-x64.zip`）里取同名文件 —— 本机 TLS 到 `raw.githubusercontent.com` / `cdn.jsdelivr.net` 不通，**我未能实际下载验证**。
+```js
+// lib/main.js —— 必须早于 app.whenReady()，也早于任何 spawn
+const { app, crashReporter } = require('electron')
 
-**为什么不能用启动开关替代（实测，别重复这条弯路）：**
+crashReporter.start({
+  productName: 'DeepSeek Harness',
+  submitURL: 'https://<上报地址>/submit',   // 或 uploadToServer:false 只落盘
+  uploadToServer: false,                    // 先只落盘，确认稳定后再开上报
+  compress: false,
+  globalExtra: { _companyName: 'DeepSeek' },
+})
+```
 
-| 命令（`ELECTRON_RUN_AS_NODE=1` 下的探针） | 退出码 |
-|---|---|
-| `process.exit(7)` | 7（正常） |
-| `process.abort()` | 134 = 0x86（正常，NT abort） |
-| `process.abort() + --disable-breakpad` | **9**（开关被当脚本名，`MODULE_NOT_FOUND`） |
-| `process.abort() + --noerrdialogs` | **9**（同上） |
-| `exit(0) + --enable-crashpad` | **9**（同上） |
-| `--disable-breakpad + --enable-crashpad` | **9**（同上） |
+三个硬约束（都实测过）：
 
-结论：① Node 模式（`ELECTRON_RUN_AS_NODE`）根本不初始化 crashpad，探针碰不到哨兵；② `--enable-crashpad` / `--disable-breakpad` 在 Node 模式下被当成位置参数，直接 `exit=9`；③ 哨兵只在**真实 GUI 主进程 + 特定 dump 请求**组合下触发，人工不可随意复现。所以我**没有**"加开关能不能缓解"的实证，不把它写成建议。
+- **必须在 spawn 任何 `ELECTRON_RUN_AS_NODE` 子进程之前调用** —— 官方文档：*"If the crash reporter is not initialized at the time a renderer process is created, then that renderer process will not be monitored"*。子进程无法自己启动（`require('electron')` 在 node 模式 `MODULE_NOT_FOUND`）。A/B 已证：主进程先 start 后，子进程的 `0xFFFF7003` 变为 `0xC0000005` 且 dump 成功落盘。
+- **必须在最早期**（`app.whenReady()` 之前），否则早期崩溃不会被监控。
+- **`submitURL` 与 `uploadToServer:false` 可并存**，但 `uploadToServer:true` 时 `submitURL` 必填，否则 Electron 抛 `submitURL must be specified when uploadToServer is true`（exe 内该字符串 x1）。
 
-**3. 用 `debug.log` 当计数器验证任何尝试。**
-文件只有 306 字节、只追加：`(Get-Content "C:\Users\20484\AppData\Local\Programs\DeepSeek Harness\debug.log").Count` 等于「自装上以来 crashpad 连不上 handler 的次数（= 被哨兵杀掉的次数）」。当前 3。**任何缓解措施是否生效，看这个数字是否不再增长即可**，不必等复现。
+**不用做的事：**
 
-**4. 把已有的 3 次退出从"崩溃"降级为"已知退出"。**
-它们不是内存破坏，是 crashpad 的既定行为。真正需要盯的只有 #3（`0xC0000005`）和 #6 之前的 V8 fatal。
+- ~~补 `crashpad_handler.exe`~~ —— Electron 官方包 9 个版本全都不含，44 版用 exe 自身充当 handler。补一个第三方版本（如 Binary Ninja 的 `1.2.13.1-motley`）会引入 client↔handler 协议不兼容风险，**收益为零**。
+- ~~加 `--disable-breakpad` / `--enable-crashpad`~~ —— 在 `ELECTRON_RUN_AS_NODE` 下这些 Chromium 开关**不被解析**，会被 node 参数解析器当位置参数拒绝（`bad option: --disable-breakpad`，`rc=9`）。**注意：`rc=9` 不是「抑制成功」，是 node 的 bad-option 码** —— 我一度误读为抑制生效，靠核对 stderr 仍含 `not connected` 才发现。
+- ~~`--report-on-fatalerror`~~ —— 被忽略，仍 `0xFFFF7003`。
+- ~~在 host 内 `process._linkedBinding('electron_browser_crash_reporter').start(...)`~~ —— 该 binding 在 node 模式**确实可调**（8 个位置参数：`productName, companyName, submitURL, uploadToServer, ignoreSystemCrashHandler, rateLimit, globalExtra, compress`），但只记录状态：`getParameters()` 返回 `{}`、不派生 handler、不建 `Crashpad` 目录。browser 层实现依赖 GUI 的 `app` 上下文。
+- ~~换普通 node 跑 host~~ —— 本机虽有 `C:\Program Files\nodejs\node.exe` v24.18.0，但 `resources\runtime\` 只有 `bin/cli/primary-runtime`（内含 `dependencies/python/python.exe`），**没有 node.exe**；`app.asar.unpacked\dsh` 只有 `node_modules`（`@deepseek-ai` 下仅 2 项），不是完整可跑树。且普通 node 读不了 asar。
 
-### 已在本地落地：JS 层兜底（本会话唯一真正能改的一处）
+**2. 验证修法是否生效（不用等复现）：**
+
+```powershell
+# ① 崩溃前：这两个都应「存在」
+Test-Path "$env:APPDATA\DeepSeek Harness\Crashpad\settings.dat"
+Get-ItemProperty "HKCU:\Software\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules" -EA SilentlyContinue
+
+# ② 计数器：这条命令的行数不再增长 = 不再走自杀路径
+(Get-Content "C:\Users\20484\AppData\Local\Programs\DeepSeek Harness\debug.log").Count
+
+# ③ dump 落地：真崩后这里应有 .dmp
+Get-ChildItem "$env:APPDATA\DeepSeek Harness\Crashpad\reports"
+```
+
+当前状态：`debug.log` **15 行**（全部是 `not connected`，时间戳 12-03 01:14:51 至 12-06 16:30:30）；`settings.dat` 不存在；`RuntimeExceptionHelperModules` 键不存在。
+
+**3. 把已有的 6 次 A 类退出从"崩溃"降级为"已知退出"。**
+
+它们不是内存破坏，是 crashpad 未连接时的既定行为。真正需要盯的只有 B 类 `0xC0000005` 和它之前的 V8 fatal。
+
+**4. 可选的取证增强：WER full dump（需管理员）。**
+
+`HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\<exe名>` 是 WER 唯一读取的位置，**`HKCU` 下写同名键无效**（实测：写 HKCU 后真崩仍无 dump；HKLM 下已有 34 个条目证明它是有效位置）。当前会话**非管理员**，无法写入，故未落地。若要以管理员身份启用：
+
+```powershell
+$k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\DeepSeek Harness.exe'
+New-Item -Path $k -Force | Out-Null
+Set-ItemProperty $k -Name DumpFolder -Value 'C:\CrashDumps\DSH' -Type ExpandString
+Set-ItemProperty $k -Name DumpType   -Value 2 -Type DWord   # 2 = full
+Set-ItemProperty $k -Name DumpCount  -Value 10 -Type DWord
+# 回滚：Remove-Item -Recurse $k
+```
+
+注意 WER 对 `0xFFFF7003` 这类**进程自终止**不产生 dump（它不是未处理异常）—— 这条路只能补 B 类的证，不能替代第 1 条。
+
+### 已在本地落地：JS 层兜底（只管 JS 路径，不解决本报告主问题）
 
 前面所有 A/B/C/D 类都指向 native / Electron 打包层，用户侧改不动。真正能在本地改的只有一处：**宿主进程里「一个没人 `.catch()` 的 Promise 会终结整场会话」这条 JS 路径。**
 
@@ -450,7 +576,7 @@ New-ItemProperty $k -Name DumpCount  -Value 10 -PropertyType DWord -Force
 
 | 顺序 | 目标 | 怎么切 | 为什么 |
 |---|---|---|---|
-| 1 | `koffi`（`@deepseek-ai/dsh-win32-process`） | 插件管理禁用宿主插件；或在 `%LOCALAPPDATA%\Programs\DeepSeek Harness\…\win32_x64\`（用户可写，无需管理员）把 `koffi.node` 改名 `.bak` 试启动 | 唯一导入 `napi_create_threadsafe_function` + `napi_call_threadsafe_function` 的模块，唯一能在非 JS 线程回调 V8 |
+| 1 | ~~`koffi`（`@deepseek-ai/dsh-win32-process`）~~ **本法已作废，见 2026-12-09 追加** | 不要改名 `.bak`：6 个核心包懒加载 koffi，禁掉会让 spawn / 文件原子替换 / 沙箱 ACL / console ctrl handler 全失效。改为**换版本**（3.1.1 → ≥3.1.2，建议 3.4.1），见 [koffi 报告 §5.1](dsh-crash-koffi-rootcause.md) | 唯一导入 `napi_create_threadsafe_function` + `napi_call_threadsafe_function` 的模块；缺陷已定位到 `type.cc:166-173` 未检查的 `napi_unwrap` |
 | 2 | `beacon_napi.node`（腾讯 Marvis） | 在插件层断：让 `cloud-beacon.js` 的 `findBeaconAddon()` 返回 `null`，或置环境变量短路（该文件本就有"找不到就降级"分支）。**`client_extension_v2.dll`/`qimei.dll` 会连带加载，要一起断干净** | 进程内最大黑盒；跨应用从 Program Files 加载 |
 | 3 | `win32-x64-msvc-napi-v9.node` | 无需切 | 纯 `process.binding` 名字解析垫片，无 JIT、无线程、无回调 |
 
@@ -472,13 +598,195 @@ New-ItemProperty $k -Name DumpCount  -Value 10 -PropertyType DWord -Force
 
 ## 八、结论
 
-- **A 类（3/6 次，含昨天 2 次、今天 1 次）：`4294930435` = `0xFFFF7003` = crashpad 的 `kTerminationCodeStartHandlerNotCalled`。** 安装包缺 `crashpad_handler.exe` → 客户端状态为 `-1` → 任何需要 dump 的动作都走到 `TerminateProcess(GetCurrentProcess(), 0xFFFF7003)`（exe `rva 0x7531aa0` 已逐条反汇编证实，前置日志 `crashpad_client_win.cc:867] not connected` 与 `debug.log` 三行完全吻合）。**这不是崩溃码。**
+- **A 类（3/6 次，含昨天 2 次、今天 1 次）：`4294930435` = `0xFFFF7003` = crashpad 的 `kTerminationCodeStartHandlerNotCalled`。** 根因**不是**「安装包缺 handler」（Electron 官方包 9 个版本全都不含，44 版用 exe 自身充当 handler），而是 **DSH 从未调用 `crashReporter.start()`**（asar 0 命中 + `RuntimeExceptionHelperModules` 键不存在 + 无 `Crashpad` 目录，三条独立佐证）。客户端状态恒为 `-1` → 任何请求转储的动作都走到 `TerminateProcess(GetCurrentProcess(), 0xFFFF7003)`（exe `rva 0x7531aa0` 已逐条反汇编证实，前置日志 `crashpad_client_win.cc:867] not connected` 与 `debug.log` 15 行完全吻合）。**这不是崩溃码。**
+- **修法已验证**：主进程补一行 `crashReporter.start()`，子进程的 `0xFFFF7003` 即变为真实崩溃码 `0xC0000005`，`not connected` 消失，dump 成功落盘（0→1）。GUI 主进程同样从 `0xFFFF7003` 变 `0xC0000005` 并产出 dmp。
 - **B 类（1 次，12-03 22:24:59）：真正的 `0xC0000005` 取指违规。** 主镜像内一条 `jmp rcx` 跳进 V8 指针压缩 cage（`R14=0x35600000000`，4 GiB 对齐）里的 tagged 堆对象（8/8 低位为 1），目标页是数据页。栈上 29 个返回地址全在主镜像、零 addon 帧 → 更像"别处写坏了 V8 侧指针，worker 线程照常跳"。嫌疑：`koffi.node`（唯一具备跨线程回调 V8 能力）> `beacon_napi.node` > V8 自身。**无符号级归因。**
 - **C 类（2 次）：renderer 被终止，结构上不可能有栈**（`render-process-gone` 只给 `reason`，crashpad 又连不上）。系统日志无任何 GPU TDR 事件，已排除显卡驱动复位。
-- **D 类（1 次）：V8 `invalid size error -95`** → Node 想写 dump → 无 handler → 落到 A 类哨兵终止。**所以 #6 是"真错 + A 类封口"的复合体。**
+- **D 类（1 次）：V8 `invalid size error -95`** → Node 想写 dump → 未连接 → 落到 A 类哨兵终止。**所以 #6 是"真错 + A 类封口"的复合体。**
 - **pyghidra 的 9 轮重试风暴是独立缺陷**，不导致退出，但用 60+ KB stderr 把 64 KiB 环窗灌满，**遮住了真错误**。已修复并端到端验证。
-- **"没有崩溃日志"的完整答案**：① crashpad handler 缺失，所以一份 dump 都没有；② DSH 不写持续日志（`~\.dsh\logs` 最新只到 12-02，且全是启动 banner）；③ stderr 只留尾部 64 KiB，真错误在头部就被丢掉；④ 退出码不映射，`4294930435` 原样输出。
-- **用户侧唯一能改的 JS 路径已修**：宿主本来就有进程级兜底（`@deepseek-ai/dsh/profile-boot` 调的 `installFailLoud`），但它的策略是「记一行 stderr 然后 `exit(1)`」。`plugins/dsh-host-crash-guard` 把那条监听**精准摘掉**（保留其它插件的外来监听）、自己接管并落盘到独立日志、同时记 `exit` 码。三套对照实验（含用上游逐字切出的真代码做的 A/B）证明：不摘 → `exit 1`，摘掉 → 存活，`cleanup` 后原样装回。**但它只管 JS 路径，A/B/C 类都管不到。**
+- **"没有崩溃日志"的完整答案**：① 从未调 `crashReporter.start()`，所以一份 dump 都没有；② DSH 不写持续日志（`~\.dsh\logs` 最新只到 12-02，且全是启动 banner）；③ stderr 只留尾部 64 KiB，真错误在头部就被丢掉；④ 退出码不映射，`4294930435` 原样输出。
+- **A/B/C 类都是 native 层，JS 层只能取证不能阻止**：`C:\Users\20484\AppData\Local\DeepSeek Harness\crash-guard.log` 194 行里真 `UNCAUGHT`/`UNHANDLED` 块为 **0**，只有两次 `PROCESS EXIT code=0` —— 12 次退出全部是 native 硬杀，guard 一次都没拦到。JS 路径的兜底（`plugins/dsh-host-crash-guard`）仍然有价值（它把上游「记一行然后 `exit(1)`」改为接管 + 落盘 + 记账），但**不解决本报告的主问题**。
+
+### 已定位并修复的确定性根因（2026-12-06 新增）
+
+`crash-2026-12-05T17-56-29-886Z-host.log`（本地 12-06 01:56:29，`exit=134`）是唯一一份带 V8 `FATAL ERROR` 的记录，它的帧表直接指到了 `C:\Users\20484\Documents\Default Project\v3\out\plugin\index.js`：
+
+```
+FATAL ERROR: Isolate::PushStackTraceAndDie invalid string dispatch
+
+[1]: /* anonymous */ [index.js:~1520]  path = String[80] "logs/jadx-full/sources/kotlinx/.../ConflatedBufferedChannel.java"
+     source: function (prefix) => path === prefix || path.startsWith(`${prefix}/`)
+[2]: some   this = JSArray[17090]
+[3]: /* anonymous */ [index.js:~1521]  path = String[98] "logs/jadx-full/sources/.../ChannelLimitedFlowMerge$collectTo$2$1.java"
+[4]: filter this = JSArray[17123]
+[5]: buildCoverage [index.js:1521]
+     var excluded = JSArray[17090]
+     var under    = JSFunction under
+[6]: execute [index.js:~3255]  var target = String[44] "C:\Users\20484\Documents\Default Project\ops"
+```
+
+`buildCoverage` 的成员判定是 O(N×M) 且**每次比较分配一个模板字符串**：
+
+```js
+const under = (path) => excluded.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
+const reviewable = files.filter((path) => !under(path))
+```
+
+崩溃现场的规模来自两份真实数组：`filter` 的 `this` = `JSArray[17123]`（`digestPaths`）、`some` 的 `this` = `JSArray[17090]`（`excluded`）。**2.93 亿次比较 / 2.93 亿个临时字符串**，本机实测旧实现耗时 **22.9 秒**，随后 V8 isolate 在字符串分配上 fatal → `abort()` → `exit=134`。
+
+**两个数字都与磁盘实证吻合**：`ops/` 实际 17,370 个文件（扣除 247 个符号链接 ≈ 17,123）；其中 `ops/logs/jadx-full/` 贡献 15,520 个 `.java` 加大量目录，正好构成 17,090 条盲点。触发者是 `12-06 01:56` 那次 `audit_spawn(target='…\ops')` —— 审计目标目录里藏着一棵 jadx 反编译产物树。
+
+**这一条是本次唯一一个既定位到代码行、又能彻底消除的崩溃源**（其余 A/B/C 类都停在"native 层某处"）。
+
+**修复**（`v3/out/plugin/index.js:1520`，已改并验证）：
+
+```js
+const excludedExact = new Set(excluded)
+const under = (path) => {
+  if (excludedExact.has(path)) return true
+  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+    if (excludedExact.has(path.slice(0, i))) return true
+  }
+  return false
+}
+```
+
+判定依据：前缀 P 覆盖路径 X ⟺ `X === P` 或 `X` 以 `P/` 开头；后者等价于"X 在 |P| 处有分隔符且之前文本等于 P"，所以候选只有 X 本身和它在每个分隔符处的前缀切片 —— 至多 `depth` 个，全程无临时字符串分配。
+
+> 尝试过但**错误**的方案：把前缀排序后二分找"最大的 ≤ path 的前缀"。反例：`excluded = ['a','a/b','a/b/c']` 查 `'a/x'`，最大的 ≤ 是 `'a/b/c'`（不是祖先），真正的祖先 `'a'` 被跳过 → 判定 false，而正确答案是 true。等价性测试抓到了这个错误（42 次定向判定中 2 次不一致、40,000 次模糊中 38 次不一致）。
+
+**验证矩阵**（全部通过）：
+
+| 项目 | 结果 |
+|---|---|
+| `node --check` | 通过 |
+| 定向等价用例 50 条（嵌套前缀 / 重复项 / 尾部斜杠 / 空串前缀 / 空列表 / 前缀非祖先 / 大小写 / 连续斜杠 / 中间跳级 / 长前缀链） | 差异 **0** |
+| 随机模糊 5,000 组 × 25 路径 = 125,000 次判定 | 差异 **0** |
+| 真实项目路径 17,316 条 | 差异 **0** |
+| 崩溃规模端到端（17,123 × 17,090，跑真实 `buildCoverage`） | 旧 **22,979 ms** → 新 **21 ms**（其中 `under` 本身 2 ms），输出一致 |
+| 更坏形态（512,896 × 17,090，6 层路径） | 旧 >13 分钟未完成（已终止） → 新 **152 ms** |
+
+**回滚**：改动前的原文件在 `.tmp/cold-audit-fix/index.js.orig`（sha256 `d3d40dda…`，193,522 B）；改后 sha256 `3d1faf1d…`，195,275 B。`v3/out/plugin/index.js` 未纳入 git，diff 只有 `@@ -1517,7 +1517,36 @@` 一个 hunk。
+
+**可复跑的验证证据**在 `.tmp/cold-audit-fix/evidence/`：
+- `equiv2.mjs` — 50 条定向用例 + 125,000 次随机模糊的等价性判定（会打印每类差异）
+- `real_scale.mjs` — 崩溃现场真实规模（17,123 × 17,090）新旧实现耗时与输出对比
+- `e2e2.mjs` + `slice2.mjs` — 从当前 `v3/out/plugin/index.js` 抽出真实 `buildCoverage` 及其依赖，端到端跑一次（不依赖 DSH 运行时）
+
+---
+
+## 八·五、重启后的两次崩溃：补丁生效，但暴露两个新类别（2026-12-07 新增）
+
+### 先确认：asar 补丁有效，且未损坏归档
+
+用户重启后（宿主 12-07 16:13:56 启动，pid 33932/4840/18356/24312/30032/13988），首次拿到真实 dump，`not connected` 也不再出现。
+
+**补丁完整性 A/B 验证**（`app.asar` 新 vs `.tmp/asar-backup/app.asar.orig`）：
+
+| 项 | 原始 | 补丁后 | 判定 |
+|---|---|---|---|
+| 文件字节 | 209,083,007 | 209,931,914 | +848,907（= 注入代码长度） |
+| header pickle | 5,671,400 | 5,671,400 | **完全不变** |
+| header JSON 长度 | 5,671,389 | 5,671,389 | **完全不变** |
+| 数据区起点 | 5,671,408 | 5,671,408 | **完全不变** |
+| 文件条目总数 | 21,722 | 21,722 | **一致（仅 0 差异）** |
+
+字节级 diff 只有 **13 个区段**，全部落在 `main.js` 条目的 `size`/`offset`/`integrity.hash`/`integrity.blocks` 字段上；数据区前 5,663,453 字节逐字节相同；尾部追加 848,907 B（`crashReporter.start()` 注入块 + 原 `main.js`）。
+
+> **我自己犯过的一次判读错误，记录在此以防重犯**：首轮比对时我用了一个带 `return` 的递归统计函数，`return` 提前终止了 `for` 循环所在的层，导致输出“少了 1,637 个文件条目、数据少 266 MB”。改用 `flatten()` 全量展开后差异为 **0**。教训：**统计递归目录树时，`return` 必须只跳出当前节点，不能跳出整个遍历**。
+
+### 崩溃 A：renderer 进程（12-07 14:48:31，有 dump）
+
+```
+logs/crash-2026-12-07T06-48-31-695Z-renderer.log
+source: renderer   electron 44.7.0   node 24.21.0   shell pid 4044
+Error: Desktop renderer exited: crashed
+    at WebContents.<anonymous> (app.asar/lib/main.js:21521:107)
+```
+
+`Crashpad/reports/2db69e9b-dc6c-4ace-bb19-d14064793cfa.dmp`（1,601,504 B，12-07 14:48:30，与日志同秒）解析结果：
+
+| 字段 | 值 |
+|---|---|
+| `ExceptionCode` | **`0x80000003`** = `BREAKPOINT`（不是访问违例） |
+| `ExceptionAddress` | `0x00007ff782e9a46e`，落在 `DeepSeek Harness.exe` 内 `+0x1d5a46e` |
+| 崩溃指令字节 | `cc 0f 0b` = **`int3; ud2`** = Chromium 的 `IMMEDIATE_CRASH()` |
+| 崩溃线程 | tid 11532，线程名 **`CrRendererMain`** |
+| 崩溃点所属函数 | `.pdata` → 函数基址 `+0x1d5a220`，函数大小 1,485 B，偏移 `+0x24e` |
+| 模块数 | 29 |
+| 线程数 | 42（含 `Compositor`/`ThreadPoolForegroundWorker`×3/`PerfettoTrace`/`Chrome_ChildIOThread`） |
+| 提交内存 | **953 MB**（`MemoryInfoList` 4210 条：PRIVATE 477 MB + 共享 275 MB + IMAGE 201 MB） |
+| 系统提交水位 | 19,137 / 65,079 MB = **29.4 %**（16 GB 物理，余 7,343 MB） |
+
+**这是 Chromium 的 `CHECK()`/`DCHECK()` 失败路径**——不是内存耗尽、不是 UAF 的 AV，而是**主动 trap**。但函数无符号表（目录内无 `.pdb`/`.map`），`RIP` 相对引用扫描在该函数内 0 命中（该函数全部是寄存器/栈间接寻址），且字符串引用需要重定位信息才能解，故**无法定到具体 CHECK 语句**。
+
+**崩溃前插件操作时间线**（取自日志内嵌的 `recent plugin operations`，100 条记录）：
+```
+06:45:57 remove dsh-context
+06:46:06 remove dsh-free-search
+06:46:14 install→remove dsh-mnemon（同一毫秒 14.654→14.663，install+remove 交替）
+06:46:23 remove dsh-mobile
+06:46:34 remove dsh-mole
+06:47:09 remove dsh-mole          ← 最后一次操作
+06:48:31 renderer crashed         ← 82 秒后
+```
+`journal = {dropped:0, failed:0, repairedSegments:0, queuedBytes:0, disabled:false}`，`bytesRead=36,517 truncated=true`。**卸载/重装插件的密集操作与崩溃在时间上相邻，但 82 秒间隔内无其他记录，不能据此判定因果**——需要 dump 里有插件相关帧才能成立，而本次帧表全是 Chromium 原生函数。
+
+### 崩溃 B：host 子进程（12-07 16:04:27，无 dump）
+
+```
+logs/crash-2026-12-07T08-04-27-106Z-host.log
+Error: dsh desktop host exited with 3758096392: /localhost:9876: Connection refused: getsockopt
+```
+
+**退出码 `3758096392` = `0xE0000008`**。在 exe 里检验该家族：
+
+| 常量 | 出现次数 |
+|---|---|
+| `0xE0000000` (RESULT_CODE+0) | 37,577 |
+| `0xE0000008` (RESULT_CODE+8) | 20 |
+| `0xE0000001..0xE0000010` | 4–218 各若干 |
+
+→ 这是 **Chromium `content::ResultCode` 家族**（基址 `0xE0000000`，逐项 +N），不是本应用自定义的哨兵码。对照：`0xFFFF7001`（6 处）、`0xFFFF7003`（4 处）在 exe 里也能找到，属于 Electron 自身的哨兵常量。
+
+**关键：host 子进程是被 `child.stderr?.pipe(this.out)` 直通到主进程日志的**，因此 crash log 里的 `SseClient` 洪泛**不是崩溃原因，而是被倒灌进来的另一个进程的输出**：
+
+```
+app.asar @0x5c4d56a / @0x5d71328:
+  stdio: ['ignore','pipe','pipe','ipc']
+  child.stdout?.pipe(this.out)
+  child.stderr?.pipe(this.out)      ← 子进程 stderr 直通宿主日志
+```
+
+**洪泛的真实来源已实证确认** —— `burp` MCP server（`registry.json` 里 `enabled:true`，`transport:stdio`）：
+
+```
+C:/Users/20484/tools/jdk-21.0.12.1+1/bin/java.exe -jar C:/Users/20484/tools/burp-mcp-server/libs/mcp-proxy-all.jar
+```
+
+它的 `mcp-proxy-all.jar`（14,817,542 B / 8,578 条目）里含 `net/portswigger/SseClient.class` 等 14 个类。**我手工启动该 jar 一次，9 秒内完整复现了同样的三行输出**：
+
+```
+INFO Main - Starting Burp MCP proxy with SSE URL: http://localhost:9876
+INFO Protocol - Starting transport
+ERROR SseClient - Failed to connect to SSE server at http://localhost:9876: Connection refused: getsockopt
+```
+
+Burp Suite 未运行时，9876 无监听，`SseClient` 每 3 秒重连一次并打一条 ERROR：`15:51:25 → 16:04:25` 共 **260 条**，正好覆盖 12.9 分钟。9 份 crash 日志里 8 份含此洪泛（仅 14:48 renderer 那份 0 条，因为 renderer 不跑 MCP 子进程）。
+
+**但 260 条日志（约 30 KB）不足以压垮进程，且系统提交水位仅 29.4 %** —— 所以 `0xE0000008` 的成因**未定**。这条日志只能说明：host 子进程以 Chromium 结果码退出，且退出前 Burp proxy 在向它的 stderr 刷屏。**Burp 需要被关掉，但它是噪音来源，不是已证实的崩溃原因。**
+
+### 这两次与 `buildCoverage` 无关
+
+`buildCoverage` 的 `exit=134` 特征是 V8 `PushStackTraceAndDie` fatal + `exit 134`；本次是 `0x80000003`（renderer，主动 trap）和 `0xE0000008`（host，Chromium 结果码）。**三个不同的终止路径**，修复仍只覆盖第一条。
+
+### 本轮新增的可操作结论
+
+1. **asar 补丁保留**——它工作正常，是唯一能拿到 dump 的途径，且不损坏归档。
+2. **`Crashpad/reports/` 里现在有 1 份 dump，这是历史第一份可解析的**。
+3. **关掉 `burp` MCP server**（或先启动 Burp Suite 再启动 DSH）能消除 260 条/12.9 分钟的 stderr 洪泛；`~/.dsh/overall-mcp/registry.json` 里把 burp 的 `enabled` 改 `false` 即可。**这是降噪，不是修崩溃**。
+4. **renderer 的 `0x80000003` 需要符号才能继续**——本机无 PDB；若后续要查，只能向 Electron 官方 symbol server 取 `DeepSeek Harness.exe` 对应 build 的 PDB（版本 44.7.0 / Electron 44.7.0）。
+5. **下一份 dump 若仍出现 `int3;ud2` 且线程名是 `CrRendererMain`**，应优先怀疑渲染进程而非 node 侧——与 `buildCoverage` 完全是两条线。
 
 ---
 
@@ -486,7 +794,11 @@ New-ItemProperty $k -Name DumpCount  -Value 10 -PropertyType DWord -Force
 
 1. **#1 / #5 是谁请求了 dump**：#6 有 V8 fatal 清楚地在前面，但 #1 / #5 没有任何 V8 错误却同样被哨兵终止。触发点可能在关闭收尾、另一线程 abort、或 IPC 断开清理里，**未能定死**。
 2. **B 类的具体函数**：minidump `FunctionTable` 流布局未完全解对（header=24/desc=32/nativeDesc=136/entry=12，descriptors 81 但 computed 14608 ≠ stream 15252），本机无 symbol server → **无符号级归因**。唯一线索是 `Rbx=main+0x2c5d8a0`（合法函数序言）与两个含 `jmp rcx` 的候选函数（`main+0x2ef5c00`、`main+0x259e730`）。
-3. **`crashpad_handler.exe` 的缺失是打包遗漏还是有意剥离**（例如为减小体积或规避上报）：无安装包清单可比对，**未验证**。仅能确认主 exe 内部认得该文件名（UTF-16LE @`0xd6679a0`），而安装目录里没有它。
+3. ~~**`crashpad_handler.exe` 的缺失是打包遗漏还是有意剥离**~~ —— **已解决**：Electron 官方 9 个版本全都不含该文件，44 版用 exe 自身充当 handler。这不是缺陷，原疑问作废。
+8. ~~**`crashpad_handler.exe` 该从哪取**~~ —— **已解决**：不需要取。正确修法是不碰 handler，改调 `crashReporter.start()`（见七节第 1 条，已 A/B 验证）。
+4. **`--disable-breakpad` / `--enable-crashpad` 在真实 GUI 主进程下能否绕开哨兵**：在 `ELECTRON_RUN_AS_NODE` 下这些开关被 node 参数解析器拒绝（`bad option`，`rc=9`）。**注意 `rc=9` 是 bad-option 码，不是抑制成功** —— 我却一度按 `rc=9` + `not connected` 消失误判为「抑制生效」，实际是进程根本没跑到崩溃点。GUI 主进程下未测，但**已无意义**：正确修法是 `start()`（已验证），不是找开关。
+11. **`process._linkedBinding('electron_browser_crash_reporter')` 在 node 模式的能力边界**：8 个位置参数（`productName, companyName, submitURL, uploadToServer, ignoreSystemCrashHandler, rateLimit, globalExtra, compress`）可调用、不报错，但 `getParameters()` 恒 `{}`、不派生 handler、不建 `Crashpad` 目录。**为何 browser 层实现依赖 GUI `app` 上下文，未深入**（源码不在本机）。
+12. **上游 #13707 的「缺 `chrome_crashpad_handler.exe`」结论**：与本报告第 1 条（官方包 9 版全无该文件）矛盾。它同样没调 `start()`，因此观察到的是同一个真因的旁证。**该 discussion 有 0 条回复，未被官方确认**，不宜当作定论引用。
 4. **`--disable-breakpad` / `--enable-crashpad` 在真实 GUI 主进程下能否绕开哨兵**：已实测这两个开关在 Node 模式下被当成位置参数（`exit=9`），**但 GUI 主进程下未测**（需要可控的 dump 触发点）。所以我在处置方案里把它们列为"别试"，而不是"有效"。
 5. **#1 / #5 的 dump 请求来自哪里**：host 自身 JS 里 `crash`/`dump`/`writeHeapSnapshot` 全 0 命中，两处 `process.exit` 都不碰 crashpad；哨兵的调用者 `rva 0x7087760` 在整个镜像里**没有任何 8 字节绝对指针引用**，只有一处 `lea` 注册跳板 `0x33a3140`。指向"上游 CRT/编译器静态注册（at_quick_exit）"，但**未能定死具体注册点**。
 6. **22:24:59 那次执行的具体任务**：会话文件是多帧自定义容器，裸 zstd 解不开，未取到当时 turn 正文。
@@ -511,7 +823,32 @@ New-ItemProperty $k -Name DumpCount  -Value 10 -PropertyType DWord -Force
 | `switches.py` / `handler_str.py` / `wide_check.py` | exe 内 crashpad 开关与环境变量清点；handler 名的 ASCII/UTF-16LE 双编码比对（ASCII 0 命中、UTF-16LE @0xd6679a0）、Chrome/152.0.7977.130 + Electron/44.7.0 版本串提取 |
 | `scan_crashreporter.py` | asar 内 `crashReporter` / `crashpad` / `enable-crashpad` / `breakpad` 全 0 命中 |
 | `pick_handler.py` / `find_electron.py` / `ver_match.py` | 全盘 20 个 `crashpad_handler.exe` 的宿主应用识别、本机 Electron 版本清点（命中 0）、FileVersion 读取 |
-| `hkcu.ps1` | HKCU LocalDumps 全 dump 配置（无管理员，已生效） |
+| ~~`hkcu.ps1`~~ | ~~HKCU LocalDumps 全 dump 配置（无管理员，已生效）~~ **已作废：HKCU 路径 WER 不读，实测无效，键已删除** |
+
+### 2026-12-06 新增的对照实验（决定性）
+
+| 脚本 / 探针 | 作用 |
+|---|---|
+| `zip_probe.py` | HTTP Range 读 ZIP 中央目录，判断某 Electron 版本是否带 `crashpad_handler.exe`。9 个版本横扫，**全部 NO** |
+| `node_vs_electron.py` | 同一段 `process.crash()` 在普通 `node.exe` v24.18.0（`rc=1`）与 Electron node 模式（`rc=0xFFFF7003`）上的对照 |
+| `exception_stream.py` | 读 minidump ExceptionStream（**header 的 `NumberOfStreams` 在 +8、`StreamDirectoryRva` 在 +12；ThreadContext 在 +160**） |
+| `context_fixed.py` | 正确 AMD64 CONTEXT 偏移（`Rip`=0xF8、`Rsp`=0x98、`Rax`=0x78、`Rbx`=0x90、`R14`=0xE8）取全部寄存器 |
+| `frame_module.py` | dump 的 ModuleList（**stream 4**，模块 `name_rva` 在 +20）求 RIP 归属 |
+| `site_strings.py` / `two_sites.py` | 解两个 `TerminateProcess` 站点引用的字符串；`.pdata` 二分 + capstone 反汇编 |
+| `termination_codes.py` | 枚举 exe 全部 `0xFFFF70xx` 立即数 → **仅 2 处**（`0x07530b61`=0xffff7001、`0x0753111e`=0xffff7003） |
+| `pin_site.py` / `capstone_frames.py` / `pin_terminate.py` / `who_terminates.py` | 帧归属、真实 call 站点、函数内间接转移、IAT 反查 |
+| `dump_modules.py` / `dump_matrix.py` | dump 内模块矩阵（beacon / qimei / cliext / koffi / office） |
+
+### 探针工程（`C:\Users\20484\AppData\Local\Temp\dsh-cp\`）
+
+| 目录 | 内容 |
+|---|---|
+| `x\` | Electron 44.7.0 完整解压（`electron.exe --version` = `v44.7.0`），可独立做 GUI / node 双模式实验 |
+| `probe\` | GUI 模式最小 app（验证 `start()` 派生 handler） |
+| `fixc\` | **决定性 A/B**：主进程不调 / 调 `start()` 再 spawn node 子进程，对比退出码与 dump 数 |
+| `wtest\`、`n\`、`f\`、`s\`、`q\`、`node\`、`v8\` | WER 取证、binding 探测、单次自杀复现、抑制尝试、Bugly 加载时序、真实 AV / OOM / abort 分类 |
+
+> **实验纪律（重要）**：这台机器上跑任何崩溃实验前**必须先抑制 WER UI**，否则会弹出 `electron has stopped working` / `Error launching CrashSender.exe` 打断用户（本会话已发生一次）。实验结束后必须按**可执行文件路径**核对并清理残留进程（`Get-CimInstance Win32_Process` + `ExecutablePath.StartsWith`），**绝不能按进程名 `crashpad_handler` 批量杀** —— 那 3 个是 MuMu 模拟器的（父进程 `MuMuRemoteService` / `MuMuRemoteBackend` / `MumuRemoteHealthd`）。
 
 ### 插件侧（`plugins\dsh-host-crash-guard\`）
 

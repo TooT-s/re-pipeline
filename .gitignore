@@ -76,6 +76,9 @@
 /tmp/mut/*
 !/tmp/mut/*.py
 /tmp/mut/lib_orig.py
+# `gh_mcp_lib_orig.py` 与 lib_orig.py 同性质：被测库的**原始副本**，
+# 变异套件运行时自己重造（32 KB）。入库等于把一份会自动过期的快照钉进历史。
+/tmp/mut/*_lib_orig.py
 /tmp/mut/patch_gate*.py
 
 # 样本库：只纳入「账」，不纳入二进制。

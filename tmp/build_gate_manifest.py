@@ -108,7 +108,11 @@ MANUAL_DEPS = {
                     "plugins/dsh-auto-update/lib/probe.js",
                     "plugins/dsh-auto-update/lib/skill-source.js",
                     "plugins/dsh-auto-update/lib/skillhub.js",
-                    "plugins/dsh-auto-update/lib/update.js"],
+                    "plugins/dsh-auto-update/lib/update.js",
+                    # 2026-12-16：`gate_auto_update.mjs` 第 45 节 `await import()`
+                    # 了这个模块（自研判据的权威实现）。不登记它，改 self-made.js
+                    # 不会让 `--changed` 选中本条 gate —— 又是「改了不跑」。
+                    "plugins/dsh-auto-update/lib/self-made.js"],
     # 2026-12-16：这两条原先**根本没有 .py 入口**，所以从未进 ORDER / gates.json
     # —— 62 + 60 条断言的红/绿从来不存在于任何台账（`gate_manifest_check` 的 C4
     # 只扫 *.py，看不见 .mjs）。补了转发器之后登记在这里，deps 按它们实际 import
