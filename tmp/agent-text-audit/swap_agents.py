@@ -112,9 +112,21 @@ def main():
         print("dry check only; run with --apply to perform the swap")
         return 0
 
-    shutil.copy2(LIVE, BAK)
-    assert sha(BAK) == live_sha, "backup does not match the file we are replacing"
-    print(f"backup written: {BAK} (sha={sha(BAK)[:12]})")
+    # R120: NEVER overwrite a larger backup with a smaller one. On the second --apply the live file
+    # was already slim, so `copy2(LIVE, BAK)` replaced the 29k original with an 8.8k copy and the
+    # rollback target silently degraded. Keep the biggest thing we have ever seen as the backup.
+    _bak_len = len(io.open(BAK, encoding="utf-8").read()) if os.path.exists(BAK) else 0
+    if len(io.open(LIVE, encoding="utf-8").read()) > _bak_len:
+        shutil.copy2(LIVE, BAK)
+        assert sha(BAK) == live_sha, "backup does not match the file we are replacing"
+        print(f"backup written: {BAK} (sha={sha(BAK)[:12]})")
+    else:
+        print(f"backup KEPT: {BAK} is larger than the live file "
+              f"({_bak_len} > {len(io.open(LIVE, encoding='utf-8').read())}); not overwriting")
+    # and refuse to swap if the thing we would roll back TO is smaller than what we are replacing
+    if _bak_len and len(io.open(LIVE, encoding="utf-8").read()) > _bak_len:
+        print("REFUSING: live file is larger than the backup — that is a rollback shrink, not a swap")
+        return 1
     shutil.copy2(SLIM, LIVE)
     print(f"AGENTS.md replaced (sha={sha(LIVE)[:12]})")
 
