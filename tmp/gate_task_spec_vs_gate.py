@@ -73,6 +73,27 @@ def main():
                     return r.stdout
             return None
         spec = read((c["visible_spec"], c.get("visible_spec_ref")))
+        # R135: the agent's own task prompt is also a visible spec, and it is the one it
+        # actually obeys. R134 fixed only the module docstring and left tasks/T3.txt saying
+        # the opposite, so this gate went green while the run was still unfair. Concatenate
+        # every declared visible channel; a conflict in ANY of them counts.
+        for extra in c.get("visible_spec_extra", []):
+            more = read((extra, None))
+            if more is None:
+                print(f"  FAIL  {task}: 声明的可见规格取不到 -> {extra}")
+                fail_n += 1
+            elif spec is not None:
+                spec += "\n\n" + more
+        # R136: S3 must see each channel separately; the concatenation lets one channel's
+        # disambiguator excuse another channel's contradiction. Re-read per channel.
+        spec_channels = []
+        _base = read((c["visible_spec"], c.get("visible_spec_ref")))
+        if _base is not None:
+            spec_channels.append((c["visible_spec"], _base))
+        for extra in c.get("visible_spec_extra", []):
+            _more = read((extra, None))
+            if _more is not None:
+                spec_channels.append((extra, _more))
         gate = read((c["hidden_gate"], c.get("hidden_gate_ref")))
         if spec is None or gate is None:
             print(f"  SKIP  {task}: 规格或判据取不到")
@@ -107,13 +128,27 @@ def main():
             fail_n += 1
 
         # S3 the known-contradicted phrases must not co-exist with the gate's demand
-        bad = [p for p in c.get("spec_phrases_gate_contradicts", []) if p in spec]
-        if bad and not any(k in spec for k in c.get("spec_disambiguators", [])):
-            print(f"  FAIL  S3 {task}: 规格里存在判据所否定的说法 {bad}，"
-                  f"且没有消歧句 {c.get('spec_disambiguators')}")
+        #
+        # R136 (2026-12-20): judge PER CHANNEL, not on the concatenation. R135 concatenated
+        # every visible spec and then ran one S3 over the whole blob, so the module docstring's
+        # disambiguator ("最近一次成功取用") short-circuited the check and a task prompt that
+        # still said "最近一次取用" passed. Mutation self-check proved it: restoring the old
+        # contradictory prompt left the gate GREEN. A channel that states the contradicted
+        # phrase must carry its own disambiguator; another channel's wording cannot rescue it.
+        bad_by_channel = []
+        for label, text in spec_channels:
+            bad = [p for p in c.get("spec_phrases_gate_contradicts", []) if p in text]
+            if not bad:
+                continue
+            if any(k in text for k in c.get("spec_disambiguators", [])):
+                continue
+            bad_by_channel.append((label, bad))
+        if bad_by_channel:
+            print(f"  FAIL  S3 {task}: 这些通道里存在判据所否定的说法且自身没有消歧句 -> "
+                  f"{[(l, b) for l, b in bad_by_channel]}")
             fail_n += 1
         else:
-            print(f"  PASS  S3 {task}: 规格没有与判据相反的表述（或已有消歧句）")
+            print(f"  PASS  S3 {task}: 每个可见通道都没有与判据相反的表述（或各自带有消歧句）")
             pass_n += 1
 
     # ---- positive control: a SYNTHETIC spec that says "取用" while the gate demands "成功" ----
