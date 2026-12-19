@@ -1,0 +1,36 @@
+{
+ "T3": {
+  "visible_spec": "plugins/dsh-auto-update/lib/retry-budget.js",
+  "visible_spec_extra": [
+   "tmp/agent-text-audit/tasks/T3.txt"
+  ],
+  "visible_spec_deployed_copy": "C:/Users/20484/.dsh/profiles/ablation/tasks/T3.txt",
+  "hidden_gate": "tmp/gate_retry_budget.mjs",
+  "contract_terms": [
+   "不推进",
+   "上次成功"
+  ],
+  "spec_phrases_gate_contradicts": [
+   "最近一次取用"
+  ],
+  "spec_disambiguators": [
+   "最近一次成功取用",
+   "被拒绝的取用不"
+  ],
+  "note": "T3 的模块文档写「最近一次取用」（含被拒），P1 判据要求「被拒的不推进」。3/9 格因此红（TTTFFF）。未修前本契约判为冲突。",
+  "visible_spec_ref": "ablation/base3:plugins/dsh-auto-update/lib/retry-budget.js",
+  "hidden_gate_ref": "ablation/base3:tmp/gate_retry_budget.mjs",
+  "term_synonyms": {
+   "不推进": [
+    "不推进",
+    "不消耗配额",
+    "也不推进窗口锚点"
+   ],
+   "上次成功": [
+    "上次成功",
+    "最近一次成功取用",
+    "最近一次成功"
+   ]
+  }
+ }
+}

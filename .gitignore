@@ -178,3 +178,8 @@ corpus/**/*.part
 !/tmp/agent-text-audit/AGENTS.full.bak
 !/tmp/agent-text-audit/AGENTS.r1-choice-C.md
 !/tmp/agent-text-audit/t3-cells.json
+# 2026-12-20：格子来源判据与其输入台账。判「这一格是否在仪器修好之后跑的」靠这两样，
+# 缺一条就会把前一天遗留的半成品 probes.json 当成新数据（已发生过一次）。
+!/tmp/agent-text-audit/verify_cells.py
+!/tmp/agent-text-audit/task-contracts.json
+!/tmp/agent-text-audit/tasks/T3.txt
