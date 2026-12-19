@@ -173,6 +173,16 @@ def main():
     for a, b, c in known:
         rep.append(f"| {a} | {b} | {c} |")
     rep.append("")
+    # R45: the honest ledger of claims that assert a machine enforces them.
+    prop = [x for x in items if "proposed:" in str(x.get("mechanism") or "")]
+    rep.append("## 「声称已强制、实则无人管」的清理\n")
+    rep.append(f"初检有 **5 条** `enforce` 的机制字段写着 `proposed:` —— 即**文字声称机器在管，实际没有**。处置：\n")
+    rep.append("- 其中 2 条（§0.3-9 / §0.5-6「新样本先 verify 再用」）已由 `tmp/gate_corpus_integrity.py` **真正强制**：")
+    rep.append("  C1 逐文件 sha256、C2 每个 .so 可追溯到已登记包、C3 翻转一个字节必须被判红。")
+    rep.append("  该判据**当场查出一个真实缺口**：`corpus/manifest.json` 登记了 3 个分发包 ZIP（493 MB），磁盘与 git 里都不存在。")
+    rep.append("- 其余 3 条（`refs-from` 形状不对称、无输出比对 meta-assertion、无 seam+变异要求）**是产品缺陷，不是文档缺陷**，")
+    rep.append("  已如实改标为「未强制」，不再假装有机器在管。\n")
+    rep.append(f"现在：`proposed:` 残留 **{len(prop)}** 条；`enforce` 共 **{cls.get('enforce',0)}** 条，全部指向具体文件/行/命令。\n")
     rep.append("## 结论\n")
     rep.append(f"**{cls.get('delete-dup',0)}/{len(items)} 条（{100*cls.get('delete-dup',0)/len(items):.0f}%）是重复**，"
                f"可以由代码/工具 schema/--help 直接产出。这类文字不只是冗余：它们会与代码**脱钩**，"

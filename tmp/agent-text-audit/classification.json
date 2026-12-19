@@ -404,9 +404,9 @@
   "section": "0.2",
   "lines": "L76-L77",
   "quote": "`xrefs` 与 `refs-from` **形状不对称**",
-  "class": "enforce",
-  "evidence": "ops/bn-batch.py:2172-2174 comments `get_code_refs(ea) -> ReferenceSource`, `get_code_refs_from(ea) -> 纯整数地址列表(不对称!)`; line 2246 handles bare int; cli_backends note repeats it.",
-  "mechanism": "proposed: normalize refs-from output to ReferenceSource in ops/bn-batch.py + schema/test; currently asymmetric (bn-batch.py:2246)",
+  "class": "keep-minimal",
+  "evidence": "ops/bn-batch.py:2172-2174 comments `get_code_refs(ea) -> ReferenceSource`, `get_code_refs_from(ea) -> 纯整数地址列表(不对称!)`; line 2246 handles bare int; cli_backends note repeats it. | R45: 原标 enforce 但机制自认 proposed，改为如实记录为未强制",
+  "mechanism": "已知产品缺陷：`refs-from` 返回裸 int，`xrefs` 返回 ReferenceSource，形状不对称（`ops/bn-batch.py:2246`）。尚无归一化实现，也没有判据。",
   "source_file": "agents0-classification.json"
  },
  {
@@ -634,9 +634,9 @@
   "section": "0.3",
   "lines": "L101",
   "quote": "**新样本先 `verify` 再用**",
-  "class": "enforce",
-  "evidence": "fetch checks sha256 at download (_download, docstring constraint 2); verify verb exists; no automatic verify-before-use on so/stat (not enforced at use time).",
-  "mechanism": "proposed: ops/samples-batch.py auto-verify manifest hash on `so`/`stat`/use or fail closed",
+  "class": "keep-minimal",
+  "evidence": "fetch checks sha256 at download (_download, docstring constraint 2); verify verb exists; no automatic verify-before-use on so/stat (not enforced at use time). | R45: 原标 enforce 但机制自认 proposed，改为如实记录为未强制",
+  "mechanism": "已知未被强制：`ops/samples-batch.py` 的 `cmd_so` 不校验 sha256。`tmp/gate_corpus_integrity.py` 现在会查出篡改，但 `so` 本身仍不 fail-closed。",
   "source_file": "agents0-classification.json"
  },
  {
@@ -684,9 +684,9 @@
   "section": "0.4",
   "lines": "L124",
   "quote": "gate 必须是**输出比对**，不是「没报错就算过」。",
-  "class": "enforce",
-  "evidence": "Rule not enforced by tmp/gate_manifest_check.py (checks C1-C8: deps/desc/cost/order/tier/count/deps-real/AGENTS size); no output-comparison meta-check found.",
-  "mechanism": "proposed: gate_manifest_check meta-assertion / mutation gate requiring output-comparison assertions",
+  "class": "keep-minimal",
+  "evidence": "Rule not enforced by tmp/gate_manifest_check.py (checks C1-C8: deps/desc/cost/order/tier/count/deps-real/AGENTS size); no output-comparison meta-check found. | R45: 原标 enforce 但机制自认 proposed，改为如实记录为未强制",
+  "mechanism": "尚无强制：没有任何 meta-assertion 要求判据必须做输出比对。`gate_manifest_check` 只查台账五项齐全，不查断言形态。",
   "source_file": "agents0-classification.json"
  },
  {
@@ -704,9 +704,9 @@
   "section": "0.4",
   "lines": "L108",
   "quote": "**对照造不出来时，改代码让它可以被造出来。**",
-  "class": "enforce",
-  "evidence": "Partially existing: tmp/gate_auto_update_newfeatures.mjs:526 injects `{ readDescription: () => '到处都有描述' }` and line 560 asserts /deps\\?\\.readDescription/; no general rule/lint enforces injectability for all gates.",
-  "mechanism": "proposed: require injectable deps seam + mutation test (SURVIVED->KILLED) for each gate; existing example gate_auto_update_newfeatures.mjs:526,560",
+  "class": "keep-minimal",
+  "evidence": "Partially existing: tmp/gate_auto_update_newfeatures.mjs:526 injects `{ readDescription: () => '到处都有描述' }` and line 560 asserts /deps\\?\\.readDescription/; no general rule/lint enforces injectability for all gates. | R45: 原标 enforce 但机制自认 proposed，改为如实记录为未强制",
+  "mechanism": "尚无强制：没有机制要求每条判据都有可注入的 seam 与变异测试。个别判据做到了，但那靠自觉。",
   "source_file": "agents0-classification.json"
  },
  {
@@ -824,9 +824,9 @@
   "section": "0.5",
   "lines": "L135",
   "quote": "**新样本先 `verify` 再用**",
-  "class": "enforce",
-  "evidence": "Same rule repeated from §0.3 L101; fetch verifies sha256 at download, verify verb recomputes; no automatic use-time verify.",
-  "mechanism": "proposed: samples-batch auto-verify before `so`/use; duplicate of 0.3-9",
+  "class": "keep-minimal",
+  "evidence": "Same rule repeated from §0.3 L101; fetch verifies sha256 at download, verify verb recomputes; no automatic use-time verify. | R45: 原标 enforce 但机制自认 proposed，改为如实记录为未强制",
+  "mechanism": "同上（与 §0.3 重复）：先 `verify` 这一条目前靠人，`cmd_so` 不校验。",
   "source_file": "agents0-classification.json"
  },
  {

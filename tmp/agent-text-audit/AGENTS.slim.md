@@ -15,17 +15,26 @@
 - 同一次调用走 MCP 比手工拼参数少 5-10 轮工具调用。
 - 先看 `stack_list` 的 `note` 字段（每个后端的坑都在里面）。
 - `cli-kuna` 不用打开项目，SLEIGH 规格已编进二进制。
+- 已知产品缺陷：`refs-from` 返回裸 int，`xrefs` 返回 ReferenceSource，形状不对称（`ops/bn-batch.py:2246`）。尚无归一化实现，也没有判据。
 - `cli-uc` 存在是因为 JEB EEmulator 跑不了 arm64 的 `mrs xN, tpidr_el0`（系统 unicorn 能）。
 - 上一步输出决定下一步参数时才用 `stack_chain`。
 - 互不依赖的任务并行调 `stack_call`，不要用 `stack_chain`。
 
+<!-- section 0.3 -->
+- 已知未被强制：`ops/samples-batch.py` 的 `cmd_so` 不校验 sha256。`tmp/gate_corpus_integrity.py` 现在会查出篡改，但 `so` 本身仍不 fail-closed。
+
 <!-- section 0.4 -->
 - 判据必须有阳性对照：没有对照，「工具说不是 X」与「工具坏了」等价。
+- 尚无强制：没有任何 meta-assertion 要求判据必须做输出比对。`gate_manifest_check` 只查台账五项齐全，不查断言形态。
 - `ida-batch.py` 的 `m_goto` 只取 `mop_z`、丢 33 条边却报 `verdict: clean`，就是缺阳性对照。
+- 尚无强制：没有机制要求每条判据都有可注入的 seam 与变异测试。个别判据做到了，但那靠自觉。
 - 删掉闸门仍全绿（变异体 SURVIVED）＝判据无效。
 - 一个 bug 可以整段失效：看判据的输入量（`verdict_basis`），不要只看结论。
 - 阈值必须标定：凭感觉的阈值和坏统计会互相自洽。
 - 先跑 `cli-triage`（capa/floss/die/yara）再决定是否全量 `decompile`。
+
+<!-- section 0.5 -->
+- 同上（与 §0.3 重复）：先 `verify` 这一条目前靠人，`cmd_so` 不校验。
 
 <!-- section 0.6 -->
 - 真值只能来自独立实现：两家相同不算数，两家 == 第三实现才算。
