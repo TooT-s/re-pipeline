@@ -170,15 +170,6 @@
    ],
    "ts": 1796501723
   },
-  "notepad++-portable.zip": {
-   "path": "corpus\\windows\\notepad++-portable.zip",
-   "sha256": "cb9d0f6e87cacfc34bca1b43d0f359337e3e80cc84fa996712f2236c2e701fbb",
-   "bytes": 7884947,
-   "kind": "pe",
-   "note": "MSVC C++，大量 native 代码，NSIS 安装器另有 APK 类似的资源段",
-   "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.7.4/npp.8.7.4.portable.x64.zip",
-   "ts": 1796501583
-  },
   "7z2408-x64.exe": {
    "path": "corpus\\windows\\7z2408-x64.exe",
    "sha256": "67cb9d3452c9dd974b04f4a5fd842dbcba8184f2344ff72e3662d7cdb68b099b",
@@ -196,24 +187,6 @@
    "note": "MinGW/GCC 编译，静态链接，反汇编风格与 MSVC 明显不同",
    "url": "https://the.earth.li/~sgtatham/putty/latest/w64/putty.exe",
    "ts": 1796501604
-  },
-  "SysinternalsSuite.zip": {
-   "path": "corpus\\windows\\SysinternalsSuite.zip",
-   "sha256": "e7f49d1f4477e416b3051636dc44929b20ae025b46a1ee4cd8c1f1e869af6ae6",
-   "bytes": 374682911,
-   "kind": "pe",
-   "note": "微软签名工具集，多数带 PDB 符号，适合验证符号恢复路径",
-   "url": "https://download.sysinternals.com/files/SysinternalsSuite.zip",
-   "ts": 1796501653
-  },
-  "PowerShell-7.4.6-win-x64.zip": {
-   "path": "corpus\\windows\\PowerShell-7.4.6-win-x64.zip",
-   "sha256": "ed49ce5adb2162cc4a835d740486be729ba904627cca71fcb6c2b95be11b993d",
-   "bytes": 111161483,
-   "kind": "pe",
-   "note": ".NET 9 单文件，托管/非托管混合，测 de4dot / dnSpy 路径",
-   "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip",
-   "ts": 1796501662
   },
   "org.pocketworkstation.pckeyboard_1041001.apk": {
    "path": "corpus\\android\\org.pocketworkstation.pckeyboard_1041001.apk",
@@ -964,5 +937,38 @@
    "ts": 1796501723
   }
  },
- "updated": 1796501723
+ "updated": 1796501723,
+ "retired": {
+  "at": 1797703257,
+  "reason": "登记后从未落盘，磁盘与 git 各分支都不存在；上游仍可达（Sysinternals 实测 200）但本机写盘失败（curl error 23），无法在本机重建。保留 sha256/url 以便日后恢复。",
+  "items": {
+   "notepad++-portable.zip": {
+    "path": "corpus\\windows\\notepad++-portable.zip",
+    "sha256": "cb9d0f6e87cacfc34bca1b43d0f359337e3e80cc84fa996712f2236c2e701fbb",
+    "bytes": 7884947,
+    "kind": "pe",
+    "note": "MSVC C++，大量 native 代码，NSIS 安装器另有 APK 类似的资源段",
+    "url": "https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.7.4/npp.8.7.4.portable.x64.zip",
+    "ts": 1796501583
+   },
+   "SysinternalsSuite.zip": {
+    "path": "corpus\\windows\\SysinternalsSuite.zip",
+    "sha256": "e7f49d1f4477e416b3051636dc44929b20ae025b46a1ee4cd8c1f1e869af6ae6",
+    "bytes": 374682911,
+    "kind": "pe",
+    "note": "微软签名工具集，多数带 PDB 符号，适合验证符号恢复路径",
+    "url": "https://download.sysinternals.com/files/SysinternalsSuite.zip",
+    "ts": 1796501653
+   },
+   "PowerShell-7.4.6-win-x64.zip": {
+    "path": "corpus\\windows\\PowerShell-7.4.6-win-x64.zip",
+    "sha256": "ed49ce5adb2162cc4a835d740486be729ba904627cca71fcb6c2b95be11b993d",
+    "bytes": 111161483,
+    "kind": "pe",
+    "note": ".NET 9 单文件，托管/非托管混合，测 de4dot / dnSpy 路径",
+    "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.4.6/PowerShell-7.4.6-win-x64.zip",
+    "ts": 1796501662
+   }
+  }
+ }
 }

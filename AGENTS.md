@@ -128,10 +128,11 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 | 桶 | 数量 | 体积 |
 |---|---|---|
 | `corpus/android/` APK | 60 | 490.5 MB |
-| `corpus/windows/` 真 PE / 分发包 ZIP | 2 / 3 | 3.3 / 493.7 MB |
+| `corpus/windows/` 真 PE / 分发包 | 2 / 0 | 3.3 MB |
 | `corpus/native/arm64-v8a/` .so | 138 | 81.0 MB |
 
-真账是 `corpus/manifest.json`（65 条，已入 git；二进制不入 git，靠它复现）。
+真账是 `corpus/manifest.json`（62 条已登记且**全部在盘上**，已入 git；二进制不入 git，靠它复现）。
+另有 3 条分发包（notepad++-portable / SysinternalsSuite / PowerShell）**从未落盘**，已移入 manifest 的 `retired` 段并保留 sha256 与 url —— 上游仍可达但本机写盘失败，`tmp/gate_corpus_integrity.py` 会持续检查「登记的都必须存在」。
 **新样本先 `verify` 再用** —— 判据建立在被替换的二进制上是最贵的错误。
 `stat` 按**真实 magic** 分桶（2026-12-08 起），`declared_wrong` 会持续报「声明与真实不符」。
 
