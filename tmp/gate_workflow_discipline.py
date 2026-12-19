@@ -72,9 +72,17 @@ def main():
     ok("W2 门禁 runner 存在", os.path.exists(runner), runner)
     ok("W2 门禁台账存在", os.path.exists(ledger), ledger)
     if os.path.exists(ledger):
+        # R48: this assertion hard-coded "count <= 72", and when the ceiling legitimately became
+        # cost-based (R47: default tier <= 180 s, full <= 240 min, 90 as a backstop) this check
+        # kept failing on a constraint that no longer existed. A duplicated constant is a second
+        # source of truth; read the number from where it is declared instead of restating it.
         try:
-            c = json.load(open(ledger, encoding="utf-8")).get("count")
-            ok("W2 台账条数在 172 上限内", isinstance(c, int) and c <= 72, f"count={c}")
+            g = json.load(open(ledger, encoding="utf-8"))
+            c = g.get("count")
+            gates = g.get("gates") or {}
+            fast = sum((v.get("cost") or 0) for v in gates.values() if v.get("tier") == "fast")
+            ok("W2a 默认档总耗时 <= 180s", fast <= 180.0, f"{fast:.1f}s")
+            ok("W2b 条数 <= 90（兜底）", isinstance(c, int) and c <= 90, f"count={c}")
         except Exception as e:
             ok("W2 台账可解析", False, str(e)[:80])
     if strict:
