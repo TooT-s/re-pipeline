@@ -225,9 +225,13 @@ def main():
               buckets.get("zip", {}).get("bytes", 0) == 493729341,
               buckets.get("zip", {}).get("bytes"))
     else:
-        check("G6", "分发包 ZIP 不在场时 missing 必须点名这 3 条",
-              set(dmissing) == {"notepad++-portable.zip", "SysinternalsSuite.zip",
-                                "PowerShell-7.4.6-win-x64.zip"}, dmissing)
+        # R53: this asserted the three names appear in `missing` — i.e. it required the manifest
+        # to still RECORD entries that exist nowhere. When those three were retired into
+        # manifest.retired (24ae4c5), `missing` correctly became empty and this assertion kept
+        # failing on a defect rather than on a requirement. The real requirement is narrower and
+        # still meaningful: nothing the manifest DOES declare may be absent from disk.
+        check("G6", "不在场的 ZIP 已从 manifest 退役，missing 因此应为空",
+              len(dmissing) == 0, dmissing)
         check("G6", "分发包 ZIP 不在场时 declared_wrong 不得编造结论",
               len(dw) == 0, "declared_wrong=%r" % (dw,))
         check("G6", "分发包 ZIP 不在场时 zip 桶也应为空",
