@@ -815,8 +815,8 @@
   "lines": "L151",
   "quote": "| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |",
   "class": "keep-minimal",
-  "evidence": "`run_all_gates.py --list` prints default: fast 33 条 (2.1 分钟), 另有 37 条中/慢/未知; gates.json fast=33. STALE: 32 -> 33 ('约 2 分钟' still ~2.1 min). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
-  "mechanism": "| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |"
+  "evidence": "`run_all_gates.py --list` prints default: fast 33 条 (2.1 分钟), 另有 37 条中/慢/未知; gates.json fast=33. STALE: 32 -> 33 ('约 2 分钟' still ~2.1 min). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除 | R92: 计数由 tmp/gate_count_claims.py 看守，台账才是真值",
+  "mechanism": "| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 41 条 | **约 2 分钟** |"
  },
  {
   "id": "0.7-5",
@@ -851,8 +851,8 @@
   "lines": "L155",
   "quote": "| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |",
   "class": "keep-minimal",
-  "evidence": "`run_all_gates.py --full --list` prints 70 条, 预计 198.9 分钟; gates.json count=70 total_cost=11935.3 (198.9 min). STALE: 68 -> 70 ('199 分钟' still accurate). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除",
-  "mechanism": "| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |"
+  "evidence": "`run_all_gates.py --full --list` prints 70 条, 预计 198.9 分钟; gates.json count=70 total_cost=11935.3 (198.9 min). STALE: 68 -> 70 ('199 分钟' still accurate). | R38: --help 不产出用法（实测它会直接运行），故本条不能按「代码已产出」删除 | R92: 计数由 tmp/gate_count_claims.py 看守，台账才是真值",
+  "mechanism": "| `D:/python.exe tmp/run_all_gates.py --full` | 全量 78 条 | **约 199 分钟** |"
  },
  {
   "id": "0.7-9",

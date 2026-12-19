@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 41,
+  "fast": 42,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 78,
+ "count": 79,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -197,6 +197,16 @@
     "ops/samples-batch.py"
    ],
    "desc": "gate_corpus_integrity.py — enforce \"verify before use\" for the sample corpus.",
+   "tier": "fast"
+  },
+  "count_claims": {
+   "cost": 0.1,
+   "deps": [
+    "AGENTS.md",
+    "tmp/agent-text-audit/AGENTS.slim.md",
+    "tmp/gates.json"
+   ],
+   "desc": "gate_count_claims.py — a count stated in the docs must match the ledger it describes.",
    "tier": "fast"
   },
   "coverage_denominator": {
@@ -752,5 +762,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11938.1
+ "total_cost": 11938.2
 }
