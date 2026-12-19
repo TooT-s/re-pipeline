@@ -1055,8 +1055,9 @@
   "lines": "L184",
   "quote": "| Other implementations / callers / tests of a known anchor | `mcp__semble__find_related` (`file_path`+`line`) | manual reading |",
   "class": "delete-dup",
-  "evidence": "`file_path` + `line` are the tool's input schema fields; the use case is the tool's stated purpose (\"Find code similar to a specific location\" per `semble --help`).",
+  "evidence": "`file_path` + `line` are the tool's input schema fields; the use case is the tool's stated purpose (\"Find code similar to a specific location\" per `semble --help`). | 2026-12-20 复核：overall-mcp 在 desktop profile 为 disabled:true（cordis.patch.yml:3546），semble 与 mcp__gh__* 当前不可调用 —— 这不只是重复，是**错误的指路**。",
   "mechanism": "Emitted by the semble find_related schema.",
+  "stale": true,
   "source_file": "class-1.json"
  },
  {
@@ -1155,8 +1156,9 @@
   "lines": "L169-L170",
   "quote": "Two local engines are mounted.",
   "class": "delete-dup",
-  "evidence": "The mounted-engine set is emitted by the tool catalog itself. In this DSH session the callable search surface is mcp__xerj__* only: no mcp__semble__* tool exists in my tool table. semble is registered only in ~/.claude.json:184-196 and ~/.dsh/overall-mcp/registry.json servers[22], and the plugin that would mount it (~/.dsh/profiles/desktop/cordis.patch.yml:3542-3543, `- id: overall-mcp` / `disabled: true`) is disabled. So this sentence is not just duplicated — it is currently wrong.",
+  "evidence": "The mounted-engine set is emitted by the tool catalog itself. In this DSH session the callable search surface is mcp__xerj__* only: no mcp__semble__* tool exists in my tool table. semble is registered only in ~/.claude.json:184-196 and ~/.dsh/overall-mcp/registry.json servers[22], and the plugin that would mount it (~/.dsh/profiles/desktop/cordis.patch.yml:3542-3543, `- id: overall-mcp` / `disabled: true`) is disabled. So this sentence is not just duplicated — it is currently wrong. | 2026-12-20 复核：overall-mcp 在 desktop profile 为 disabled:true（cordis.patch.yml:3546），semble 与 mcp__gh__* 当前不可调用 —— 这不只是重复，是**错误的指路**。",
   "mechanism": "Emitted by the session tool catalog / MCP registration, not by prose.",
+  "stale": true,
   "source_file": "class-1.json"
  },
  {
@@ -1315,8 +1317,9 @@
   "lines": "L175-L178",
   "quote": "**semble** (`mcp__semble__search` / `mcp__semble__find_related`) — tree-sitter chunks + static code embeddings + BM25/RRF",
   "class": "delete-dup",
-  "evidence": "Every element is the tool's own description text. Not callable here: no mcp__semble__* entry exists in my tool table; the binary exists at ~/AppData/Roaming/uv/tools/semble/Scripts/semble.exe and its own `--help` lists search / find-related / file-types, matching the claim.",
+  "evidence": "Every element is the tool's own description text. Not callable here: no mcp__semble__* entry exists in my tool table; the binary exists at ~/AppData/Roaming/uv/tools/semble/Scripts/semble.exe and its own `--help` lists search / find-related / file-types, matching the claim. | 2026-12-20 复核：overall-mcp 在 desktop profile 为 disabled:true（cordis.patch.yml:3546），semble 与 mcp__gh__* 当前不可调用 —— 这不只是重复，是**错误的指路**。",
   "mechanism": "Emitted by the semble MCP tool schemas (and `semble --help`).",
+  "stale": true,
   "source_file": "class-1.json"
  },
  {
@@ -1335,8 +1338,9 @@
   "lines": "L182",
   "quote": "| \"Which code implements X\", plain words, unfamiliar tree | `mcp__semble__search` (`query` + `repo`) | grep across the tree |",
   "class": "delete-dup",
-  "evidence": "Same routing verdict as reports/semble-vs-xerj-bench.md:7 (\"自然语言意图 ... **semble**\", hit@1 3/8). The `query` + `repo` parameters are the tool's input schema.",
+  "evidence": "Same routing verdict as reports/semble-vs-xerj-bench.md:7 (\"自然语言意图 ... **semble**\", hit@1 3/8). The `query` + `repo` parameters are the tool's input schema. | 2026-12-20 复核：overall-mcp 在 desktop profile 为 disabled:true（cordis.patch.yml:3546），semble 与 mcp__gh__* 当前不可调用 —— 这不只是重复，是**错误的指路**。",
   "mechanism": "Emitted by the bench report §0 routing table + semble's input schema.",
+  "stale": true,
   "source_file": "class-1.json"
  },
  {
@@ -1455,8 +1459,9 @@
   "lines": "L250",
   "quote": "### 1A.0 MCP 入口（`mcp__gh__*`，6 个工具）",
   "class": "delete-dup",
-  "evidence": "The count and names are emitted by ops/gh-mcp.py's list_tools: exactly 6 `types.Tool(name=...)` entries = gh_search, gh_crawl, gh_clone, gh_fetch, gh_plan, gh_rate (regex count = 6). Caveat: none of them is callable in this DSH session (no mcp__gh__* in my tool table), so the heading overstates availability.",
+  "evidence": "The count and names are emitted by ops/gh-mcp.py's list_tools: exactly 6 `types.Tool(name=...)` entries = gh_search, gh_crawl, gh_clone, gh_fetch, gh_plan, gh_rate (regex count = 6). Caveat: none of them is callable in this DSH session (no mcp__gh__* in my tool table), so the heading overstates availability. | 2026-12-20 复核：overall-mcp 在 desktop profile 为 disabled:true（cordis.patch.yml:3546），semble 与 mcp__gh__* 当前不可调用 —— 这不只是重复，是**错误的指路**。",
   "mechanism": "Emitted by `tools/list` of ops/gh-mcp.py; the availability half is emitted by the MCP mount, which is currently absent.",
+  "stale": true,
   "source_file": "class-1.json"
  },
  {

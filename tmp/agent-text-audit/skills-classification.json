@@ -558,9 +558,9 @@
   "path": "C:\\Users\\20484\\.agents\\skills\\offensive-container-escape\\SKILL.md",
   "desc_chars": 880,
   "trigger_in_cap": false,
-  "trigger_present": false,
+  "trigger_present": true,
   "class": "delete-dup",
-  "mechanism": "描述 880 字符 > 500 的截断点，超出部分永不送达",
+  "mechanism": "描述 880 字符 > 500 的截断点，超出部分永不送达；且触发条件落在截断点之后，模型看不到「何时加载」",
   "evidence": "frontmatter description 实测 880 字符；截断上限实测约 500；gate: tmp/gate_skill_description.py T1/T2/T3"
  },
  {
@@ -797,10 +797,10 @@
   "source": "user-agents",
   "path": "C:\\Users\\20484\\.agents\\skills\\offensive-netexec\\SKILL.md",
   "desc_chars": 692,
-  "trigger_in_cap": false,
-  "trigger_present": false,
-  "class": "delete-dup",
-  "mechanism": "描述 692 字符 > 500 的截断点，超出部分永不送达",
+  "trigger_in_cap": true,
+  "trigger_present": true,
+  "class": "enforce",
+  "mechanism": "描述 692 字符 > 500 的截断点，超出部分永不送达；触发条件在窗口内，但清单部分仍超出",
   "evidence": "frontmatter description 实测 692 字符；截断上限实测约 500；gate: tmp/gate_skill_description.py T1/T2/T3"
  },
  {
