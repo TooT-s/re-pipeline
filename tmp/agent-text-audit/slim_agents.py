@@ -27,6 +27,7 @@ Design rules (these ARE the point of the exercise):
 """
 import io
 import json
+import re
 import os
 import re
 import sys
@@ -93,14 +94,47 @@ def main():
     out.append("     `enforce` was removed because a machine already refuses the wrong action.")
     out.append("     Provenance: tmp/agent-text-audit/SLIM-REPORT.md -->")
     out.append("")
+    # R77: real headings, taken verbatim from the source in document order.
+    src_heads = []
+    if os.path.exists(os.path.join(ROOT, "AGENTS.md")):
+        _src = io.open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read()
+        for m in re.finditer(r"^(#{1,4})\s+(.+)$", _src, re.M):
+            lvl = len(m.group(1))
+            if lvl == 1 and m.group(2).startswith("AGENTS.md"):
+                continue                      # the file title is emitted separately
+            src_heads.append((lvl, m.group(2).strip()))
+    # map a section id ("0.4", "1A", "5") to the source heading that carries it
+    def head_for(sec):
+        for lvl, txt in src_heads:
+            if re.match(rf"^{re.escape(sec)}[\.\s）)]", txt) or txt.startswith(sec + " ") \
+               or txt.startswith(sec + ".") or txt.startswith(sec + "．"):
+                return (lvl, txt)
+        for lvl, txt in src_heads:
+            if sec and sec in txt[:24]:
+                return (lvl, txt)
+        return None
+
     last = None
     for x in items:
         if x.get("class") != "keep-minimal":
             continue
         sec = str(x.get("section"))
         if sec != last:
+            h = head_for(sec)
             out.append("")
-            out.append(f"<!-- section {sec} -->")
+            if h:
+                out.append("#" * min(h[0] + (1 if h[0] == 1 else 0), 4) + " " + h[1])
+                # R82: if the heading itself carries a pointer and no statement follows it, the
+                # section would be empty. Emit the pointer as the section's one line of content.
+                ptr = re.search(r"\[([^\]]+\.md)\]\(([^)]+\.md)\)", h[1])
+                out.append("")
+                # R88: the heading itself already shows the pointer ("详情见 [reports/x.md]"),
+                # so emitting a second "详见 ..." bullet states it twice. Only add a line when
+                # the heading names a table/清单 that this file no longer carries.
+                if re.search(r"(清单|表格)", h[1]):
+                    out.append("- 运行时用 `stack_list({})` 取清单（本文件不再复制那张表）。")
+            else:
+                out.append(f"<!-- {sec} -->")
             last = sec
         txt = str(x.get("mechanism") or x.get("quote") or "").strip()
         # The §1/§1A classifier prefixed its rewrites with `Rewrite: "..."`. That scaffolding is
@@ -109,12 +143,33 @@ def main():
         m = re.match(r'^Rewrite:\s*["\u201c]?(.*?)["\u201d]?\s*$', txt, re.S)
         if m:
             txt = m.group(1).strip()
-        if not txt:
+        # R75: a `mechanism` field often ENDS with a note addressed to the classifier:
+        #   `... as a background CLI job." Cite a measurement or drop the 2382 numbers.`
+        # Emitting it makes the note read like a rule for the agent ("Drop the unverified
+        # sample."). Cut at the closing quote that introduces such a note, then drop rows that
+        # were nothing but the note.
+        # R84: any closing quote followed by whitespace + an editorial clause is a note to the
+        # classifier, not text for the agent.
+        txt = re.split(r'["\u201d]\s+(?=[A-Z\u4e00-\u9fff])', txt, maxsplit=1)[0].strip()
+        # and a bullet that BEGINS with an editorial verb is itself an annotation
+        if not txt or re.match(r'^(Keep|Rewrite|Drop|Cite|Add|Move|Split|Merge|Resolve|Note)\b', txt):
+            continue
+        # R76: a row that says "同上（与 §0.3 重复）" is a second copy the classifier knowingly
+        # left in. Emitting it states one rule twice, and the duplication note itself reads as
+        # instruction. Skip it; the same fact survives in the section it points at.
+        if re.search(r'(同上|与\s*§?[\d.]+\s*重复|duplicate of|same as §)', txt):
             continue
         # R40: a keep-minimal row that came from a MARKDOWN TABLE row must not be turned into a
         # bullet — `- | cmd | tier | time |` is neither a list item nor a table, it is broken.
         # Emit such rows as a proper table so the file stays valid markdown.
         if txt.lstrip().startswith("|"):
+            # R81: one header per contiguous table run, not per row. R80 emitted a header before
+            # every data row, turning a 5-row table into five 3-line tables with the meaningless
+            # header "列1 | 列2 | 列3" repeated five times.
+            cols = txt.count("|") - 1
+            if not out or not out[-1].lstrip().startswith("|"):
+                out.append("| " + " | ".join(["项%d" % (i + 1) for i in range(cols)]) + " |")
+                out.append("|" + "---|" * cols)
             out.append(txt)
         else:
             out.append(f"- {txt}")

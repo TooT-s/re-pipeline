@@ -36,9 +36,14 @@ SLIM = os.path.join(ROOT, "tmp", "agent-text-audit", "AGENTS.slim.md")
 FULL = os.path.join(ROOT, "AGENTS.md")
 
 # A quoted clause at the end of a bullet that reads like an instruction to the editor.
+# R85: three residues that the first pattern missed, all present in the shipped-to-test draft:
+#   `...matches them all." The enumeration is illustrative; ...`   (quote + capital letter)
+#   `- Keep: 大输出分流（§4 目录）`                                  (bullet STARTS with a verb)
+#   `- Rewrite the ctx half as a pointer (...)`                      (same)
 ANNOTATION = re.compile(
-    r'["\u201d]\s*(?:Cite |Drop |Keep |Rewrite |Add |Move |Split |Merge |Note that|'
-    r'删掉|改成|补上|保留|注意这)',
+    r'["\u201d]\s+[A-Z\u4e00-\u9fff]'                     # quoted editorial clause
+    r'|^\s*-\s*(?:Keep|Rewrite|Drop|Cite|Add|Move|Split|Merge|Resolve|Note)\b',  # verb-led bullet
+    re.M,
 )
 SELF_DUP = re.compile(r"(同上|与\s*§?[\d.]+\s*重复|duplicate of|same as §|重复见)", re.I)
 TABLE_BULLET = re.compile(r"^\s*-\s*\|")
@@ -115,6 +120,9 @@ def main():
     # ---- positive controls ----------------------------------------------------------
     probes = [
         ('- foo." Cite a measurement or drop the numbers.', ANNOTATION, "S1"),
+        ('- Most datasets are x." The enumeration is illustrative.', ANNOTATION, "S1-b"),
+        ('- Keep: 大输出分流（§4 目录）', ANNOTATION, "S1-c"),
+        ('- Rewrite the ctx half as a pointer', ANNOTATION, "S1-d"),
         ('- 同上（与 §0.3 重复）：先 verify 这一条目前靠人', SELF_DUP, "S2"),
         ('- | `D:/python.exe tmp/run_all_gates.py` | fast | 2 分钟 |', TABLE_BULLET, "S3"),
     ]

@@ -1,362 +1,353 @@
 [
-  {
-    "id": "2-1",
-    "section": "2",
-    "lines": "L318",
-    "quote": "Indexed per-folder on 2026-11-17, one index per folder (`<prefix>-*`).",
-    "class": "delete-dup",
-    "evidence": "`xerj autoindex --help` --prefix block prints: \"--prefix <P>  index prefix (default ax). One prefix is one source folder. The same prefix on a different folder is refused: ... indices are <prefix>-*\". Date verified: /c/Users/20484/.xerj/autoindex.log mtime 2026-11-17 03:21; all idx-*.log 2026-11-17 04:1x-04:2x.",
-    "mechanism": "The `<prefix>-*` naming rule and one-prefix-per-folder invariant are emitted by `xerj autoindex --help`; only the calendar date is workspace-local."
-  },
-  {
-    "id": "2-2",
-    "section": "2",
-    "lines": "L319-L320",
-    "quote": "`xerj_search`/`xerj_def`, pass an `index` pattern — the default `ax-*` matches nothing",
-    "class": "delete-dup",
-    "evidence": "Same sentence already appears at AGENTS.md:207 (\"the default `ax-*` matches nothing here\"). Measured to be true: `curl .../_cat/indices/ax-*?h=index` returned 0 lines; `xerj_search(index='ax-*', query='x')` returned hits.total.value=0.",
-    "mechanism": "Duplicated by AGENTS.md:207 (section 1) in nearly identical wording. Keep one copy."
-  },
-  {
-    "id": "2-3",
-    "section": "2",
-    "lines": "L322-L323",
-    "quote": "All code/prose datasets: index `*-docs` (covers bn-extract-docs, jeb-out-docs,",
-    "class": "keep-minimal",
-    "evidence": "All named indices confirmed live via `_cat/indices`: bn-extract-docs, jeb-out-docs, re-docs, plugs-docs, ops-docs, frax-docs, ida-tests-docs; `skill-merge*` glob returned 7 indices. `*-docs` total = 125082 docs.",
-    "mechanism": "Rewrite: \"Most datasets are `<prefix>-docs`; `*-docs` matches them all.\" The enumeration is illustrative; `xerj_map` is the authoritative list."
-  },
-  {
-    "id": "2-4",
-    "section": "2",
-    "lines": "L324-L325",
-    "quote": "Reverse-engineering type headers: `bn-extract-docs` (49k records: BN platform types,",
-    "class": "keep-minimal",
-    "evidence": "`bn-extract-docs/_count` = 49949 (\"49k\" accurate). Composition verified by terms agg on `path`: types/platform/windows-kernel-x86_64.c 4999, clang/include/opencl-c.h 5002, clang/include/altivec.h 2874, types/efi.c 1352; `types/jni.h` present (80 records match wildcard *jni*).",
-    "mechanism": "Rewrite: \"`bn-extract-docs`: BN type/signature library + clang headers (~50k records).\" Content hints are orientation no tool emits."
-  },
-  {
-    "id": "2-5",
-    "section": "2",
-    "lines": "L326",
-    "quote": "- Frida/hook evidence: `frax-*`; decompiled Java: `jeb-out-docs`; RE notes: `re-docs`",
-    "class": "keep-minimal",
-    "evidence": "`frax-*` _count = 77993 across 12 indices (frax-docs, frax-artifacts, frax-phase3-decoded, frax-artifacts-events, ...). `jeb-out-docs` = 16956 docs. `re-docs` = 8840 docs. All three patterns resolve.",
-    "mechanism": "Rewrite: \"`frax-*` = Frida/hook runs, `jeb-out-docs` = decompiled Java, `re-docs` = RE notes.\" Index-to-topic mapping is not derivable from index names."
-  },
-  {
-    "id": "2-6",
-    "section": "2",
-    "lines": "L327",
-    "quote": "- Ops/evidence logs: `ops-*`; agent skills source: `skill-merge-*-docs`",
-    "class": "keep-minimal",
-    "evidence": "`ops-*` _count = 2331 (ops-docs, ops-evidence). `skill-merge-*-docs` = 1105 docs across skill-merge-docs, skill-merge-mattpocock-skills-docs, skill-merge-agent-skills-docs, skill-merge-agent-skills-evals.",
-    "mechanism": "Rewrite: \"`ops-*` = ops/evidence logs, `skill-merge-*-docs` = agent-skill sources.\""
-  },
-  {
-    "id": "2-7",
-    "section": "2",
-    "lines": "L328",
-    "quote": "- Inspect what exists anytime with `xerj_map` (index pattern `*-docs` or `*`).",
-    "class": "delete-dup",
-    "evidence": "Ran `xerj_map(index='*')`: returned matched=2 with `indexes_omitted: 60`, i.e. the glob works. `xerj_map(index='bn-extract-docs')` and `('re-docs')` returned full field maps. xerj_map's own tool description documents the index/pattern argument and the summary-vs-detail paging.",
-    "mechanism": "xerj_map's tool description already documents that `index` accepts a name or `*`-glob and returns the field map. Re-stating the call shape duplicates the schema."
-  },
-  {
-    "id": "2-8",
-    "section": "2",
-    "lines": "L330-L331",
-    "quote": "Never indexed (too big / low value): workspace root dumps, `17sui`, `reqable_re`,",
-    "class": "keep-minimal",
-    "evidence": "Verified via `autoindex-catalog` terms agg on field `root`: 35 roots catalogued, and all five names absent (17sui absent, reqable_re absent, jeb absent, bn_personal absent, intehub absent). All five directories do exist on disk. Note `jeb-out`, `jeb-tools` and `D:\\jeb\\doc\\apidoc_md` ARE catalogued, so excluding bare `jeb` is a separate decision.",
-    "mechanism": "Rewrite: \"Deliberately not indexed: 17sui, reqable_re, bare `jeb`, bn_personal, intehub, workspace root dumps.\" A negative-space list is emitted nowhere."
-  },
-  {
-    "id": "2-9",
-    "section": "2",
-    "lines": "L331-L332",
-    "quote": "xerj autoindex \"C:\\Users\\20484\\Documents\\Default Project\\<dir>\" --prefix <name>",
-    "class": "delete-dup",
-    "evidence": "`xerj autoindex --help` emits the `--prefix <P>` flag, its default, and the one-prefix-per-folder refusal rule. Flag name, argument order and the `<folder> --prefix <name>` shape all come from --help.",
-    "mechanism": "The command form is --help output; the one-folder-per-prefix rule is enforced by the CLI (same prefix on a different folder is refused)."
-  },
-  {
-    "id": "2-10",
-    "section": "2",
-    "lines": "L333",
-    "quote": "Re-running the same command re-indexes only changed files (incremental).",
-    "class": "delete-dup",
-    "evidence": "`xerj autoindex --help` INCREMENTAL RECONCILIATION block: \"Generated journals with --no-graph reconcile added, removed, moved, and changed files.\" Also \"A re-run downloads only what changed\". And xerj_map's locator_hint: \"Unchanged files are not rewritten until the next republish or `--fresh`.\"",
-    "mechanism": "Emitted by `xerj autoindex --help` under INCREMENTAL RECONCILIATION, with a caveat the doc drops: graph-enabled journals leave a file needing a new dataset unindexed until --fresh."
-  },
-  {
-    "id": "3-1",
-    "section": "3",
-    "lines": "L337",
-    "quote": "- XERJ node: `http://127.0.0.1:9200` (ES-compat; also native REST 8080, gRPC 8081). Binary",
-    "class": "enforce",
-    "evidence": "`netstat -ano | grep LISTENING` showed 127.0.0.1:8080, 127.0.0.1:8081 and 127.0.0.1:9200 all LISTENING under PID 28536. `xerj --help`: \"--port <PORT>  Port for the Elasticsearch-compatible API (default 9200)\" and \"Without it the native REST API listens on 8080 and gRPC on 8081 ([server] rest_port / grpc_port)\".",
-    "mechanism": "The binary binds these by default and `xerj --help` / `xerj_status` emit the numbers; a stale port cannot survive one netstat or one xerj_status call."
-  },
-  {
-    "id": "3-2",
-    "section": "3",
-    "lines": "L337-L338",
-    "quote": "`C:\\Users\\20484\\.xerj\\bin\\xerj.exe`, data dir `C:\\Users\\20484\\xerj-data`. It runs",
-    "class": "delete-dup",
-    "evidence": "Both paths exist (xerj.exe 140755456 bytes; xerj-data populated). The live node's command line from `Get-CimInstance Win32_Process -Filter \"ProcessId=28536\"` is exactly: \"C:\\Users\\20484\\.xerj\\bin\\xerj.exe\" --insecure --data-dir C:\\Users\\20484\\xerj-data",
-    "mechanism": "The running process command line emits both paths verbatim; nothing needs them pre-written."
-  },
-  {
-    "id": "3-3",
-    "section": "3",
-    "lines": "L339",
-    "quote": "`--insecure` (no auth) on loopback only — never expose it beyond localhost; this is a",
-    "class": "enforce",
-    "evidence": "Command line confirms `--insecure` is live (PID 28536). Credential-free `curl http://127.0.0.1:9200/_cluster/health` returned http_code=200. Bind confinement is enforced by the binary: `xerj --help` --bind says \"Default 127.0.0.1\" and that exposing it \"needs server.allow_insecure_network_bind = true (or XERJ_ALLOW_INSECURE_NETWORK_BIND=true), because every request — API key included — would cross the network in cleartext.\"",
-    "mechanism": "The binary refuses a non-loopback bind under --insecure unless an explicit opt-in env/config is set (`xerj --help`, --bind block). That gate is the enforcement; the sentence is its human restatement."
-  },
-  {
-    "id": "3-4",
-    "section": "3",
-    "lines": "L341-L342",
-    "quote": "binary directly — it calls `C:\\Users\\20484\\.xerj\\xerj-watchdog.ps1`, which is the single",
-    "class": "delete-dup",
-    "evidence": "`cat .../Startup/xerj-node.cmd` shows it contains only `start \"\" /b wscript.exe //nologo \"C:\\Users\\20484\\.xerj\\xerj-watchdog-hidden.vbs\"` + `exit /b 0`, and its own comments already say \"Single source of truth: xerj-watchdog.ps1\" and \"no longer starts the binary directly\".",
-    "mechanism": "The Startup .cmd's own comment block states both facts verbatim; reading the 8-line file supersedes the prose."
-  },
-  {
-    "id": "3-5",
-    "section": "3",
-    "lines": "L342-L343",
-    "quote": "which is the single\n  copy of the logic (health probe → stale-lock handling → zombie kill → start → wait for",
-    "class": "delete-dup",
-    "evidence": "xerj-watchdog.ps1 header comment: \"Entry points (both run THIS file, so there is one copy of the logic)\". Functions in call order: Test-NodeUp (health probe), Test-LockHeld, stale-lock Remove-Item (L113-116), Stop-Process sweep (L107-111), Start-Process (L119), 30x health wait (L121-130).",
-    "mechanism": "The script's own header comment says it verbatim; the function order is readable from the file."
-  },
-  {
-    "id": "3-6",
-    "section": "3",
-    "lines": "L344-L345",
-    "quote": "(single-instance: `MultipleInstances = IgnoreNew`) so a node that dies mid-session",
-    "class": "enforce",
-    "evidence": "`schtasks /query /tn \"XERJ Node Watchdog\" /xml` returned `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`, `<Interval>PT1M</Interval>`, `<Command>wscript.exe</Command>`, `<Arguments>//nologo \"...\\xerj-watchdog-hidden.vbs\"</Arguments>`, `<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>`. State Enabled, Last Result 0, Next Run 2026/12/19 19:55:06.",
-    "mechanism": "Windows Task Scheduler enforces both the 1-minute cadence and IgnoreNew at runtime; `schtasks /query /xml` emits the policy on demand."
-  },
-  {
-    "id": "3-7",
-    "section": "3",
-    "lines": "L346",
-    "quote": "Both exits are silent when the node is healthy; the log is",
-    "class": "enforce",
-    "evidence": "xerj-watchdog.ps1 L73-86: when `Test-NodeUp` is true the script calls `Log` only if `$strays.Count -gt 0`, then unconditionally `exit 0` — no heartbeat line. Header L8: \"Idempotent: exits silently when the node answers /_cluster/health.\" Consistent with watchdog.log: all 111 lines are start/kill/lock events, zero per-minute entries.",
-    "mechanism": "Unconditional code path: healthy + no strays means zero Add-Content calls. Self-demonstrating — a healthy minute leaves no trace."
-  },
-  {
-    "id": "3-8",
-    "section": "3",
-    "lines": "L347",
-    "quote": "`C:\\Users\\20484\\.xerj\\watchdog.log` (bounded, ~1500 lines). Both entry points launch",
-    "class": "keep-minimal",
-    "evidence": "Path exists but is 6094 bytes / 111 lines — not ~1500. The bound mechanism is in Log(): `if ((Get-Item $Log).Length -gt 200KB) { $tail = Get-Content -Path $Log -Tail 1500; Set-Content ... }`. So 1500 is the TRIM TAIL, and the real bound is 200 KB.",
-    "mechanism": "Rewrite: \"log at `C:\\Users\\20484\\.xerj\\watchdog.log`; trims to the last 1500 lines once it passes 200 KB.\" Resolve the size/trim conflation."
-  },
-  {
-    "id": "3-9",
-    "section": "3",
-    "lines": "L348-L349",
-    "quote": "through `C:\\Users\\20484\\.xerj\\xerj-watchdog-hidden.vbs` (`wscript.exe //nologo` with",
-    "class": "delete-dup",
-    "evidence": "`cat xerj-watchdog-hidden.vbs` (10 lines) contains `sh.Run \"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"\"...xerj-watchdog.ps1\"\"\", 0, False`, and its comment says \"Both entry points (Startup .cmd and the per-minute task) go through this file\". Startup cmd and task XML both name the .vbs with `//nologo`.",
-    "mechanism": "The .vbs body and the two launchers emit all of it; the file is 10 lines long."
-  },
-  {
-    "id": "3-10",
-    "section": "3",
-    "lines": "L349-L351",
-    "quote": "`Run(..., 0, ...)`): a task whose action is `powershell.exe` gets a console, which made",
-    "class": "keep-minimal",
-    "evidence": "Timestamp corroborated: .xerj directory mtime is `Nov 20 03:17`, and watchdog.log's first entry is 2026-11-20 03:08:07. The console-flash MECHANISM is unverified — I did not re-point the task at powershell.exe to observe a window.",
-    "mechanism": "Rewrite: \"Keep task → vbs → ps1; a task whose action is powershell.exe flashes a console window on every run.\" Drop the incident narrative."
-  },
-  {
-    "id": "3-11",
-    "section": "3",
-    "lines": "L352",
-    "quote": "**`xerj mcp` is a client, not a node**: every MCP connection spawns `xerj.exe mcp`, a",
-    "class": "enforce",
-    "evidence": "`xerj mcp --help` states: \"Speaks MCP over stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout) and proxies 23 tools ... to a XERJ node that is ALREADY RUNNING. This command does not start a node; start one first with `xerj --insecure --data-dir ~/xerj-data`.\"",
-    "mechanism": "`xerj mcp --help` emits this verbatim; stdio-only transport means no listener, which netstat corroborates (only PID 28536 holds 8080/8081/9200)."
-  },
-  {
-    "id": "3-12",
-    "section": "3",
-    "lines": "L353",
-    "quote": "stdio proxy that listens on nothing. Kill it and that client's xerj tools die (it",
-    "class": "keep-minimal",
-    "evidence": "Partly unverified: I did not kill the live MCP proxy to watch the respawn. Confirmed: the proxy is a distinct process from the node (`xerj mcp --help` — \"does not start a node\"; node cmdline has no `mcp` subcommand), and the MCP client config spawns it per connection.",
-    "mechanism": "Rewrite: \"It is spawned per client connection, so killing it drops only that client's xerj tools until it respawns.\""
-  },
-  {
-    "id": "3-13",
-    "section": "3",
-    "lines": "L354-L355",
-    "quote": "process name** — a name-based sweep killed the live proxy once a minute until 2026-11-20",
-    "class": "enforce",
-    "evidence": "Enforced in code: xerj-watchdog.ps1 Get-NodeProcs() returns `Get-CimInstance Win32_Process -Filter \"Name='xerj.exe'\" | Where-Object { $_.CommandLine -match '--data-dir' }`, with the comment \"Filtering on the process NAME instead was a real bug (2026-11-20 03:12): the sweep killed the live proxy every minute.\"",
-    "mechanism": "Get-NodeProcs selects on `CommandLine -match '--data-dir'`; no name-only sweep exists anywhere in the script."
-  },
-  {
-    "id": "3-14",
-    "section": "3",
-    "lines": "L356",
-    "quote": "The health probe inside the watchdog is likewise retried (3×, 2 s apart): one",
-    "class": "enforce",
-    "evidence": "Test-NodeUp in xerj-watchdog.ps1: `for ($i = 0; $i -lt 3; $i++) { $r = & curl.exe -s -m 3 --noproxy '*' $Health; if ($LASTEXITCODE -eq 0 -and ...) { return $true }; if ($i -lt 2) { Start-Sleep -Seconds 2 } }` — exactly 3 attempts, 2 s gaps.",
-    "mechanism": "The bounds are literal in the script source (3 iterations, Start-Sleep 2 between)."
-  },
-  {
-    "id": "3-15",
-    "section": "3",
-    "lines": "L358",
-    "quote": "- **Probe `/_cluster/health`, never `/`** — the root path drops the connection (curl",
-    "class": "enforce",
-    "evidence": "Rule is applied in code: `$Health = 'http://127.0.0.1:9200/_cluster/health'`, and Test-NodeUp comments it verbatim. BUT the stated premise is now FALSE on this build: `curl -o /dev/null -w %{http_code} http://127.0.0.1:9200/` returned 200 on three consecutive runs, and the root body returned valid cluster JSON (version 8.13.0).",
-    "mechanism": "Already enforced by `$Health`. The \"curl reports 000\" parenthetical is stale — verified 200 x3 on xerj 8.13.0; delete that clause and keep the rule."
-  },
-  {
-    "id": "3-16",
-    "section": "3",
-    "lines": "L360-L361",
-    "quote": "- **Liveness invariant**: a live node holds `node.lock` *exclusively*, so the file cannot\n  even be read while it runs;",
-    "class": "enforce",
-    "evidence": "Reproduced live: `open(r'C:\\Users\\20484\\xerj-data\\node.lock')` under D:/python.exe raised `PermissionError [Errno 13] Permission denied` while the node runs (file size 11 bytes), while the sibling node.lock.pid read fine -> '28536\\n'. Test-LockHeld() implements it by opening with `[System.IO.FileShare]::None` and returning $true on the sharing-violation catch.",
-    "mechanism": "OS-level exclusive locking by the node plus Test-LockHeld(); demonstrable with one open() call."
-  },
-  {
-    "id": "3-17",
-    "section": "3",
-    "lines": "L362-L363",
-    "quote": "node can sit forever waiting on it (CPU ≈ 0, no listener — indistinguishable from dead).",
-    "class": "keep-minimal",
-    "evidence": "Lock semantics verified (see 3-16) and the wedged case is encoded: `if ($held) { Log \"data dir held for ${ageSec}s and 9200 is silent - killing the wedged node process(es)\" ... }` gated by `$BootGraceSec = 150`. I did NOT reproduce the forever-wait (would require killing the live node).",
-    "mechanism": "Rewrite: \"A fresh node can wedge silently on a stale lock (no CPU, no listener) — hence the watchdog's 150 s boot grace and wedged-kill branch.\""
-  },
-  {
-    "id": "3-18",
-    "section": "3",
-    "lines": "L363-L364",
-    "quote": "Measured 2026-11-20. So: `Stop-Process -Force` on a node ⇒ delete\n  `C:\\Users\\20484\\xerj-data\\node.lock` (+ `.pid`) before starting a replacement",
-    "class": "enforce",
-    "evidence": "xerj-watchdog.ps1 L113-116: `if (Test-Path $LockPath) { Log 'clearing stale node.lock (owner is gone)'; Remove-Item $LockPath, $PidPath -Force }`, preceded by the zombie `Stop-Process` sweep at L107-111. watchdog.log confirms the path executed: \"2026-12-17 06:53:01 clearing stale node.lock (owner is gone)\".",
-    "mechanism": "The watchdog already performs the exact sequence (Stop-Process, then Remove-Item node.lock + node.lock.pid), so \"or just run the watchdog\" is literally true."
-  },
-  {
-    "id": "3-19",
-    "section": "3",
-    "lines": "L366-L367",
-    "quote": "`C:\\Users\\20484\\Documents\\Default Project\\plugins\\context-mode-mcp`, launching",
-    "class": "delete-dup",
-    "evidence": "`plugins/context-mode-mcp/package.json` declares `\"name\": \"@local/context-mode-mcp\"` and `\"dsh\": { \"bundle\": { \"patch\": \"./cordis.patch.yml\" } }`; the directory holds cordis.patch.yml, docs/, locale/, package.json.",
-    "mechanism": "package.json's name and dsh.bundle fields are the machine-readable source; the prose is a copy of the manifest."
-  },
-  {
-    "id": "3-20",
-    "section": "3",
-    "lines": "L368",
-    "quote": "`node C:\\Users\\20484\\AppData\\Roaming\\npm\\node_modules\\context-mode\\cli.mjs server --agent codex`.",
-    "class": "delete-dup",
-    "evidence": "`plugins/context-mode-mcp/cordis.patch.yml` contains command `C:\\Program Files\\nodejs\\node.exe` with args `cli.mjs`, `server`, `--agent`, `codex`. cli.mjs exists (490255 bytes, mtime Dec 17 23:42). The doc's bare `node` omits the real interpreter path and the file's `--agent codex` requirement is also stated by the tool descriptions.",
-    "mechanism": "Emitted by cordis.patch.yml (command + args array) — the config actually applied — which is also MORE accurate than the doc's bare `node`."
-  },
-  {
-    "id": "3-21",
-    "section": "3",
-    "lines": "L369",
-    "quote": "Per-project index DB lives in `~/.context-mode`.",
-    "class": "delete-dup",
-    "evidence": "Verified on disk: `~/.context-mode/projects/4e84af6e4a6e3c66/context.db` = 391733248 bytes, mtime 2026-12-19 19:56, with -shm/-wal. `ctx_doctor` reports the DB path itself; ctx_search's description also names the project-scoped store.",
-    "mechanism": "ctx_doctor prints the DB path and the plugin creates it; the doc's coarser `~/.context-mode` understates the real `projects/<id>/context.db`."
-  },
-  {
-    "id": "3B-1",
-    "section": "3B",
-    "lines": "L371",
-    "quote": "## 3B. 两层上下文工具（详见 [reports/context-tool-layers.md](reports/context-tool-layers.md)）",
-    "class": "keep-minimal",
-    "evidence": "`reports/context-tool-layers.md` exists (7025 bytes, 67 lines, mtime Dec 19 18:13); its lines 1-2 say the section was moved OUT of AGENTS.md on 2026-12-14 because AGENTS.md is injected every turn (65244-byte cap), and the report keeps the original verbatim.",
-    "mechanism": "Rewrite: \"Two context layers; full version in [context-tool-layers.md](reports/context-tool-layers.md).\" The pointer is the entire value."
-  },
-  {
-    "id": "3B-2",
-    "section": "3B",
-    "lines": "L373-L375",
-    "quote": "| 管什么 | **已进上下文的历史**（事后折叠，可逆） | **还没产生的输出**（事前在子进程算完只回一行） |",
-    "class": "keep-minimal",
-    "evidence": "bili half: the compress tool description says it replaces consumed ranges with self-contained summaries, restorable via decompress. ctx half: ctx_execute's description says only what the code prints comes back. The CONTRAST between the two layers is stated only here and in the report (lines 11-12).",
-    "mechanism": "Keep as-is — one line, and no tool description contrasts the two layers."
-  },
-  {
-    "id": "3B-3",
-    "section": "3B",
-    "lines": "L376",
-    "quote": "| 工具 | `compress` / `decompress` / `search_context` / `acp_status` | `ctx_execute` / `ctx_batch` / `ctx_search` / `ctx_resume` |",
-    "class": "delete-dup",
-    "evidence": "All eight tools are in this session's tool table with their own descriptions. The bili list matches exactly 4 of 4. The ctx list names 4 of the 9 context-mode tools that exist (ctx_index, ctx_stats, ctx_doctor, ctx_upgrade, ctx_purge omitted) — the report at line 12 lists all 9.",
-    "mechanism": "Tool schemas emit every name; a hand-maintained subset drifts (the referenced report already lists 9 while this table lists 4)."
-  },
-  {
-    "id": "3B-4",
-    "section": "3B",
-    "lines": "L377",
-    "quote": "| 代价 | fold 让折叠点之后的前缀缓存失效，当轮一次性重付 | 原始输出不进上下文；但**执行路径不在 DSH 权限预设内**（§4） |",
-    "class": "keep-minimal",
-    "evidence": "bili half not emitted anywhere else: report lines 17-18 quote `dist/chunks/bili-GMQIBOHH.js:263` \"Every compress call invalidates the upstream prefix cache from the fold point on, so every later turn re-pays the history after that point\" — a dist string, not a tool description. ctx half duplicates §4: AGENTS.md:398 and :445-448 say the same.",
-    "mechanism": "Rewrite the ctx half as a pointer (\"ctx path bypasses DSH policy — see §4\") and keep the bili cache-invalidation clause, which exists only in dist."
-  },
-  {
-    "id": "3B-5",
-    "section": "3B",
-    "lines": "L381",
-    "quote": "1. **先判膨胀在哪一层**：历史已堆很多 → bili；马上要跑一条吐 500 行的命令 → 先砍量，必要时 `ctx_execute`。",
-    "class": "keep-minimal",
-    "evidence": "A routing judgement with no checkable predicate — nothing inspects whether bloat is historical or prospective. Report line 47 carries the same rule plus a qualifier this line drops: \"例行 nudge 只是建议，只有 95% 的紧急 nudge 才必须折\".",
-    "mechanism": "Rewrite: \"History already large → fold with bili; about to run a 500-line command → cut volume first, then ctx_execute.\""
-  },
-  {
-    "id": "3B-6",
-    "section": "3B",
-    "lines": "L382",
-    "quote": "2. **mid-task 不要自行折叠**：当前子任务在读的段落要保持可见；只有「已被消费」之后才折。",
-    "class": "keep-minimal",
-    "evidence": "Subjective timing judgement; nothing can detect that a paragraph is still being read. Report line 48 states the same rule.",
-    "mechanism": "Rewrite: \"Never fold mid-task; fold a range only once the current subtask is done reading it.\""
-  },
-  {
-    "id": "3B-7",
-    "section": "3B",
-    "lines": "L383",
-    "quote": "判据是 `acp_cache` 的 `n*`（回本轮数），不是「折了没有」—— `n*` 超过剩余轮数就是折亏了。",
-    "class": "keep-minimal",
-    "evidence": "acp_cache's description names the concept (\"per-fold economics (breakeven turns vs measured cadence)\"). Calling it FAILED live: `acp_cache(detail=summary)` returned 404 \"unknown plugin conversation (no model request has arrived with this conversation id yet ...)\" (same for acp_status), so the current value and the exact `n*` field label are UNVERIFIED.",
-    "mechanism": "Rewrite: \"Judge with acp_cache's breakeven-turns figure: folding loses money when it exceeds the turns remaining.\" Keep the pointer; drop the unverified `n*` glyph."
-  },
-  {
-    "id": "3B-8",
-    "section": "3B",
-    "lines": "L384",
-    "quote": "3. **破坏性 / 要写文件 / 要审批 / workspace 之外** → `ops_bash` 或 `pwsh`，**永不 `ctx_execute`**。",
-    "class": "delete-dup",
-    "evidence": "Stated twice more in the same file: AGENTS.md:398 \"铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**\" and AGENTS.md:445-448 \"Security boundary — 本节存在的理由. `ctx_execute` 自带子进程，**不在** DSH 权限预设与文件 sandbox 之内\".",
-    "mechanism": "§4 states this rule twice (L398 铁律 and L445 Security boundary); this is a third copy. Keep one, in §4."
-  },
-  {
-    "id": "3B-9",
-    "section": "3B",
-    "lines": "L385",
-    "quote": "4. 同一份内容别两边重复付：`ctx_execute` 省「新内容」，`compress` 省「历史」，两笔账。",
-    "class": "keep-minimal",
-    "evidence": "An accounting mental model, not checkable. Report lines 50-53 carry the longer version, which adds a correction this line drops: \"不必二选一：先把输出砍小、之后再把这些轮折进摘要\" — the two are complementary, which the compressed line can be misread as denying.",
-    "mechanism": "Rewrite: \"They save different accounts — ctx_execute the not-yet-produced output, compress the already-in-context history; not either/or.\""
-  }
+ {
+  "id": "2-1",
+  "section": "2",
+  "lines": "L318",
+  "quote": "Indexed per-folder on 2026-11-17, one index per folder (`<prefix>-*`).",
+  "class": "delete-dup",
+  "evidence": "`xerj autoindex --help` --prefix block prints: \"--prefix <P>  index prefix (default ax). One prefix is one source folder. The same prefix on a different folder is refused: ... indices are <prefix>-*\". Date verified: /c/Users/20484/.xerj/autoindex.log mtime 2026-11-17 03:21; all idx-*.log 2026-11-17 04:1x-04:2x.",
+  "mechanism": "The `<prefix>-*` naming rule and one-prefix-per-folder invariant are emitted by `xerj autoindex --help`; only the calendar date is workspace-local."
+ },
+ {
+  "id": "2-2",
+  "section": "2",
+  "lines": "L319-L320",
+  "quote": "`xerj_search`/`xerj_def`, pass an `index` pattern — the default `ax-*` matches nothing",
+  "class": "delete-dup",
+  "evidence": "Same sentence already appears at AGENTS.md:207 (\"the default `ax-*` matches nothing here\"). Measured to be true: `curl .../_cat/indices/ax-*?h=index` returned 0 lines; `xerj_search(index='ax-*', query='x')` returned hits.total.value=0.",
+  "mechanism": "Duplicated by AGENTS.md:207 (section 1) in nearly identical wording. Keep one copy."
+ },
+ {
+  "id": "2-3",
+  "section": "2",
+  "lines": "L322-L323",
+  "quote": "All code/prose datasets: index `*-docs` (covers bn-extract-docs, jeb-out-docs,",
+  "class": "keep-minimal",
+  "evidence": "All named indices confirmed live via `_cat/indices`: bn-extract-docs, jeb-out-docs, re-docs, plugs-docs, ops-docs, frax-docs, ida-tests-docs; `skill-merge*` glob returned 7 indices. `*-docs` total = 125082 docs.",
+  "mechanism": "Rewrite: \"Most datasets are `<prefix>-docs`; `*-docs` matches them all.\" The enumeration is illustrative; `xerj_map` is the authoritative list."
+ },
+ {
+  "id": "2-4",
+  "section": "2",
+  "lines": "L324-L325",
+  "quote": "Reverse-engineering type headers: `bn-extract-docs` (49k records: BN platform types,",
+  "class": "keep-minimal",
+  "evidence": "`bn-extract-docs/_count` = 49949 (\"49k\" accurate). Composition verified by terms agg on `path`: types/platform/windows-kernel-x86_64.c 4999, clang/include/opencl-c.h 5002, clang/include/altivec.h 2874, types/efi.c 1352; `types/jni.h` present (80 records match wildcard *jni*).",
+  "mechanism": "Rewrite: \"`bn-extract-docs`: BN type/signature library + clang headers (~50k records).\" Content hints are orientation no tool emits."
+ },
+ {
+  "id": "2-5",
+  "section": "2",
+  "lines": "L326",
+  "quote": "- Frida/hook evidence: `frax-*`; decompiled Java: `jeb-out-docs`; RE notes: `re-docs`",
+  "class": "keep-minimal",
+  "evidence": "`frax-*` _count = 77993 across 12 indices (frax-docs, frax-artifacts, frax-phase3-decoded, frax-artifacts-events, ...). `jeb-out-docs` = 16956 docs. `re-docs` = 8840 docs. All three patterns resolve.",
+  "mechanism": "Rewrite: \"`frax-*` = Frida/hook runs, `jeb-out-docs` = decompiled Java, `re-docs` = RE notes.\" Index-to-topic mapping is not derivable from index names."
+ },
+ {
+  "id": "2-6",
+  "section": "2",
+  "lines": "L327",
+  "quote": "- Ops/evidence logs: `ops-*`; agent skills source: `skill-merge-*-docs`",
+  "class": "keep-minimal",
+  "evidence": "`ops-*` _count = 2331 (ops-docs, ops-evidence). `skill-merge-*-docs` = 1105 docs across skill-merge-docs, skill-merge-mattpocock-skills-docs, skill-merge-agent-skills-docs, skill-merge-agent-skills-evals.",
+  "mechanism": "Rewrite: \"`ops-*` = ops/evidence logs, `skill-merge-*-docs` = agent-skill sources.\""
+ },
+ {
+  "id": "2-7",
+  "section": "2",
+  "lines": "L328",
+  "quote": "- Inspect what exists anytime with `xerj_map` (index pattern `*-docs` or `*`).",
+  "class": "delete-dup",
+  "evidence": "Ran `xerj_map(index='*')`: returned matched=2 with `indexes_omitted: 60`, i.e. the glob works. `xerj_map(index='bn-extract-docs')` and `('re-docs')` returned full field maps. xerj_map's own tool description documents the index/pattern argument and the summary-vs-detail paging.",
+  "mechanism": "xerj_map's tool description already documents that `index` accepts a name or `*`-glob and returns the field map. Re-stating the call shape duplicates the schema."
+ },
+ {
+  "id": "2-8",
+  "section": "2",
+  "lines": "L330-L331",
+  "quote": "Never indexed (too big / low value): workspace root dumps, `17sui`, `reqable_re`,",
+  "class": "keep-minimal",
+  "evidence": "Verified via `autoindex-catalog` terms agg on field `root`: 35 roots catalogued, and all five names absent (17sui absent, reqable_re absent, jeb absent, bn_personal absent, intehub absent). All five directories do exist on disk. Note `jeb-out`, `jeb-tools` and `D:\\jeb\\doc\\apidoc_md` ARE catalogued, so excluding bare `jeb` is a separate decision.",
+  "mechanism": "Rewrite: \"Deliberately not indexed: 17sui, reqable_re, bare `jeb`, bn_personal, intehub, workspace root dumps.\" A negative-space list is emitted nowhere."
+ },
+ {
+  "id": "2-9",
+  "section": "2",
+  "lines": "L331-L332",
+  "quote": "xerj autoindex \"C:\\Users\\20484\\Documents\\Default Project\\<dir>\" --prefix <name>",
+  "class": "delete-dup",
+  "evidence": "`xerj autoindex --help` emits the `--prefix <P>` flag, its default, and the one-prefix-per-folder refusal rule. Flag name, argument order and the `<folder> --prefix <name>` shape all come from --help.",
+  "mechanism": "The command form is --help output; the one-folder-per-prefix rule is enforced by the CLI (same prefix on a different folder is refused)."
+ },
+ {
+  "id": "2-10",
+  "section": "2",
+  "lines": "L333",
+  "quote": "Re-running the same command re-indexes only changed files (incremental).",
+  "class": "delete-dup",
+  "evidence": "`xerj autoindex --help` INCREMENTAL RECONCILIATION block: \"Generated journals with --no-graph reconcile added, removed, moved, and changed files.\" Also \"A re-run downloads only what changed\". And xerj_map's locator_hint: \"Unchanged files are not rewritten until the next republish or `--fresh`.\"",
+  "mechanism": "Emitted by `xerj autoindex --help` under INCREMENTAL RECONCILIATION, with a caveat the doc drops: graph-enabled journals leave a file needing a new dataset unindexed until --fresh."
+ },
+ {
+  "id": "3-1",
+  "section": "3",
+  "lines": "L337",
+  "quote": "- XERJ node: `http://127.0.0.1:9200` (ES-compat; also native REST 8080, gRPC 8081). Binary",
+  "class": "enforce",
+  "evidence": "`netstat -ano | grep LISTENING` showed 127.0.0.1:8080, 127.0.0.1:8081 and 127.0.0.1:9200 all LISTENING under PID 28536. `xerj --help`: \"--port <PORT>  Port for the Elasticsearch-compatible API (default 9200)\" and \"Without it the native REST API listens on 8080 and gRPC on 8081 ([server] rest_port / grpc_port)\".",
+  "mechanism": "The binary binds these by default and `xerj --help` / `xerj_status` emit the numbers; a stale port cannot survive one netstat or one xerj_status call."
+ },
+ {
+  "id": "3-2",
+  "section": "3",
+  "lines": "L337-L338",
+  "quote": "`C:\\Users\\20484\\.xerj\\bin\\xerj.exe`, data dir `C:\\Users\\20484\\xerj-data`. It runs",
+  "class": "delete-dup",
+  "evidence": "Both paths exist (xerj.exe 140755456 bytes; xerj-data populated). The live node's command line from `Get-CimInstance Win32_Process -Filter \"ProcessId=28536\"` is exactly: \"C:\\Users\\20484\\.xerj\\bin\\xerj.exe\" --insecure --data-dir C:\\Users\\20484\\xerj-data",
+  "mechanism": "The running process command line emits both paths verbatim; nothing needs them pre-written."
+ },
+ {
+  "id": "3-3",
+  "section": "3",
+  "lines": "L339",
+  "quote": "`--insecure` (no auth) on loopback only — never expose it beyond localhost; this is a",
+  "class": "enforce",
+  "evidence": "Command line confirms `--insecure` is live (PID 28536). Credential-free `curl http://127.0.0.1:9200/_cluster/health` returned http_code=200. Bind confinement is enforced by the binary: `xerj --help` --bind says \"Default 127.0.0.1\" and that exposing it \"needs server.allow_insecure_network_bind = true (or XERJ_ALLOW_INSECURE_NETWORK_BIND=true), because every request — API key included — would cross the network in cleartext.\"",
+  "mechanism": "The binary refuses a non-loopback bind under --insecure unless an explicit opt-in env/config is set (`xerj --help`, --bind block). That gate is the enforcement; the sentence is its human restatement."
+ },
+ {
+  "id": "3-4",
+  "section": "3",
+  "lines": "L341-L342",
+  "quote": "binary directly — it calls `C:\\Users\\20484\\.xerj\\xerj-watchdog.ps1`, which is the single",
+  "class": "delete-dup",
+  "evidence": "`cat .../Startup/xerj-node.cmd` shows it contains only `start \"\" /b wscript.exe //nologo \"C:\\Users\\20484\\.xerj\\xerj-watchdog-hidden.vbs\"` + `exit /b 0`, and its own comments already say \"Single source of truth: xerj-watchdog.ps1\" and \"no longer starts the binary directly\".",
+  "mechanism": "The Startup .cmd's own comment block states both facts verbatim; reading the 8-line file supersedes the prose."
+ },
+ {
+  "id": "3-5",
+  "section": "3",
+  "lines": "L342-L343",
+  "quote": "which is the single\n  copy of the logic (health probe → stale-lock handling → zombie kill → start → wait for",
+  "class": "delete-dup",
+  "evidence": "xerj-watchdog.ps1 header comment: \"Entry points (both run THIS file, so there is one copy of the logic)\". Functions in call order: Test-NodeUp (health probe), Test-LockHeld, stale-lock Remove-Item (L113-116), Stop-Process sweep (L107-111), Start-Process (L119), 30x health wait (L121-130).",
+  "mechanism": "The script's own header comment says it verbatim; the function order is readable from the file."
+ },
+ {
+  "id": "3-6",
+  "section": "3",
+  "lines": "L344-L345",
+  "quote": "(single-instance: `MultipleInstances = IgnoreNew`) so a node that dies mid-session",
+  "class": "enforce",
+  "evidence": "`schtasks /query /tn \"XERJ Node Watchdog\" /xml` returned `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`, `<Interval>PT1M</Interval>`, `<Command>wscript.exe</Command>`, `<Arguments>//nologo \"...\\xerj-watchdog-hidden.vbs\"</Arguments>`, `<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>`. State Enabled, Last Result 0, Next Run 2026/12/19 19:55:06.",
+  "mechanism": "Windows Task Scheduler enforces both the 1-minute cadence and IgnoreNew at runtime; `schtasks /query /xml` emits the policy on demand."
+ },
+ {
+  "id": "3-7",
+  "section": "3",
+  "lines": "L346",
+  "quote": "Both exits are silent when the node is healthy; the log is",
+  "class": "enforce",
+  "evidence": "xerj-watchdog.ps1 L73-86: when `Test-NodeUp` is true the script calls `Log` only if `$strays.Count -gt 0`, then unconditionally `exit 0` — no heartbeat line. Header L8: \"Idempotent: exits silently when the node answers /_cluster/health.\" Consistent with watchdog.log: all 111 lines are start/kill/lock events, zero per-minute entries.",
+  "mechanism": "Unconditional code path: healthy + no strays means zero Add-Content calls. Self-demonstrating — a healthy minute leaves no trace."
+ },
+ {
+  "id": "3-8",
+  "section": "3",
+  "lines": "L347",
+  "quote": "`C:\\Users\\20484\\.xerj\\watchdog.log` (bounded, ~1500 lines). Both entry points launch",
+  "class": "keep-minimal",
+  "evidence": "Path exists but is 6094 bytes / 111 lines — not ~1500. The bound mechanism is in Log(): `if ((Get-Item $Log).Length -gt 200KB) { $tail = Get-Content -Path $Log -Tail 1500; Set-Content ... }`. So 1500 is the TRIM TAIL, and the real bound is 200 KB.",
+  "mechanism": "Rewrite: \"log at `C:\\Users\\20484\\.xerj\\watchdog.log`; trims to the last 1500 lines once it passes 200 KB.\" Resolve the size/trim conflation."
+ },
+ {
+  "id": "3-9",
+  "section": "3",
+  "lines": "L348-L349",
+  "quote": "through `C:\\Users\\20484\\.xerj\\xerj-watchdog-hidden.vbs` (`wscript.exe //nologo` with",
+  "class": "delete-dup",
+  "evidence": "`cat xerj-watchdog-hidden.vbs` (10 lines) contains `sh.Run \"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"\"...xerj-watchdog.ps1\"\"\", 0, False`, and its comment says \"Both entry points (Startup .cmd and the per-minute task) go through this file\". Startup cmd and task XML both name the .vbs with `//nologo`.",
+  "mechanism": "The .vbs body and the two launchers emit all of it; the file is 10 lines long."
+ },
+ {
+  "id": "3-10",
+  "section": "3",
+  "lines": "L349-L351",
+  "quote": "`Run(..., 0, ...)`): a task whose action is `powershell.exe` gets a console, which made",
+  "class": "keep-minimal",
+  "evidence": "Timestamp corroborated: .xerj directory mtime is `Nov 20 03:17`, and watchdog.log's first entry is 2026-11-20 03:08:07. The console-flash MECHANISM is unverified — I did not re-point the task at powershell.exe to observe a window.",
+  "mechanism": "Rewrite: \"Keep task → vbs → ps1; a task whose action is powershell.exe flashes a console window on every run.\" Drop the incident narrative."
+ },
+ {
+  "id": "3-11",
+  "section": "3",
+  "lines": "L352",
+  "quote": "**`xerj mcp` is a client, not a node**: every MCP connection spawns `xerj.exe mcp`, a",
+  "class": "enforce",
+  "evidence": "`xerj mcp --help` states: \"Speaks MCP over stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout) and proxies 23 tools ... to a XERJ node that is ALREADY RUNNING. This command does not start a node; start one first with `xerj --insecure --data-dir ~/xerj-data`.\"",
+  "mechanism": "`xerj mcp --help` emits this verbatim; stdio-only transport means no listener, which netstat corroborates (only PID 28536 holds 8080/8081/9200)."
+ },
+ {
+  "id": "3-12",
+  "section": "3",
+  "lines": "L353",
+  "quote": "stdio proxy that listens on nothing. Kill it and that client's xerj tools die (it",
+  "class": "keep-minimal",
+  "evidence": "Partly unverified: I did not kill the live MCP proxy to watch the respawn. Confirmed: the proxy is a distinct process from the node (`xerj mcp --help` — \"does not start a node\"; node cmdline has no `mcp` subcommand), and the MCP client config spawns it per connection.",
+  "mechanism": "Rewrite: \"It is spawned per client connection, so killing it drops only that client's xerj tools until it respawns.\""
+ },
+ {
+  "id": "3-13",
+  "section": "3",
+  "lines": "L354-L355",
+  "quote": "process name** — a name-based sweep killed the live proxy once a minute until 2026-11-20",
+  "class": "enforce",
+  "evidence": "Enforced in code: xerj-watchdog.ps1 Get-NodeProcs() returns `Get-CimInstance Win32_Process -Filter \"Name='xerj.exe'\" | Where-Object { $_.CommandLine -match '--data-dir' }`, with the comment \"Filtering on the process NAME instead was a real bug (2026-11-20 03:12): the sweep killed the live proxy every minute.\"",
+  "mechanism": "Get-NodeProcs selects on `CommandLine -match '--data-dir'`; no name-only sweep exists anywhere in the script."
+ },
+ {
+  "id": "3-14",
+  "section": "3",
+  "lines": "L356",
+  "quote": "The health probe inside the watchdog is likewise retried (3×, 2 s apart): one",
+  "class": "enforce",
+  "evidence": "Test-NodeUp in xerj-watchdog.ps1: `for ($i = 0; $i -lt 3; $i++) { $r = & curl.exe -s -m 3 --noproxy '*' $Health; if ($LASTEXITCODE -eq 0 -and ...) { return $true }; if ($i -lt 2) { Start-Sleep -Seconds 2 } }` — exactly 3 attempts, 2 s gaps.",
+  "mechanism": "The bounds are literal in the script source (3 iterations, Start-Sleep 2 between)."
+ },
+ {
+  "id": "3-15",
+  "section": "3",
+  "lines": "L358",
+  "quote": "- **Probe `/_cluster/health`, never `/`** — the root path drops the connection (curl",
+  "class": "enforce",
+  "evidence": "Rule is applied in code: `$Health = 'http://127.0.0.1:9200/_cluster/health'`, and Test-NodeUp comments it verbatim. BUT the stated premise is now FALSE on this build: `curl -o /dev/null -w %{http_code} http://127.0.0.1:9200/` returned 200 on three consecutive runs, and the root body returned valid cluster JSON (version 8.13.0).",
+  "mechanism": "Already enforced by `$Health`. The \"curl reports 000\" parenthetical is stale — verified 200 x3 on xerj 8.13.0; delete that clause and keep the rule."
+ },
+ {
+  "id": "3-16",
+  "section": "3",
+  "lines": "L360-L361",
+  "quote": "- **Liveness invariant**: a live node holds `node.lock` *exclusively*, so the file cannot\n  even be read while it runs;",
+  "class": "enforce",
+  "evidence": "Reproduced live: `open(r'C:\\Users\\20484\\xerj-data\\node.lock')` under D:/python.exe raised `PermissionError [Errno 13] Permission denied` while the node runs (file size 11 bytes), while the sibling node.lock.pid read fine -> '28536\\n'. Test-LockHeld() implements it by opening with `[System.IO.FileShare]::None` and returning $true on the sharing-violation catch.",
+  "mechanism": "OS-level exclusive locking by the node plus Test-LockHeld(); demonstrable with one open() call."
+ },
+ {
+  "id": "3-17",
+  "section": "3",
+  "lines": "L362-L363",
+  "quote": "node can sit forever waiting on it (CPU ≈ 0, no listener — indistinguishable from dead).",
+  "class": "keep-minimal",
+  "evidence": "Lock semantics verified (see 3-16) and the wedged case is encoded: `if ($held) { Log \"data dir held for ${ageSec}s and 9200 is silent - killing the wedged node process(es)\" ... }` gated by `$BootGraceSec = 150`. I did NOT reproduce the forever-wait (would require killing the live node).",
+  "mechanism": "Rewrite: \"A fresh node can wedge silently on a stale lock (no CPU, no listener) — hence the watchdog's 150 s boot grace and wedged-kill branch.\""
+ },
+ {
+  "id": "3-18",
+  "section": "3",
+  "lines": "L363-L364",
+  "quote": "Measured 2026-11-20. So: `Stop-Process -Force` on a node ⇒ delete\n  `C:\\Users\\20484\\xerj-data\\node.lock` (+ `.pid`) before starting a replacement",
+  "class": "enforce",
+  "evidence": "xerj-watchdog.ps1 L113-116: `if (Test-Path $LockPath) { Log 'clearing stale node.lock (owner is gone)'; Remove-Item $LockPath, $PidPath -Force }`, preceded by the zombie `Stop-Process` sweep at L107-111. watchdog.log confirms the path executed: \"2026-12-17 06:53:01 clearing stale node.lock (owner is gone)\".",
+  "mechanism": "The watchdog already performs the exact sequence (Stop-Process, then Remove-Item node.lock + node.lock.pid), so \"or just run the watchdog\" is literally true."
+ },
+ {
+  "id": "3-19",
+  "section": "3",
+  "lines": "L366-L367",
+  "quote": "`C:\\Users\\20484\\Documents\\Default Project\\plugins\\context-mode-mcp`, launching",
+  "class": "delete-dup",
+  "evidence": "`plugins/context-mode-mcp/package.json` declares `\"name\": \"@local/context-mode-mcp\"` and `\"dsh\": { \"bundle\": { \"patch\": \"./cordis.patch.yml\" } }`; the directory holds cordis.patch.yml, docs/, locale/, package.json.",
+  "mechanism": "package.json's name and dsh.bundle fields are the machine-readable source; the prose is a copy of the manifest."
+ },
+ {
+  "id": "3-20",
+  "section": "3",
+  "lines": "L368",
+  "quote": "`node C:\\Users\\20484\\AppData\\Roaming\\npm\\node_modules\\context-mode\\cli.mjs server --agent codex`.",
+  "class": "delete-dup",
+  "evidence": "`plugins/context-mode-mcp/cordis.patch.yml` contains command `C:\\Program Files\\nodejs\\node.exe` with args `cli.mjs`, `server`, `--agent`, `codex`. cli.mjs exists (490255 bytes, mtime Dec 17 23:42). The doc's bare `node` omits the real interpreter path and the file's `--agent codex` requirement is also stated by the tool descriptions.",
+  "mechanism": "Emitted by cordis.patch.yml (command + args array) — the config actually applied — which is also MORE accurate than the doc's bare `node`."
+ },
+ {
+  "id": "3-21",
+  "section": "3",
+  "lines": "L369",
+  "quote": "Per-project index DB lives in `~/.context-mode`.",
+  "class": "delete-dup",
+  "evidence": "Verified on disk: `~/.context-mode/projects/4e84af6e4a6e3c66/context.db` = 391733248 bytes, mtime 2026-12-19 19:56, with -shm/-wal. `ctx_doctor` reports the DB path itself; ctx_search's description also names the project-scoped store.",
+  "mechanism": "ctx_doctor prints the DB path and the plugin creates it; the doc's coarser `~/.context-mode` understates the real `projects/<id>/context.db`."
+ },
+ {
+  "id": "3B-2",
+  "section": "3B",
+  "lines": "L373-L375",
+  "quote": "| 管什么 | **已进上下文的历史**（事后折叠，可逆） | **还没产生的输出**（事前在子进程算完只回一行） |",
+  "class": "keep-minimal",
+  "evidence": "bili half: the compress tool description says it replaces consumed ranges with self-contained summaries, restorable via decompress. ctx half: ctx_execute's description says only what the code prints comes back. The CONTRAST between the two layers is stated only here and in the report (lines 11-12).",
+  "mechanism": "Keep as-is — one line, and no tool description contrasts the two layers."
+ },
+ {
+  "id": "3B-3",
+  "section": "3B",
+  "lines": "L376",
+  "quote": "| 工具 | `compress` / `decompress` / `search_context` / `acp_status` | `ctx_execute` / `ctx_batch` / `ctx_search` / `ctx_resume` |",
+  "class": "delete-dup",
+  "evidence": "All eight tools are in this session's tool table with their own descriptions. The bili list matches exactly 4 of 4. The ctx list names 4 of the 9 context-mode tools that exist (ctx_index, ctx_stats, ctx_doctor, ctx_upgrade, ctx_purge omitted) — the report at line 12 lists all 9.",
+  "mechanism": "Tool schemas emit every name; a hand-maintained subset drifts (the referenced report already lists 9 while this table lists 4)."
+ },
+ {
+  "id": "3B-4",
+  "section": "3B",
+  "lines": "L377",
+  "quote": "| 代价 | fold 让折叠点之后的前缀缓存失效，当轮一次性重付 | 原始输出不进上下文；但**执行路径不在 DSH 权限预设内**（§4） |",
+  "class": "keep-minimal",
+  "evidence": "bili half not emitted anywhere else: report lines 17-18 quote `dist/chunks/bili-GMQIBOHH.js:263` \"Every compress call invalidates the upstream prefix cache from the fold point on, so every later turn re-pays the history after that point\" — a dist string, not a tool description. ctx half duplicates §4: AGENTS.md:398 and :445-448 say the same.",
+  "mechanism": "Rewrite the ctx half as a pointer (\"ctx path bypasses DSH policy — see §4\") and keep the bili cache-invalidation clause, which exists only in dist."
+ },
+ {
+  "id": "3B-5",
+  "section": "3B",
+  "lines": "L381",
+  "quote": "1. **先判膨胀在哪一层**：历史已堆很多 → bili；马上要跑一条吐 500 行的命令 → 先砍量，必要时 `ctx_execute`。",
+  "class": "keep-minimal",
+  "evidence": "A routing judgement with no checkable predicate — nothing inspects whether bloat is historical or prospective. Report line 47 carries the same rule plus a qualifier this line drops: \"例行 nudge 只是建议，只有 95% 的紧急 nudge 才必须折\".",
+  "mechanism": "Rewrite: \"History already large → fold with bili; about to run a 500-line command → cut volume first, then ctx_execute.\""
+ },
+ {
+  "id": "3B-6",
+  "section": "3B",
+  "lines": "L382",
+  "quote": "2. **mid-task 不要自行折叠**：当前子任务在读的段落要保持可见；只有「已被消费」之后才折。",
+  "class": "keep-minimal",
+  "evidence": "Subjective timing judgement; nothing can detect that a paragraph is still being read. Report line 48 states the same rule.",
+  "mechanism": "Rewrite: \"Never fold mid-task; fold a range only once the current subtask is done reading it.\""
+ },
+ {
+  "id": "3B-7",
+  "section": "3B",
+  "lines": "L383",
+  "quote": "判据是 `acp_cache` 的 `n*`（回本轮数），不是「折了没有」—— `n*` 超过剩余轮数就是折亏了。",
+  "class": "keep-minimal",
+  "evidence": "acp_cache's description names the concept (\"per-fold economics (breakeven turns vs measured cadence)\"). Calling it FAILED live: `acp_cache(detail=summary)` returned 404 \"unknown plugin conversation (no model request has arrived with this conversation id yet ...)\" (same for acp_status), so the current value and the exact `n*` field label are UNVERIFIED.",
+  "mechanism": "Rewrite: \"Judge with acp_cache's breakeven-turns figure: folding loses money when it exceeds the turns remaining.\" Keep the pointer; drop the unverified `n*` glyph."
+ },
+ {
+  "id": "3B-8",
+  "section": "3B",
+  "lines": "L384",
+  "quote": "3. **破坏性 / 要写文件 / 要审批 / workspace 之外** → `ops_bash` 或 `pwsh`，**永不 `ctx_execute`**。",
+  "class": "delete-dup",
+  "evidence": "Stated twice more in the same file: AGENTS.md:398 \"铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**\" and AGENTS.md:445-448 \"Security boundary — 本节存在的理由. `ctx_execute` 自带子进程，**不在** DSH 权限预设与文件 sandbox 之内\".",
+  "mechanism": "§4 states this rule twice (L398 铁律 and L445 Security boundary); this is a third copy. Keep one, in §4."
+ },
+ {
+  "id": "3B-9",
+  "section": "3B",
+  "lines": "L385",
+  "quote": "4. 同一份内容别两边重复付：`ctx_execute` 省「新内容」，`compress` 省「历史」，两笔账。",
+  "class": "keep-minimal",
+  "evidence": "An accounting mental model, not checkable. Report lines 50-53 carry the longer version, which adds a correction this line drops: \"不必二选一：先把输出砍小、之后再把这些轮折进摘要\" — the two are complementary, which the compressed line can be misread as denying.",
+  "mechanism": "Rewrite: \"They save different accounts — ctx_execute the not-yet-produced output, compress the already-in-context history; not either/or.\""
+ }
 ]

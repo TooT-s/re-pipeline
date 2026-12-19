@@ -840,36 +840,6 @@
   "source_file": "agents0-classification.json"
  },
  {
-  "id": "head-0",
-  "section": "0.5",
-  "lines": "",
-  "quote": "### 0.5 样本库现状（详情见 [reports/sample-library-state.md](reports/sample-library-state.md)）",
-  "class": "keep-minimal",
-  "mechanism": "0.5 样本库现状（详情见 [reports/sample-library-state.md](reports/sample-library-state.md)）",
-  "evidence": "R68: 标题的唯一实质内容是指向证据文档的链接；标题此前未被分类，导致指针在精简版里静默消失。没有 emitter 会输出它。",
-  "source_file": "class-1.json"
- },
- {
-  "id": "head-1",
-  "section": "0.5",
-  "lines": "",
-  "quote": "### 0.6 格式家族碰撞（详情见 [reports/format-family-collision.md](reports/format-family-collision.md)）",
-  "class": "keep-minimal",
-  "mechanism": "0.6 格式家族碰撞（详情见 [reports/format-family-collision.md](reports/format-family-collision.md)）",
-  "evidence": "R68: 标题的唯一实质内容是指向证据文档的链接；标题此前未被分类，导致指针在精简版里静默消失。没有 emitter 会输出它。",
-  "source_file": "class-1.json"
- },
- {
-  "id": "head-2",
-  "section": "0.5",
-  "lines": "",
-  "quote": "### 0.7 门禁：按需跑，不要每次全量（详见 [reports/gate-ledger-defects.md](reports/gate-ledger-defects.md)）",
-  "class": "keep-minimal",
-  "mechanism": "0.7 门禁：按需跑，不要每次全量（详见 [reports/gate-ledger-defects.md](reports/gate-ledger-defects.md)）",
-  "evidence": "R68: 标题的唯一实质内容是指向证据文档的链接；标题此前未被分类，导致指针在精简版里静默消失。没有 emitter 会输出它。",
-  "source_file": "class-1.json"
- },
- {
   "id": "0.6-1",
   "section": "0.6",
   "lines": "L140-L141",
@@ -2302,16 +2272,6 @@
   "class": "delete-dup",
   "evidence": "`cat xerj-watchdog-hidden.vbs` (10 lines) contains `sh.Run \"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"\"...xerj-watchdog.ps1\"\"\", 0, False`, and its comment says \"Both entry points (Startup .cmd and the per-minute task) go through this file\". Startup cmd and task XML both name the .vbs with `//nologo`.",
   "mechanism": "The .vbs body and the two launchers emit all of it; the file is 10 lines long.",
-  "source_file": "class-2.json"
- },
- {
-  "id": "3B-1",
-  "section": "3B",
-  "lines": "L371",
-  "quote": "## 3B. 两层上下文工具（详见 [reports/context-tool-layers.md](reports/context-tool-layers.md)）",
-  "class": "keep-minimal",
-  "evidence": "`reports/context-tool-layers.md` exists (7025 bytes, 67 lines, mtime Dec 19 18:13); its lines 1-2 say the section was moved OUT of AGENTS.md on 2026-12-14 because AGENTS.md is injected every turn (65244-byte cap), and the report keeps the original verbatim.",
-  "mechanism": "Rewrite: \"Two context layers; full version in [context-tool-layers.md](reports/context-tool-layers.md).\" The pointer is the entire value.",
   "source_file": "class-2.json"
  },
  {
