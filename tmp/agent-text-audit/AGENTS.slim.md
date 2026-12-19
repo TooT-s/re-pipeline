@@ -56,11 +56,11 @@
 - 每次全量 = 3.3 小时换不来更多信息。
 | 项1 | 项2 | 项3 |
 |---|---|---|
-| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 42 条 | **约 2 分钟** |
+| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 43 条 | **约 2 分钟** |
 | `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
 | `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |
-| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 23 条 | 约 45 分钟 |
-| `D:/python.exe tmp/run_all_gates.py --full` | 全量 79 条 | **约 199 分钟** |
+| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 23 条 | 约 26 分钟 |
+| `D:/python.exe tmp/run_all_gates.py --full` | 全量 80 条 | **约 199 分钟** |
 
 ## 1. Code & documentation search: route it, never dump it
 

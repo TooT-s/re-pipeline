@@ -144,16 +144,17 @@ python ops/samples-batch.py verify                 # 重算全部 sha256，抓�
 
 ### 0.7 门禁：按需跑，不要每次全量（详见 [reports/gate-ledger-defects.md](reports/gate-ledger-defects.md)）
 
-**成本是硬事实**：68 条全量实测 **11912 秒（199 分钟）**，前 15 条占 89.1%，
-而 32 条 fast 档（<=20s）合计只占 1.1%。每次全量 = 3.3 小时换不来更多信息。
+**成本是硬事实**：79 条全量实测约 **199 分钟**，前 15 条占 89.1%，
+而 42 条 fast 档（<=20s）合计只占约 1.1%（130 秒）。每次全量 = 3.3 小时换不来更多信息。
+**这些数字由 `tmp/gate_count_claims.py` 看守 —— 手改散文里的计数会被判红**（台账才是真值）。
 
 | 命令 | 跑什么 | 耗时 |
 |---|---|---|
-| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |
+| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 42 条 | **约 2 分钟** |
 | `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
 | `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |
-| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 22 条 | 约 45 分钟 |
-| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |
+| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 23 条 | 约 26 分钟 |
+| `D:/python.exe tmp/run_all_gates.py --full` | 全量 79 条 | **约 199 分钟** |
 
 **每次提交后必须跑默认（2 分钟）**；改到哪些 `ops/*.py` 就 `--changed` 补中/慢档；
 发版或动 runner/manifest 才 `--full`。**未执行的不是绿** —— runner 会明写

@@ -174,3 +174,5 @@ corpus/**/*.part
 !/tmp/agent-text-audit/skill_fix_dryrun.py
 !/tmp/agent-text-audit/AGENTS.slim.md
 !/tmp/agent-text-audit/AGENTS.full.bak
+!/tmp/agent-text-audit/swap_agents.py
+!/tmp/agent-text-audit/AGENTS.full.bak

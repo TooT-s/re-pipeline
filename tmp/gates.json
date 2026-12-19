@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 42,
+  "fast": 43,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 79,
+ "count": 80,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -613,6 +613,15 @@
    "desc": "gate_slim_artifact.py — a condensed document must not carry the analyst's notes.",
    "tier": "fast"
   },
+  "slim_content": {
+   "cost": 0.2,
+   "deps": [
+    "AGENTS.md",
+    "tmp/agent-text-audit/AGENTS.slim.md"
+   ],
+   "desc": "gate_slim_content.py — a condensed doc must still be READABLE, not merely well-shaped.",
+   "tier": "fast"
+  },
   "sturb_corpus_verdict": {
    "cost": 41.5,
    "deps": [
@@ -762,5 +771,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11938.2
+ "total_cost": 11938.4
 }
