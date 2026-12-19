@@ -186,3 +186,4 @@ corpus/**/*.part
 # 父目录被 * 排除时，必须先放行目录本身，negation 才会对里面的文件生效。
 !/tmp/agent-text-audit/tasks/
 !/tmp/agent-text-audit/tasks/*
+!/tmp/agent-text-audit/clear_stale_scores.py
