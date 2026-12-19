@@ -1,0 +1,33 @@
+decode_selfcheck           rc=0           0.3s  GREEN     [PASS] M3 对照：不变异时六段全绿                                     rc=0
+de4dot_selfcheck           rc=0          14.7s  GREEN     PASS  三个变异全部符合预期
+note_run_selfcheck         rc=0         131.2s  GREEN     自检通过：四段判据都能抓到对应的回退
+proc_tree_selfcheck        rc=0          99.9s  GREEN     自检通过：gate 的判据能抓到缺陷，且对照变异不产生噪声
+re_discover_selfcheck      rc=0           0.5s  GREEN     PASS  三个变异全部符合预期
+sturb_verdict_selfcheck    rc=0          24.8s  GREEN     判据自检：3 个变异，抓到 3 个 -> PASS
+yara_selfcheck             rc=0          43.0s  GREEN     PASS  三个变异全部符合预期
+caps_contract              rc=0         185.1s  GREEN     [PASS] C4 cli-ghidra/insns     截断可表达                              caps={'returned': None, 'total': None, 'trun
+backend_collision          rc=0          36.5s  GREEN     PASS 11   FAIL 0   SKIP 0
+apk_collision              rc=0          29.5s  GREEN     PASS 11   FAIL 0   SKIP 0
+decode_parity              rc=0           0.1s  GREEN     [PASS] E 阴性对照：旧实现必须与 recli 不一致（证明 A 在测东西）                 不一致案例 3/7 -> ['UTF-8 + 1 个坏字节', 'UTF-8 + 2 个坏字节', '长
+magic_kind                 rc=0           0.2s  GREEN     === gate_magic_kind: PASS 28  FAIL 0  SKIP 3 ===
+reloc_stats                rc=0           0.5s  GREEN     GATE 1 = PASS
+diff_sig                   rc=0           0.0s  GREEN     GATE 2 = PASS  (48 个函数签名)
+aggregator_bytes           rc=0           6.0s  GREEN     gate 汇总: PASS 21  FAIL 0  SKIP 0
+callees_caps               rc=0          24.7s  GREEN     PASS 3  FAIL 0
+caps_nonpaged              rc=0         158.3s  GREEN     20 passed, 0 failed, 0 skipped
+caps_rest                  rc=0          18.7s  GREEN     11/11 passed, 0 failed
+caps_xref_family           rc=0         179.3s  GREEN     13/13 passed, 0 failed
+filter_total               rc=0         104.6s  GREEN     PASS 13   FAIL 0
+funcs_coverage             rc=0           2.8s  GREEN     PASS 12   FAIL 0   (SKIP 见上方 [SKIP] 行，不计入 FAIL)
+funcs_pdata_audit          rc=0         267.1s  GREEN     PASS 16   FAIL 0
+limit_effective            rc=0         768.7s  GREEN     35 passed, 0 failed, 1 skipped
+mlil_truth                 rc=0          91.2s  GREEN     10 passed, 0 failed, 0 skipped
+xrefs_limit                rc=0         514.7s  GREEN     10 passed, 0 failed, 0 skipped
+timeout_evidence           rc=0           8.1s  GREEN     9/9 passed, 0 failed
+sweep_json                 rc=0          11.7s  GREEN     GATE 3 = PASS
+capa_rules_shape           rc=0           0.1s  GREEN     PASS  (1 skipped)
+capa_selfcheck             rc=0           0.4s  GREEN     PASS  三个变异全部符合预期（M1/M2 被抓，M3 保持绿）
+yara_rules                 rc=0          20.3s  GREEN     PASS  (0 skipped)
+de4dot_argv                rc=0           6.5s  GREEN     PASS  (0 skipped)
+taplmatch                  rc=0           4.1s  GREEN     PASS 10   FAIL 0
+bn_readside_limit          rc=0         395.6s  GREEN     35 passed, 0 failed
