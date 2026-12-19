@@ -151,7 +151,10 @@ def main():
               sorted(os.path.basename(x) for x in abandoned_only)[:3]))
 
     print("\n=== P6. _abandoned 豁免的边界：加了判定就必须变红 ===")
-    mut = os.path.join(ROOT, "ops", "_abandoned", "_mutant_verdict.py")
+    # R132: unique per process — a fixed filename lets a concurrent scan/cleanup steal it.
+    import uuid as _uuid
+    _tag = _uuid.uuid4().hex[:8]
+    mut = os.path.join(ROOT, "ops", "_abandoned", "_mutant_verdict_%s.py" % _tag)
     io.open(mut, "w", encoding="utf-8", newline="\n").write(
         "def reason_of(rc, tail):\n"
         "    low = (tail or '').lower()\n"
@@ -175,7 +178,7 @@ def main():
                 per6.setdefault(cur6, 0)
             elif "DECIDE" in ln or "CROSS" in ln:
                 per6[cur6] = per6.get(cur6, 0) + 1
-        hit_mut = any("_mutant_verdict" in f and n for f, n in per6.items())
+        hit_mut = any(("_mutant_verdict_%s" % _tag) in f and n for f, n in per6.items())
         check("P6 _abandoned 里带断言的缺陷仍被报出", hit_mut,
               "路径豁免换成「不产生判定」后，这个变体不再被放过")
     finally:
