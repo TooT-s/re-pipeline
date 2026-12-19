@@ -161,3 +161,5 @@ corpus/**/*.part
 /tmp/agent-text-audit/hidden/*
 !/tmp/agent-text-audit/hidden/gate_retry_budget.mjs
 !/tmp/agent-text-audit/hidden/retry-budget-defect.js
+!/tmp/agent-text-audit/classify_skills.py
+!/tmp/agent-text-audit/skills-classification.json
