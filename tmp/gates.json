@@ -184,7 +184,8 @@
   "claim_discipline": {
    "cost": 0.1,
    "deps": [
-    "tmp/agent-text-audit/classification.json"
+    "tmp/agent-text-audit/classification.json",
+    "tmp/agent-text-audit/skills-classification.json"
    ],
    "desc": "gate_claim_discipline.py — a claim of enforcement must name the thing that enforces it.",
    "tier": "fast"

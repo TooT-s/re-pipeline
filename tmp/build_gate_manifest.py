@@ -88,7 +88,8 @@ MANUAL_DEPS = {
     # 守 AGENTS.md §0.4/§0.7 的三条工作流规则；改到 runner 或台账时它必须重跑。
     "workflow_discipline": ["tmp/run_all_gates.py", "tmp/gates.json"],
     "corpus_integrity": ["corpus/manifest.json", "ops/samples-batch.py"],
-    "claim_discipline": ["tmp/agent-text-audit/classification.json"],
+    "claim_discipline": ["tmp/agent-text-audit/classification.json",
+                         "tmp/agent-text-audit/skills-classification.json"],
     "doc_references": ["AGENTS.md"],
     # R52: reads ~/.dsh/skills 与 ~/.agents/skills —— 用户目录，不在仓库里。
     # 用 AGENTS.md 作为「叙述性依赖」：AGENTS.md 若改变了技能策略，这条判据就该重跑。

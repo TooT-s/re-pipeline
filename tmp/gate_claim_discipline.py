@@ -53,23 +53,37 @@ SELF_ADMITTING = re.compile(
 
 
 def main():
-    path = DEFAULT_LEDGER
+    # R54: this gate read ONE ledger (AGENTS.md's). The skills ledger was added later and would
+    # have escaped the same discipline entirely — a gate whose scope silently stops at the file
+    # it was born with is how half the workspace stays unchecked.
     if "--file" in sys.argv:
-        path = sys.argv[sys.argv.index("--file") + 1]
-    if not os.path.exists(path):
-        print(f"  SKIP  台账不存在: {path}")
+        paths = [sys.argv[sys.argv.index("--file") + 1]]
+    else:
+        paths = [DEFAULT_LEDGER,
+                 os.path.join(ROOT, "tmp", "agent-text-audit", "skills-classification.json")]
+        paths = [p for p in paths if os.path.exists(p)]
+
+    rows = []
+    for path in paths:
+        if not os.path.exists(path):
+            print(f"  SKIP  台账不存在: {path}")
+            continue
+        try:
+            d = json.load(io.open(path, encoding="utf-8"))
+        except Exception as e:
+            print(f"  FAIL  台账不可解析 {path}: {e}")
+            print("GATE FAIL  pass=0 fail=1 skip=0")
+            return 1
+        if not isinstance(d, list):
+            print(f"  FAIL  台账不是数组: {path}")
+            print("GATE FAIL  pass=0 fail=1 skip=0")
+            return 1
+        print(f"  读入 {len(d)} 条 <- {os.path.basename(path)}")
+        rows += d
+    if not rows:
+        print("  SKIP  没有任何台账")
         print("GATE UNKNOWN  pass=0 fail=0 skip=1")
         return 2
-    try:
-        rows = json.load(io.open(path, encoding="utf-8"))
-    except Exception as e:
-        print(f"  FAIL  台账不可解析: {e}")
-        print("GATE FAIL  pass=0 fail=1 skip=0")
-        return 1
-    if not isinstance(rows, list):
-        print("  FAIL  台账不是数组")
-        print("GATE FAIL  pass=0 fail=1 skip=0")
-        return 1
 
     pass_n = fail_n = 0
     bad = []
