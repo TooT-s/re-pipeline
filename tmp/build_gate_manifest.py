@@ -37,6 +37,7 @@ MANUAL_COST = {
     "claim_discipline": 0.1,   # 2026-12-19 实测 100ms（纯读台账）
     "doc_references": 0.2,     # 2026-12-19 实测 200ms（读 AGENTS.md + stat 路径）
     "skill_description": 0.6,  # 2026-12-19 实测 600ms（解析 290 个 SKILL.md 的 frontmatter）
+    "report_retraction": 0.1,  # 2026-12-19 实测 100ms（扫 40 份报告的前 1-2KB 与标题）
     "gh_mcp": 2.26,            # 2026-12-14 实测 2258ms
     "bili_objective_ttl": 0.2, # 2026-12-15 实测 160-200ms（3 轮 0.16/0.16/0.16 + runner 0.2）
     # 2026-12-16 实测（本机，node 直跑 + runner 的 python 转发开销可忽略）：
@@ -94,6 +95,46 @@ MANUAL_DEPS = {
     # R52: reads ~/.dsh/skills 与 ~/.agents/skills —— 用户目录，不在仓库里。
     # 用 AGENTS.md 作为「叙述性依赖」：AGENTS.md 若改变了技能策略，这条判据就该重跑。
     "skill_description": ["AGENTS.md"],
+    "report_retraction": ["reports/AGGREGATOR-PHILOSOPHY-AUDIT.md",
+                         "reports/agent-text-ablation-scorecard.md",
+                         "reports/agent-text-scope-and-coverage.md",
+                         "reports/android-test-apps-research.md",
+                         "reports/context-tool-layers.md",
+                         "reports/coverage-denominator-refutation.md",
+                         "reports/crypto-obfuscation-findings.md",
+                         "reports/deobf-cff-positive-control.md",
+                         "reports/dsh-cloud-beacon-isolation.md",
+                         "reports/dsh-compress-reset-rootcause.md",
+                         "reports/dsh-connection-hang-rca.md",
+                         "reports/dsh-crash-2026-12-10-hardware-vs-app.md",
+                         "reports/dsh-crash-koffi-rootcause.md",
+                         "reports/dsh-crash-multisession-rca.md",
+                         "reports/dsh-crash-rca.md",
+                         "reports/dsh-crash-rootcause.md",
+                         "reports/dsh-hang-rca-v2-deep.md",
+                         "reports/dsh-objective-lock-rootcause.md",
+                         "reports/dsh-watch-spin-rootcause.md",
+                         "reports/filter-total-denominator.md",
+                         "reports/format-family-collision.md",
+                         "reports/funcs-phantom-functions.md",
+                         "reports/gate-ledger-defects.md",
+                         "reports/gh-batch-lie-fixes.md",
+                         "reports/gh-network-in-mainland-china.md",
+                         "reports/preset-five-way-benchmark.md",
+                         "reports/preset-ops-ptc-switch.md",
+                         "reports/preset-standard-vs-unified.md",
+                         "reports/preset-unified.md",
+                         "reports/reports-classification.md",
+                         "reports/reverse-orchestration-round3.md",
+                         "reports/rust-anything-evaluation.md",
+                         "reports/saascoreplayer-crypto-sls.md",
+                         "reports/sample-library-state.md",
+                         "reports/sample-stress-findings.md",
+                         "reports/semble-vs-xerj-bench.md",
+                         "reports/semble-vs-xerj-division.md",
+                         "reports/shell-bench.md",
+                         "reports/shell-engine-comparison.md",
+                         "reports/skill-catalog-truncation.md"],
 
     "sturb_equiv": ["ops/sturb_pure.py", "ops/uc_batch_lib.py"],
     "sturb_full_selfcheck": ["ops/uc_batch_lib.py"],

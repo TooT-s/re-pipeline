@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 38,
+  "fast": 39,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 75,
+ "count": 76,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -502,6 +502,53 @@
    "desc": "gate 1：reloc 统计与改动前基线逐项比对。",
    "tier": "fast"
   },
+  "report_retraction": {
+   "cost": 0.1,
+   "deps": [
+    "reports/AGGREGATOR-PHILOSOPHY-AUDIT.md",
+    "reports/agent-text-ablation-scorecard.md",
+    "reports/agent-text-scope-and-coverage.md",
+    "reports/android-test-apps-research.md",
+    "reports/context-tool-layers.md",
+    "reports/coverage-denominator-refutation.md",
+    "reports/crypto-obfuscation-findings.md",
+    "reports/deobf-cff-positive-control.md",
+    "reports/dsh-cloud-beacon-isolation.md",
+    "reports/dsh-compress-reset-rootcause.md",
+    "reports/dsh-connection-hang-rca.md",
+    "reports/dsh-crash-2026-12-10-hardware-vs-app.md",
+    "reports/dsh-crash-koffi-rootcause.md",
+    "reports/dsh-crash-multisession-rca.md",
+    "reports/dsh-crash-rca.md",
+    "reports/dsh-crash-rootcause.md",
+    "reports/dsh-hang-rca-v2-deep.md",
+    "reports/dsh-objective-lock-rootcause.md",
+    "reports/dsh-watch-spin-rootcause.md",
+    "reports/filter-total-denominator.md",
+    "reports/format-family-collision.md",
+    "reports/funcs-phantom-functions.md",
+    "reports/gate-ledger-defects.md",
+    "reports/gh-batch-lie-fixes.md",
+    "reports/gh-network-in-mainland-china.md",
+    "reports/preset-five-way-benchmark.md",
+    "reports/preset-ops-ptc-switch.md",
+    "reports/preset-standard-vs-unified.md",
+    "reports/preset-unified.md",
+    "reports/reports-classification.md",
+    "reports/reverse-orchestration-round3.md",
+    "reports/rust-anything-evaluation.md",
+    "reports/saascoreplayer-crypto-sls.md",
+    "reports/sample-library-state.md",
+    "reports/sample-stress-findings.md",
+    "reports/semble-vs-xerj-bench.md",
+    "reports/semble-vs-xerj-division.md",
+    "reports/shell-bench.md",
+    "reports/shell-engine-comparison.md",
+    "reports/skill-catalog-truncation.md"
+   ],
+   "desc": "gate_report_retraction.py — a retraction must be visible before the body starts.",
+   "tier": "fast"
+  },
   "runner_classify": {
    "cost": 0.11,
    "deps": [
@@ -686,5 +733,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11937.6
+ "total_cost": 11937.7
 }

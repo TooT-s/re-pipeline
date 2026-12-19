@@ -1,5 +1,7 @@
 # rust-anything / fast-anything 评估与本工程优化实录
 
+> **读前须知（2026-12-19 补）：本文中 UC 复用的 223017× / 1241× / 584× 三个加速比全部作废** —— 早期方案缺 autopage hook，遇未映射访问提前退出，没做同样的活。加入 `UC_HOOK_CODE` + unmapped hook 后指令数才对得上，真实收益见 §4。
+
 日期：2026-12-05
 范围：`ops/` 逆向编排层（48 个 py、约 25k 行），样本 `libSmartPlayer.so` / `libflutter.so`（arm64-v8a）
 结论摘要：**单用 fast-anything 的模型（热点函数、纯数据边界），但真正的收益不在 Rust，而在 Python 层四处结构性浪费。7 个隔离分支、7 次 gate、7 次合并，`sweep` 提速 35×，`sweep200` 提速 2.1×。**

@@ -1,5 +1,7 @@
 # DSH 崩溃：日志证据链、发生机制与处置
 
+> **读前须知（2026-12-19 补）：本文 §5.1「把 koffi 从 Host 里赶出去」已被推翻（2026-12-09 19:20），该节原建议作废、仅留档。** 另：§2.3 指出 `dsh-crash-rca.md` 2026-12-06 修订版「没有 Crashpad 目录」的断言**现在不成立**。
+
 调查时间：2026-12-09 18:00–18:30 (UTC+8)
 对象：`DeepSeek Harness` 桌面版 0.2.0.5 / `@deepseek-ai/dsh-desktop` 0.2.2-rc.5 / Electron 44.7.0 / Node 24.21.0
 新增样本：**8 份 DSH 自写 `crash-*-host.log`** + **4 份 Crashpad minidump**（12-08 23:49 之后）
