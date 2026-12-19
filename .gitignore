@@ -169,3 +169,8 @@ corpus/**/*.part
 /tmp/agent-text-audit/skill-patches/*
 !/tmp/agent-text-audit/skill-patches/ALL.patch
 !/tmp/agent-text-audit/skill-patches/descriptions.json
+!/tmp/agent-text-audit/skill_fix_emit.py
+!/tmp/agent-text-audit/skill_fix_dryrun.py
+!/tmp/agent-text-audit/skill_fix_dryrun.py
+!/tmp/agent-text-audit/AGENTS.slim.md
+!/tmp/agent-text-audit/AGENTS.full.bak

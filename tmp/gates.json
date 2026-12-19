@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 40,
+  "fast": 41,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 77,
+ "count": 78,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -594,6 +594,15 @@
    "desc": "gate: skill 来源反查的「内容比对档」——阳性/阴性同场，取不到 != 不像",
    "tier": "medium"
   },
+  "slim_artifact": {
+   "cost": 0.1,
+   "deps": [
+    "AGENTS.md",
+    "tmp/agent-text-audit/AGENTS.slim.md"
+   ],
+   "desc": "gate_slim_artifact.py — a condensed document must not carry the analyst's notes.",
+   "tier": "fast"
+  },
   "sturb_corpus_verdict": {
    "cost": 41.5,
    "deps": [
@@ -743,5 +752,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11938.0
+ "total_cost": 11938.1
 }
