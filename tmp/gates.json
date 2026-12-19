@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 43,
+  "fast": 44,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 80,
+ "count": 81,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -256,6 +256,15 @@
     "ops/recli.py"
    ],
    "desc": "gate_decode.py 的自我审查：判据会不会因为「选错编码」而变红？",
+   "tier": "fast"
+  },
+  "delivery_provenance": {
+   "cost": 0.3,
+   "deps": [
+    "AGENTS.md",
+    "reports/agent-text-ablation-scorecard.md"
+   ],
+   "desc": "gate_delivery_provenance.py — a shipped document must say WHICH verdict it implements.",
    "tier": "fast"
   },
   "dex_legal": {
@@ -771,5 +780,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11938.4
+ "total_cost": 11938.7
 }

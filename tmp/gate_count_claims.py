@@ -28,8 +28,19 @@ import sys
 
 ROOT = r"C:\Users\20484\Documents\Default Project"
 LEDGER = os.path.join(ROOT, "tmp", "gates.json")
-DOCS = [os.path.join(ROOT, "AGENTS.md"),
-        os.path.join(ROOT, "tmp", "agent-text-audit", "AGENTS.slim.md")]
+# R118: only the file in force. The parked draft is a build artifact; once it has been shipped,
+# AGENTS.md is that content and the draft is a stale copy — checking it fails on a file nobody uses.
+DOCS = [os.path.join(ROOT, "AGENTS.md")]
+_DRAFT = os.path.join(ROOT, "tmp", "agent-text-audit", "AGENTS.slim.md")
+if os.path.exists(_DRAFT) and os.path.exists(DOCS[0]):
+    try:
+        _a = io.open(_DRAFT, encoding="utf-8").read()
+        _b = io.open(DOCS[0], encoding="utf-8").read()
+        # still a candidate (not yet shipped) -> check it too
+        if _a.strip() != _b.strip() and len(_a) < len(_b):
+            DOCS.append(_DRAFT)
+    except Exception:
+        pass
 
 # how each count is phrased in the docs. Two orders occur:
 #   "全量 78 条"        (noun first)      "78 条全量实测"  (number first)
