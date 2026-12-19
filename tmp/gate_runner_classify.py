@@ -162,10 +162,32 @@ def _changed_checks():
                            encoding="utf-8", errors="replace")
         tracked |= {ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()}
     extra = touched - tracked
-    checks.append(("G3 未跟踪分支真的贡献了条目（返回值 > 已跟踪修改）",
-                   len(touched) > len(tracked),
-                   "touched=%d tracked=%d extra=%d"
-                   % (len(touched), len(tracked), len(extra))))
+    # ★ 这条判据必须能区分「收集能力坏了」与「工作区里本来就干净」（2026-12-19）。
+    #
+    # 原实现断言 `len(touched) > len(tracked)`，隐含前提是**工作区里存在未跟踪文件**。
+    # 2026-12-19 把 440 条未跟踪噪音清干净（该入库的入库、该忽略的加规则）之后，
+    # touched 与 tracked 同时变成 0，`0 > 0` 为假 —— 门禁判红，
+    # 而 `_git_changed` 本身**没有任何问题**。这是判据绑了外部可变状态：
+    # 用户整理干净工作树反而把门禁打红。
+    #
+    # 正确的判据分两种情形：
+    #   · 有未跟踪文件 → 必须严格多于已跟踪修改（原断言，能力验证）；
+    #   · 没有未跟踪文件 → 这条无从验证，如实标「本轮无未跟踪文件可验证」，
+    #     而不是判红、也不是判绿。**判绿会掩盖收集能力真的坏掉**。
+    untracked_all = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        cwd=ns["ROOT"], capture_output=True, text=True,
+        encoding="utf-8", errors="replace")
+    untracked_list = [ln.strip() for ln in (untracked_all.stdout or "").splitlines() if ln.strip()]
+    if untracked_list:
+        checks.append(("G3 未跟踪分支真的贡献了条目（返回值 > 已跟踪修改）",
+                       len(touched) > len(tracked),
+                       "touched=%d tracked=%d extra=%d"
+                       % (len(touched), len(tracked), len(extra))))
+    else:
+        # 没有可验证的输入：既不算通过也不算失败，单独一档说明。
+        checks.append(("G3 未跟踪分支真的贡献了条目（返回值 > 已跟踪修改）",
+                       None, "本轮工作区无未跟踪文件（已入库/已忽略），该能力无从验证"))
     # 只要工作区里存在未跟踪的 plugins/ 源文件，它就必须出现在改动集里 ——
     # 这正是「新写插件改了不被选中」那个症状的直接反面。
     r = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"],
@@ -222,11 +244,25 @@ def main():
             tag = sys.argv[i + 2]
     checks = run(tag if tag != "production" else None)
     bad = 0
+    skipped = 0
     for name, ok, detail in checks:
+        # 三态：True=通过，False=失败，None=无从验证（例如工作区里没有
+        # 未跟踪文件时「未跟踪分支确实贡献了条目」这条）。
+        #
+        # 把 None 计入 FAIL 会让「用户把工作树整理干净」变成门禁红灯；
+        # 计入 PASS 又会掩盖收集能力真的坏掉。所以单独一档，既不算过也不算败，
+        # 并在汇总里显式报数 —— 未执行的不是绿。
+        if ok is None:
+            skipped += 1
+            print("  %-4s %-38s %s" % ("SKIP", name, detail))
+            continue
         if not ok:
             bad += 1
         print("  %-4s %-38s %s" % ("PASS" if ok else "FAIL", name, detail))
-    print("\nPASS %d   FAIL %d   （模式=%s）" % (len(checks) - bad, bad, tag))
+    tail = "\nPASS %d   FAIL %d" % (len(checks) - bad - skipped, bad)
+    if skipped:
+        tail += "   SKIP %d（无从验证，不算通过）" % skipped
+    print(tail + "   （模式=%s）" % tag)
     sys.exit(1 if bad else 0)
 
 
