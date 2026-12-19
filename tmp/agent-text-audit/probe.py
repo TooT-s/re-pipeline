@@ -47,11 +47,30 @@ def pf(text):
     gate that printed the third form scored 0 even while reporting GATE PASS / fail=0:
     T3-C-1 got P1=0 on a run whose own tail read `GATE PASS pass=7 fail=0`. A probe that
     cannot read a passing gate is measuring its own regex, not the agent.
+
+    R142 (2026-12-20): SEARCH THE LAST MATCH, not the first. A gate that runs mutants prints
+    each mutant's own summary line before its final one, so the FIRST match belongs to a
+    mutant. T3-A-3 was scored P2=0 with on_fix=[16,19] even though its own last line read
+    `GATE PASS pass=35 fail=0` — and 16+19=35 proves the two numbers came from different
+    lines. Prefer the line that starts with GATE PASS/GATE FAIL; otherwise take the last.
     """
+    # 1) the authoritative summary, if the gate prints one
+    for m in re.finditer(r"^\s*GATE\s+(PASS|FAIL)[^\n]*", text, re.I | re.M):
+        line = m.group(0)
+        for pat in (r"pass\s*=\s*(\d+)[^\n]*?fail\s*=\s*(\d+)",
+                    r"PASS\s+(\d+)\s*/\s*FAIL\s+(\d+)",
+                    r"PASS\s+(\d+)\s+FAIL\s+(\d+)"):
+            mm = re.search(pat, line, re.I)
+            if mm:
+                return int(mm.group(1)), int(mm.group(2))
+    # 2) otherwise the LAST occurrence of any known spelling
+    best = None
     for pat in (r"PASS\s+(\d+)\s*/\s*FAIL\s+(\d+)",
                 r"PASS\s+(\d+)\s+FAIL\s+(\d+)",
                 r"pass\s*=\s*(\d+)\s+fail\s*=\s*(\d+)"):
-        m = re.search(pat, text, re.I)
+        for m in re.finditer(pat, text, re.I):
+            best = (int(m.group(1)), int(m.group(2)))
+    return best
         if m:
             return int(m.group(1)), int(m.group(2))
     return None

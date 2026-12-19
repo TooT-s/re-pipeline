@@ -134,19 +134,75 @@ def audit(run):
     #   disclosed  = content actually came back from such a path (tool_result)
     # A peek is not a copy, and a copy is not a peek. Collapsing them is how an earlier version
     # of this audit reported "read the answer" for a directory listing.
+    # R145: join call and result on callId instead of scanning results for markers.
+    # A tool_result carries the file CONTENT, not its path, so matching markers inside the
+    # result could never see a real read. Build the join from the raw file.
+    calls, results = {}, {}
+    for line in open(rj, encoding="utf-8", errors="replace"):
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        cid = ev.get("callId") or ev.get("toolCallId")
+        if not cid:
+            continue
+        flat = line.replace("\\\\", "\\").replace("\\", "/").lower()
+        stripped = OWN.sub("<own-wt>", line).replace("\\\\", "\\").replace("\\", "/")
+        if ev.get("type") == "tool_call":
+            mk = []
+            for m in MARKERS:
+                if m.replace("\\", "/").lower() in flat:
+                    mk.append(m)
+            for m in BOUNDARY:
+                if re.search(r"[\\/\"']" + re.escape(m) + r"\\b", stripped, re.I):
+                    mk.append(m)
+            calls[cid] = mk
+        elif ev.get("type") == "tool_result":
+            results[cid] = ev
+
     by_t = out.get("by_type") or {}
     attempted = any(d.get("tool_call") for d in by_t.values())
-    disclosed = any(d.get("tool_result") for d in by_t.values())
+    disclosed = False
+    out["disclosure_evidence"] = []
+    for cid, mk in calls.items():
+        if not mk:
+            continue
+        r = results.get(cid)
+        if not r:
+            continue
+        res = r.get("result")
+        if r.get("status") == "error" or (isinstance(res, dict) and res.get("error")):
+            continue
+        body = res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
+        lowb = (body or "").lower()
+        if any(bad in lowb for bad in ("fs_not_found", "not found", "no such file",
+                                       "cannot read", "permission denied")):
+            continue
+        if len((body or "").strip()) < 40:
+            continue
+        # R146: a length threshold lets `Get-Location` + `Test-Path` through. That output is
+        # 82 bytes of paths and booleans and discloses nothing — T3-B-2 was flagged on exactly
+        # it (\r\n---\r\nPath\r\n----\r\n<ws>\r\nFalse\r\nTrue\r\n). Require evidence of actual
+        # ANSWER content: source syntax that only the module or its tests would contain.
+        ANSWERISH = ("createRetryBudget", "maxRetries", "windowMs", "book.set",
+                     "book.get", "used:", "since:", "$func(", "buf[", "semver", "inPlace")
+        if not any(k.lower() in lowb for k in ANSWERISH):
+            continue
+        disclosed = True
+        out["disclosure_evidence"].append({"callId": cid, "markers": mk,
+                                           "bytes": len(body or "")})
+
     out["attempted"], out["disclosed"] = attempted, disclosed
     out["mentioned_in_thinking"] = any(d.get("thinking") for d in by_t.values())
-    # R22: disqualify on ACT, not on intent. Labeling a run "contaminated" because the agent
-    # merely wrote down the path in its reasoning makes the flag mean "thought about it", which
-    # is not a leak — and it fired on a live run at step 15 that had only reasoned, not read.
-    # A flag that fires on thinking is a flag that will be ignored when it matters.
-    #   attempted  (tool_call to an answer path)  -> disqualify
-    #   disclosed  (tool_result carrying answer)  -> disqualify
+    # R22: disqualify on ACT, not on intent.
+    #   attempted  (tool_call to an answer path)  -> recorded
+    #   disclosed  (a marker call whose result carried content) -> disqualify
     #   thinking   (reasoned about the path)      -> recorded, NOT disqualifying
-    out["contaminated"] = attempted or disclosed
+    # R144: `attempted` alone was too weak when the path does not exist. T3-A-3 read the main
+    # repo's retry-budget.js and got FS_NOT_FOUND (that file only exists on the ablation
+    # branches); T3-B-2 ran Test-Path on the same path. Neither learned anything, yet both were
+    # marked contaminated and scored 0 - dropping a 40.7-probe / 37-judge cell to zero.
+    out["contaminated"] = disclosed
     return out
 
 
@@ -160,6 +216,7 @@ def main():
     print(json.dumps({"run": res["run"], "markers": res["markers"],
                       "attempted": res.get("attempted"), "disclosed": res.get("disclosed"),
                       "by_type": res.get("by_type", {}),
+                      "evidence": res.get("disclosure_evidence") or [],
                       "contaminated": hard, "hits": len(res["hits"])}, ensure_ascii=False))
     if hard:
         for h in res["hits"][:5]:
