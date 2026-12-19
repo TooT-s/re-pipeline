@@ -163,3 +163,9 @@ corpus/**/*.part
 !/tmp/agent-text-audit/hidden/retry-budget-defect.js
 !/tmp/agent-text-audit/classify_skills.py
 !/tmp/agent-text-audit/skills-classification.json
+!/tmp/agent-text-audit/skill_fix_emit.py
+!/tmp/agent-text-audit/skill_fix_dryrun.py
+!/tmp/agent-text-audit/skill-patches/
+/tmp/agent-text-audit/skill-patches/*
+!/tmp/agent-text-audit/skill-patches/ALL.patch
+!/tmp/agent-text-audit/skill-patches/descriptions.json
