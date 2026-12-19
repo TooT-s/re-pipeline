@@ -1,0 +1,938 @@
+[
+ {
+  "id": "0-1",
+  "section": "0",
+  "lines": "L5",
+  "quote": "**这个工作区的主题是逆向工程，不是普通写代码。**",
+  "class": "keep-minimal",
+  "evidence": "Orientation/priority, not machine-readable data. Workspace has 60 APK + 138 .so in corpus/ and 11 drivers in ops/ (verified); no command emits this judgement.",
+  "mechanism": "这个工作区做逆向工程：.apk/.so/.exe 等二进制是主素材，优先用现成后端而不是自己拼命令行。"
+ },
+ {
+  "id": "0-2",
+  "section": "0",
+  "lines": "L5-L7",
+  "quote": "`.apk` / `.so` / `.exe` / `.dex` / `.i64` 才是主要素材；`ops/` 是驱动层，`corpus/`",
+  "class": "keep-minimal",
+  "evidence": "ops/ and corpus/ exist; corpus has 60 .apk and 138 .so (find counts); the layer roles are conceptual orientation, not emitted by code.",
+  "mechanism": "素材是 .apk/.so/.exe/.dex/.i64；ops/ 是驱动层，corpus/ 是样本库。"
+ },
+ {
+  "id": "0-3",
+  "section": "0",
+  "lines": "L7-L8",
+  "quote": "**在写任何脚本之前**，先看下面这两条命令能不能用——大概率能，",
+  "class": "keep-minimal",
+  "evidence": "Priority/'why'. Drivers and verbs exist (11 backends/216 verbs; samples-batch 7 verbs), but the '快一个数量级' claim was not re-benchmarked (inconclusive).",
+  "mechanism": "写脚本前先看 ops/ 的现成后端；它通常比自拼命令行快一个数量级。"
+ },
+ {
+  "id": "0.1-1",
+  "section": "0.1",
+  "lines": "L13",
+  "quote": "# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程",
+  "class": "delete-dup",
+  "evidence": "`ops/cli_backends.py list` -> 11 backends, 216 verbs (exact per-backend counts match §0.2). Live `mcp__restack__stack_list {}` returned 22 keys = 11 cli-* + 11 other MCP backends (jeb/jadx/decx/r2/x64dbg/bn/bnbridge/retools/reaudit/ida/burp), so '11 个后端' covers only the CLI subset. ops/stack_mcp.py:799-820 confirms default stack_list does not spawn (started:false, CLI names from registry). 0.3s not timed for MCP; cli_backends import+count took 0.016s.",
+  "mechanism": "none; data emitted by `ops/cli_backends.py list`; if kept, say '11 个 CLI 后端 / 216 个动词'"
+ },
+ {
+  "id": "0.1-2",
+  "section": "0.1",
+  "lines": "L14",
+  "quote": "stack_list({})",
+  "class": "delete-dup",
+  "evidence": "Tool exists: ops/stack_mcp.py:470 (name=\"stack_list\"); live call returned registry with 22 backends, no spawn.",
+  "mechanism": "none; tool schema/description at ops/stack_mcp.py:10-14"
+ },
+ {
+  "id": "0.1-3",
+  "section": "0.1",
+  "lines": "L15",
+  "quote": "stack_list({ backend: \"cli-ida\" })",
+  "class": "delete-dup",
+  "evidence": "backend cli-ida exists in cli_backends (18 verbs) and stack_list; live stack_list output includes it with tools=18.",
+  "mechanism": "none; backend metadata emitted by stack_list / list -v"
+ },
+ {
+  "id": "0.1-4",
+  "section": "0.1",
+  "lines": "L16",
+  "quote": "stack_help({ backend: \"cli-uc\", tool: \"sturb\" })",
+  "class": "delete-dup",
+  "evidence": "Tool exists (ops/stack_mcp.py:491); cli-uc sturb exists (cli_backends list: 6 verbs incl sturb).",
+  "mechanism": "none; stack_help returns the inputSchema"
+ },
+ {
+  "id": "0.1-5",
+  "section": "0.1",
+  "lines": "L16",
+  "quote": "先 help 再 call，别猜",
+  "class": "enforce",
+  "evidence": "ops/cli_backends.py:814 raises `does not take %r; accepted: %s`; cli schema validation rejects unknown args; stack_help returns the schema (ops/stack_mcp.py:848-856).",
+  "mechanism": "existing: ops/cli_backends.py _argv_for schema validation (line 814) + cli_schema; no agent rule needed"
+ },
+ {
+  "id": "0.1-6",
+  "section": "0.1",
+  "lines": "L17-L18",
+  "quote": "stack_call({ backend: \"cli-uc\", tool: \"sturb\",",
+  "class": "delete-dup",
+  "evidence": "Tool exists (ops/stack_mcp.py:504); cli-uc sturb exists; `ops/cli_backends.py schema cli-uc sturb` accepts binary and min_len.",
+  "mechanism": "none; schema emitted by `ops/cli_backends.py schema cli-uc sturb`"
+ },
+ {
+  "id": "0.1-7",
+  "section": "0.1",
+  "lines": "L19-L22",
+  "quote": "stack_chain({ steps: [",
+  "class": "delete-dup",
+  "evidence": "Tool exists (ops/stack_mcp.py:519); cli-ida funcs/decompile exist; ops/stack_mcp.py:888 sets `stop = a.get(\"stop_on_error\", True)` confirming '遇错即停' default.",
+  "mechanism": "none; tool description in ops/stack_mcp.py:14 and default stop_on_error=True at line 888"
+ },
+ {
+  "id": "0.1-8",
+  "section": "0.1",
+  "lines": "L25",
+  "quote": "注意文件名是下划线 `cli_backends.py`",
+  "class": "delete-dup",
+  "evidence": "ops/cli_backends.py exists (69673 B); no ops/cli-backends.py; every command below already spells the real path.",
+  "mechanism": "none; the filename is in the commands and on disk"
+ },
+ {
+  "id": "0.1-9",
+  "section": "0.1",
+  "lines": "L28",
+  "quote": "python ops/cli_backends.py list",
+  "class": "delete-dup",
+  "evidence": "Executed: outputs JSON mapping of 11 backends to 216 verb names; `--help` documents subcommand list.",
+  "mechanism": "none; CLI self-documents (`--help`)"
+ },
+ {
+  "id": "0.1-10",
+  "section": "0.1",
+  "lines": "L29",
+  "quote": "python ops/cli_backends.py list -v",
+  "class": "delete-dup",
+  "evidence": "Executed: emits driver, timeout, note, verbs for all 11 backends. (Two notes have stale internal counts: cli-ida note says '16 verbs' vs 18; cli-idalib says '27 verbs' vs 28.)",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.1-11",
+  "section": "0.1",
+  "lines": "L30",
+  "quote": "python ops/cli_backends.py schema cli-uc sturb",
+  "class": "delete-dup",
+  "evidence": "Executed without args: prints JSON Schema with properties binary/min_len/limit/etc.; cli-uc sturb exists.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.1-12",
+  "section": "0.1",
+  "lines": "L31",
+  "quote": "python ops/cli_backends.py call cli-uc list '{\"binary\":\"<so>\",\"limit\":3}'",
+  "class": "delete-dup",
+  "evidence": "`call` subcommand exists (--help); cli-uc list verb exists; schema accepts binary/limit.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.1-13",
+  "section": "0.1",
+  "lines": "L32",
+  "quote": "python ops/cli_backends.py call cli-uc sturb '{\"binary\":\"<so>\",\"min_len\":8}' --envelope",
+  "class": "delete-dup",
+  "evidence": "`--envelope` is supported (ops/cli_backends.py:556 flag metadata, :1347 parses it into args['envelope']); cli-uc sturb exists; schema accepts binary/min_len.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.1-14",
+  "section": "0.1",
+  "lines": "L33",
+  "quote": "python ops/cli_backends.py selfcheck",
+  "class": "delete-dup",
+  "evidence": "`--help` lists selfcheck; executed: 11 backends, 11 consistent, 0 flags missing in driver (flags_in_driver_but_undeclared ['--action'] for cli-ida).",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.2-1",
+  "section": "0.2",
+  "lines": "L38",
+  "quote": "| MCP 后端 | 驱动 | 动词 | 什么时候用 |",
+  "class": "delete-dup",
+  "evidence": "Header only; columns mirror fields emitted by `list -v` (driver, verbs, note).",
+  "mechanism": "none"
+ },
+ {
+  "id": "0.2-2",
+  "section": "0.2",
+  "lines": "L40",
+  "quote": "| `cli-ida` | `ida-batch.py` | 18 | IDA GUI 已连（8737）：反编译、xref、microcode、ctree、lvars、deobf、patch |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver ida-batch.py, 18 verbs (matches). STALE: ops/ida-batch.py docstring is 'headless IDA 驱动' and find_idat() uses idat.exe/idat64.exe; cli_backends note says 'idat headless'; no '8737' in ops/ida-batch.py; 8737 appears only as a listed DOWN port in ops/cli_backends.py:8. A separate `ida` (official ida-mcp http) backend exists in stack_list.",
+  "mechanism": "none; driver/verb data emitted by list -v; fix '8737' wording"
+ },
+ {
+  "id": "0.2-3",
+  "section": "0.2",
+  "lines": "L41",
+  "quote": "| `cli-idalib` | `ida-lib.py` | 28 | **headless IDA**（不用开 GUI），含 disasm/insns/operands/flowchart |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver ida-lib.py, 28 verbs; verbs include disasm/insns/operands/flowchart; ops/ida-lib.py docstring 'idalib in-process'.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-4",
+  "section": "0.2",
+  "lines": "L42",
+  "quote": "| `cli-ghidra` | `ghidra-batch.py` | 32 | Ghidra：funcs/methods/search/decompile/IR/datatypes/bookmark |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver ghidra-batch.py, 32 verbs; verbs include funcs/methods/search/decompile/ir/datatypes/bookmark.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-5",
+  "section": "0.2",
+  "lines": "L43",
+  "quote": "| `cli-bn` | `bn-batch.py` | 36 | Binary Ninja：ssa/mlil/cfg/stack-layout/calling-conv/defuse/expr |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver bn-batch.py, 36 verbs; verbs include ssa/mlil/cfg/stack-layout/calling-conv/defuse/expr.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-6",
+  "section": "0.2",
+  "lines": "L44",
+  "quote": "| `cli-jeb` | `jeb-batch.py` | 32 | JEB：dex 反编译、emulate、find-dynamic-library、unpack |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver jeb-batch.py, 32 verbs; verbs include decompile/emulate/find-dynamic-library/unpack.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-7",
+  "section": "0.2",
+  "lines": "L45",
+  "quote": "| `cli-jadx` | `jadx-batch.py` | 30 | jadx：smali/resources/components/nodes-at/method-detail |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver jadx-batch.py, 30 verbs; verbs include smali/resources/components/nodes-at/method-detail.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-8",
+  "section": "0.2",
+  "lines": "L46",
+  "quote": "| `cli-kuna` | `kuna-batch.py` | 8 | Kuna：轻量 decompile |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver kuna-batch.py, 8 verbs; decompile present.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-9",
+  "section": "0.2",
+  "lines": "L47",
+  "quote": "| `cli-triage` | `triage-batch.py` | 9 | **入口必跑**：capa/floss/die/yara/goresym/de4dot/apk |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver triage-batch.py, 9 verbs; capa/floss/die/yara/goresym/de4dot/apk all present.",
+  "mechanism": "none; data emitted by list -v ('入口必跑' is a priority; keep separately if wanted)"
+ },
+ {
+  "id": "0.2-10",
+  "section": "0.2",
+  "lines": "L48",
+  "quote": "| `cli-android` | `android-batch.py` | 10 | adb：decode/build/sign/devices/frida-ps |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver android-batch.py, 10 verbs; decode/build/sign/devices/frida-ps present.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-11",
+  "section": "0.2",
+  "lines": "L49",
+  "quote": "| `cli-angr` | `angr-batch.py` | 7 | 符号执行 |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver angr-batch.py, 7 verbs; note says唯一能符号执行/约束求解的引擎.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-12",
+  "section": "0.2",
+  "lines": "L50",
+  "quote": "| `cli-uc` | `uc-batch.py` | 6 | **unicorn 模拟**：`list`/`run`/`sweep`/`hunt`/`plt`/`sturb` |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver uc-batch.py, 6 verbs; verbs exactly list/run/sweep/hunt/plt/sturb.",
+  "mechanism": "none; emitted by list -v"
+ },
+ {
+  "id": "0.2-13",
+  "section": "0.2",
+  "lines": "L52-L55",
+  "quote": "**为什么值得用（实测，不是设计承诺）**：`cli_call` 返回**结构化 JSON**",
+  "class": "delete-dup",
+  "evidence": "ops/cli_backends.py:1008-1028 cli_call returns exactly {ok, verdict, exit, json, stdout, stderr_tail, argv}; line 814 emits `does not take ...; accepted: ...`; cli_call recognizes flat envelope verdict pass/fail/partial (~lines 964-1005).",
+  "mechanism": "none; behavior/code in ops/cli_backends.py"
+ },
+ {
+  "id": "0.2-14",
+  "section": "0.2",
+  "lines": "L55-L56",
+  "quote": "同一次 `sturb` 调用走 MCP **2.51 秒**，",
+  "class": "keep-minimal",
+  "evidence": "Measured anecdote; no stored benchmark found; not re-run (would spawn backend; inconclusive).",
+  "mechanism": "同一次调用走 MCP 比手工拼参数少 5-10 轮工具调用。"
+ },
+ {
+  "id": "0.2-15",
+  "section": "0.2",
+  "lines": "L58-L59",
+  "quote": "**`stack_list({})` 的 `note` 字段是血泪教训，别跳过它。**",
+  "class": "keep-minimal",
+  "evidence": "stack_list returns note for all 22 backends; list -v prints notes. Caveat: cli-ida note says '16 verbs' but array has 18; cli-idalib note says '27 verbs' but array has 28.",
+  "mechanism": "先看 `stack_list` 的 `note` 字段（每个后端的坑都在里面）。"
+ },
+ {
+  "id": "0.2-16",
+  "section": "0.2",
+  "lines": "L61-L62",
+  "quote": "**所有动词先 stage_copy**",
+  "class": "enforce",
+  "evidence": "ops/ida-lib.py:1946-1953: comment '一律在 staging 副本上跑' then `work_bin = recli.stage_copy(args.binary, staging)`; line 103 says DB-writing verbs need staging copy and never touch original.",
+  "mechanism": "existing: ops/ida-lib.py main() unconditional stage_copy (line 1953)"
+ },
+ {
+  "id": "0.2-17",
+  "section": "0.2",
+  "lines": "L62",
+  "quote": "写动词默认 dry-run，必须 `--apply` 才落盘。",
+  "class": "enforce",
+  "evidence": "ops/ida-lib.py:1893-1894 `--apply` action=store_true default False; dry-run payload notes at lines 1174 and 1249; only staging is written (line 1953).",
+  "mechanism": "existing: ops/ida-lib.py --apply gate (default dry-run)"
+ },
+ {
+  "id": "0.2-18",
+  "section": "0.2",
+  "lines": "L63-L64",
+  "quote": "已内置 `--retries 3`，全崩才算 unknown；",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:105 `def run_with_retry(argv, timeout=1800, retries=3)`; line 2317 `--retries` default=3; lines 719-734 assert_unknown after all attempts crash; docstring lines 99-104 documents vivisect 0xC0000005/0/0.",
+  "mechanism": "existing: ops/triage-batch.py run_with_retry(retries=3) + --retries default"
+ },
+ {
+  "id": "0.2-19",
+  "section": "0.2",
+  "lines": "L65",
+  "quote": "`floss` 的 `--only` 必须写在 sample **之后**",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:658-667 cmd_floss appends args.binary first, then --only; comment explains nargs='+' swallows path.",
+  "mechanism": "existing: ops/triage-batch.py cmd_floss builds argv sample-before---only"
+ },
+ {
+  "id": "0.2-20",
+  "section": "0.2",
+  "lines": "L66",
+  "quote": "`de4dot` 对非 .NET 会抛异常且 rc 是 4e9 级无符号，应判 `applicable=false`；",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:2004-2032 classifies CLR header; not_dotnet -> ev.assert_not_applicable(...) and payload['applicable']=False (lines 2028-2032); docstring lines 15-17.",
+  "mechanism": "existing: ops/triage-batch.py cmd_de4dot CLR-header classification"
+ },
+ {
+  "id": "0.2-21",
+  "section": "0.2",
+  "lines": "L67",
+  "quote": "`capa` 对本机样本常 0 命中，**0 命中是结论不是失败**。",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:516 `ev.assert_note(\"capa 命中的规则数(0 是合法结论)\", ...)`; docstring lines 10-11 says capa empty capabilities is a conclusion.",
+  "mechanism": "existing: ops/triage-batch.py cmd_capa assert_note (0 hits legal)"
+ },
+ {
+  "id": "0.2-22",
+  "section": "0.2",
+  "lines": "L68-L69",
+  "quote": "**不要打开项目**，SLEIGH 规格编进二进制；",
+  "class": "keep-minimal",
+  "evidence": "ops/kuna-batch.py has 8 verbs (version/info/functions/decompile/batch/strings/xrefs/raw), none opens a project; cli_backends note records the rationale (0.30s vs Ghidra 38.3s).",
+  "mechanism": "`cli-kuna` 不用打开项目，SLEIGH 规格已编进二进制。"
+ },
+ {
+  "id": "0.2-23",
+  "section": "0.2",
+  "lines": "L68-L69",
+  "quote": "`rc=1 + 合法 JSON(unknown)`，不是失败；",
+  "class": "enforce",
+  "evidence": "ops/kuna-batch.py docstring lines 18-19 '函数名不存在 → rc=1,但 stdout 里是合法 JSON ... unknown,不是驱动失败'; lines 241-244 ev.assert_unknown(\"目标函数可解析\", ...).",
+  "mechanism": "existing: ops/kuna-batch.py cmd_decompile assert_unknown path (lines 241-244)"
+ },
+ {
+  "id": "0.2-24",
+  "section": "0.2",
+  "lines": "L69-L70",
+  "quote": "`strings` 默认 `--termination nul`，",
+  "class": "enforce",
+  "evidence": "ops/kuna-batch.py:526 argparse `--termination` default=\"nul\"; cmd_strings passes `--termination args.termination` at line 372; docstring lines 364-369.",
+  "mechanism": "existing: ops/kuna-batch.py argparse default 'nul' (line 526)"
+ },
+ {
+  "id": "0.2-25",
+  "section": "0.2",
+  "lines": "L71-L72",
+  "quote": "`build` 产物**必然未签名**（apktool 不签名），`verify` 报",
+  "class": "enforce",
+  "evidence": "ops/android-batch.py:196-215 cmd_build only runs `apktool b ... -o out` and checks file exists/size>0 (no signing step); cmd_verify lines 276-279 sets ev.assert_not_applicable + payload['applicable']=False when not verified.",
+  "mechanism": "existing: ops/android-batch.py cmd_build (no sign) + cmd_verify assert_not_applicable (lines 276-279)"
+ },
+ {
+  "id": "0.2-26",
+  "section": "0.2",
+  "lines": "L72",
+  "quote": "`adb devices` 空列表 = 模拟器没开，记 not-applicable；",
+  "class": "enforce",
+  "evidence": "ops/android-batch.py:307-312 cmd_devices: if no devs -> ev.assert_not_applicable(\"adb 在线设备\", \"空列表（模拟器/真机未连接）\").",
+  "mechanism": "existing: ops/android-batch.py cmd_devices empty-list not-applicable (lines 307-312)"
+ },
+ {
+  "id": "0.2-27",
+  "section": "0.2",
+  "lines": "L73",
+  "quote": "`frida-ls-devices` 无设备时会**挂死**（实测 >60 s），硬超时 20 s 记 unknown。",
+  "class": "enforce",
+  "evidence": "ops/android-batch.py:99 `FRIDA_TIMEOUT = 20`; line 316 run_backend([fp,'-U'], timeout=FRIDA_TIMEOUT); lines 323-327 assert_unknown on timeout; docstring lines 13-14.",
+  "mechanism": "existing: ops/android-batch.py FRIDA_TIMEOUT=20 + assert_unknown (lines 99,316,323-327)"
+ },
+ {
+  "id": "0.2-28",
+  "section": "0.2",
+  "lines": "L74-L75",
+  "quote": "**CLI 层按产物判 verdict，不信 exit code**",
+  "class": "enforce",
+  "evidence": "ops/jadx-batch.py docstring lines 11-12 (5169 .java outputs, 84 class failures, exit 1); line 1015 '退出码只作记录: jadx 有产物时分失败也返回 1'; cli_backends note confirms.",
+  "mechanism": "existing: ops/jadx-batch.py artifact-based verdict (docstring lines 11-12, line 1015)"
+ },
+ {
+  "id": "0.2-29",
+  "section": "0.2",
+  "lines": "L75",
+  "quote": "`rename-variable` 用两遍法。",
+  "class": "delete-dup",
+  "evidence": "Restates ops/cli_backends.py:368 note ('rename-variable 用两遍法(code data 必须早于 load()), 单遍 reloadCodeData 无效'). In ops/jadxdriver/JadxProbe.java the variable rename path (lines 1026-1053) calls pushRename + one d.reloadCodeData(); only one d.load() found (line 1319). Two-pass logic could NOT be confirmed in source (inconclusive).",
+  "mechanism": "none; note data in cli_backends.py:368 (verify/fix note)"
+ },
+ {
+  "id": "0.2-30",
+  "section": "0.2",
+  "lines": "L76-L77",
+  "quote": "`xrefs` 与 `refs-from` **形状不对称**",
+  "class": "enforce",
+  "evidence": "ops/bn-batch.py:2172-2174 comments `get_code_refs(ea) -> ReferenceSource`, `get_code_refs_from(ea) -> 纯整数地址列表(不对称!)`; line 2246 handles bare int; cli_backends note repeats it.",
+  "mechanism": "proposed: normalize refs-from output to ReferenceSource in ops/bn-batch.py + schema/test; currently asymmetric (bn-batch.py:2246)"
+ },
+ {
+  "id": "0.2-31",
+  "section": "0.2",
+  "lines": "L77",
+  "quote": "~4 ms/函数（12.6 s 加载之后）。",
+  "class": "delete-dup",
+  "evidence": "ops/bn-batch.py docstring line 13 '500 个函数 HLIL 全量反编译 1.99 s (边际 4 ms/函数)'; cli_backends note '~4 ms/function marginal after a 12.6 s load'.",
+  "mechanism": "none; note/code docstring"
+ },
+ {
+  "id": "0.2-32",
+  "section": "0.2",
+  "lines": "L78-L79",
+  "quote": "真反编译路径是 `decompileClass(sig, DecompilationContext)` +",
+  "class": "delete-dup",
+  "evidence": "Implemented in ops/jebdriver/JebProbe.py:690,695 (`dc.decompileClass(sig, cctx)` then `dc.getDecompiledClassText(sig)`) and lines 1110-1111; cli_backends note.",
+  "mechanism": "none; code in ops/jebdriver/JebProbe.py"
+ },
+ {
+  "id": "0.2-33",
+  "section": "0.2",
+  "lines": "L80-L82",
+  "quote": "存在的理由是 **JEB 的 EEmulator 跑不了 arm64 的",
+  "class": "keep-minimal",
+  "evidence": "Why/rationale; cli_backends note at ops/cli_backends.py:132-133 records the exact `eval() fails: untranslated instruction @ <ea>` error and unicorn comparison; ops/uc_batch_lib.py implements emulation.",
+  "mechanism": "`cli-uc` 存在是因为 JEB EEmulator 跑不了 arm64 的 `mrs xN, tpidr_el0`（系统 unicorn 能）。"
+ },
+ {
+  "id": "0.2-34",
+  "section": "0.2",
+  "lines": "L82-L83",
+  "quote": "（`br x17`）当返回 0，并自动补未映射读页。",
+  "class": "delete-dup",
+  "evidence": "ops/uc_batch_lib.py:776-782 handles PLT stub `br xN` with GOT target 0 -> return 0; lines 859-893 autopage hook maps unmapped read/write/fetch pages up to max_autopages=2048; cli_backends note.",
+  "mechanism": "none; behavior in ops/uc_batch_lib.py"
+ },
+ {
+  "id": "0.2-35",
+  "section": "0.2",
+  "lines": "L84",
+  "quote": "`cli-angr`：必须用 `angr-venv` 解释器。",
+  "class": "enforce",
+  "evidence": "ops/angr-batch.py docstring lines 28-29; lines 73-76 comment '调用方用别的解释器敲这个脚本时, 驱动自己换过去' with ANGR_PY default C:\\Users\\20484\\tools\\angr-venv\\Scripts\\python.exe.",
+  "mechanism": "existing: ops/angr-batch.py auto re-exec into angr-venv interpreter (lines 73-76)"
+ },
+ {
+  "id": "0.2-36",
+  "section": "0.2",
+  "lines": "L86",
+  "quote": "**`stack_chain` 遇错即停**",
+  "class": "delete-dup",
+  "evidence": "ops/stack_mcp.py:888 `stop = a.get(\"stop_on_error\", True)`; loop breaks on failure (lines 892+).",
+  "mechanism": "none; default stop_on_error=True in stack_mcp.py"
+ },
+ {
+  "id": "0.2-37",
+  "section": "0.2",
+  "lines": "L86-L87",
+  "quote": "适合「上一步的输出决定下一步参数」的场景。",
+  "class": "keep-minimal",
+  "evidence": "Usage judgement; neither stack_mcp nor a test encodes when to choose chain vs parallel.",
+  "mechanism": "上一步输出决定下一步参数时才用 `stack_chain`。"
+ },
+ {
+  "id": "0.2-38",
+  "section": "0.2",
+  "lines": "L86-L87",
+  "quote": "互不依赖的任务——那种情况应该并行调 `stack_call`。",
+  "class": "keep-minimal",
+  "evidence": "Priority/lesson; no check can infer task independence.",
+  "mechanism": "互不依赖的任务并行调 `stack_call`，不要用 `stack_chain`。"
+ },
+ {
+  "id": "0.3-1",
+  "section": "0.3",
+  "lines": "L92",
+  "quote": "python ops/samples-batch.py index",
+  "class": "delete-dup",
+  "evidence": "VERBS in ops/samples-batch.py includes index; MIRRORS[0] is mirrors.tuna.tsinghua.edu.cn/fdroid/repo/; docstring lines 34-36 record 6.1 s / 79 MB index.",
+  "mechanism": "none; CLI self-documents (--help) + code docstring"
+ },
+ {
+  "id": "0.3-2",
+  "section": "0.3",
+  "lines": "L93",
+  "quote": "python ops/samples-batch.py plan --abi arm64-v8a --native-only --limit 20",
+  "class": "delete-dup",
+  "evidence": "plan verb in VERBS; argparse accepts --abi (default arm64-v8a), --native-only, --limit.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.3-3",
+  "section": "0.3",
+  "lines": "L94",
+  "quote": "python ops/samples-batch.py fetch",
+  "class": "delete-dup",
+  "evidence": "fetch verb in VERBS; _download uses .part + Range resume + sha256 verify per docstring lines 38-44 and code _download.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.3-4",
+  "section": "0.3",
+  "lines": "L95",
+  "quote": "python ops/samples-batch.py so",
+  "class": "delete-dup",
+  "evidence": "so verb in VERBS; line 41 docstring corpus/native/<abi>/; cmd_so line 531.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.3-5",
+  "section": "0.3",
+  "lines": "L96",
+  "quote": "python ops/samples-batch.py exe",
+  "class": "delete-dup",
+  "evidence": "exe verb in VERBS; PE_SAMPLES tuple has 5 entries with MSVC/MinGW/.NET/NSIS comments (ops/samples-batch.py).",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.3-6",
+  "section": "0.3",
+  "lines": "L97",
+  "quote": "python ops/samples-batch.py stat",
+  "class": "delete-dup",
+  "evidence": "stat verb in VERBS; cmd_stat line 619 docstring '纯离线盘点...按 magic 判类型'.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.3-7",
+  "section": "0.3",
+  "lines": "L98",
+  "quote": "python ops/samples-batch.py verify",
+  "class": "delete-dup",
+  "evidence": "verify verb in VERBS; module docstring lines 46-47 'verify 对库里每个样本跑 sha256 比对，报告损坏'.",
+  "mechanism": "none; CLI self-documents"
+ },
+ {
+  "id": "0.3-8",
+  "section": "0.3",
+  "lines": "L101",
+  "quote": "已建库状态见 §0.5。",
+  "class": "delete-dup",
+  "evidence": "Section 0.5 exists in AGENTS.md (lines 126-136) with the state table.",
+  "mechanism": "none"
+ },
+ {
+  "id": "0.3-9",
+  "section": "0.3",
+  "lines": "L101",
+  "quote": "**新样本先 `verify` 再用**",
+  "class": "enforce",
+  "evidence": "fetch checks sha256 at download (_download, docstring constraint 2); verify verb exists; no automatic verify-before-use on so/stat (not enforced at use time).",
+  "mechanism": "proposed: ops/samples-batch.py auto-verify manifest hash on `so`/`stat`/use or fail closed"
+ },
+ {
+  "id": "0.4-1",
+  "section": "0.4",
+  "lines": "L105",
+  "quote": "**判据要有阳性对照**。阴性结论的价值上限 = 判据的阳性验证强度。",
+  "class": "keep-minimal",
+  "evidence": "Methodological lesson; no single check enforces positive controls across all gates (inconclusive whether every gate has one).",
+  "mechanism": "判据必须有阳性对照：没有对照，「工具说不是 X」与「工具坏了」等价。"
+ },
+ {
+  "id": "0.4-2",
+  "section": "0.4",
+  "lines": "L106-L107",
+  "quote": "`ida-batch.py` 的 `m_goto` 只取了 `mop_z`、33 条边全丢却一路输出 `verdict: clean`。",
+  "class": "keep-minimal",
+  "evidence": "Historical example from 2026-12-05; not re-verified in this audit (ops/ida-batch.py exists).",
+  "mechanism": "`ida-batch.py` 的 `m_goto` 只取 `mop_z`、丢 33 条边却报 `verdict: clean`，就是缺阳性对照。"
+ },
+ {
+  "id": "0.4-3",
+  "section": "0.4",
+  "lines": "L108",
+  "quote": "**对照造不出来时，改代码让它可以被造出来。**",
+  "class": "enforce",
+  "evidence": "Partially existing: tmp/gate_auto_update_newfeatures.mjs:526 injects `{ readDescription: () => '到处都有描述' }` and line 560 asserts /deps\\?\\.readDescription/; no general rule/lint enforces injectability for all gates.",
+  "mechanism": "proposed: require injectable deps seam + mutation test (SURVIVED->KILLED) for each gate; existing example gate_auto_update_newfeatures.mjs:526,560"
+ },
+ {
+  "id": "0.4-4",
+  "section": "0.4",
+  "lines": "L108-L112",
+  "quote": "删掉整条闸门，11 条断言依然全绿（变异体 SURVIVED）。",
+  "class": "keep-minimal",
+  "evidence": "Historical evidence (2026-12-14); gate file comment at tmp/gate_auto_update_newfeatures.mjs:525 mentions SURVIVED; the 11 assertions were not re-run here.",
+  "mechanism": "删掉闸门仍全绿（变异体 SURVIVED）＝判据无效。"
+ },
+ {
+  "id": "0.4-5",
+  "section": "0.4",
+  "lines": "L112-L113",
+  "quote": "**可注入性本身是判据的一部分**，所以门禁里有一条断言就盯着",
+  "class": "enforce",
+  "evidence": "Confirmed: tmp/gate_auto_update_newfeatures.mjs:560 `/deps\\?\\.readDescription/.test(body), 'not injectable'`; line 504 uses INV.localToolDescription; line 526 injects readDescription.",
+  "mechanism": "existing: tmp/gate_auto_update_newfeatures.mjs:560 assertion"
+ },
+ {
+  "id": "0.4-6",
+  "section": "0.4",
+  "lines": "L114",
+  "quote": "**一个 bug 可以整段失效而不留痕迹**。块数、边数、圈复杂度都能是合理数字，",
+  "class": "keep-minimal",
+  "evidence": "Lesson/priority; `verdict_basis` found only in ops/ida-batch.py among ops/*.py (grep), so not universally emitted (inconclusive).",
+  "mechanism": "一个 bug 可以整段失效：看判据的输入量（`verdict_basis`），不要只看结论。"
+ },
+ {
+  "id": "0.4-7",
+  "section": "0.4",
+  "lines": "L116",
+  "quote": "**阈值必须标定**。同一个时期凭感觉定的阈值和写坏的统计会互相自洽，谁都发现不了对方。",
+  "class": "keep-minimal",
+  "evidence": "Methodological lesson; gates such as gate_manifest_check calibraction exist but no general check enforces threshold calibration.",
+  "mechanism": "阈值必须标定：凭感觉的阈值和坏统计会互相自洽。"
+ },
+ {
+  "id": "0.4-8",
+  "section": "0.4",
+  "lines": "L117-L118",
+  "quote": "**先 triage 再深入**",
+  "class": "keep-minimal",
+  "evidence": "Priority/lesson; cli-triage has capa/floss/die/yara verbs (verified) but nothing enforces triage-before-decompile.",
+  "mechanism": "先跑 `cli-triage`（capa/floss/die/yara）再决定是否全量 `decompile`。"
+ },
+ {
+  "id": "0.4-9",
+  "section": "0.4",
+  "lines": "L119",
+  "quote": "**`--envelope` 是判据，不是日志**",
+  "class": "enforce",
+  "evidence": "Existing: drivers map envelope verdict to exit codes (e.g. ops/triage-batch.py:46 '0 pass / 1 fail / 2 partial|unknown / 3 用法错'); ops/cli_backends.py cli_call parses flat/nested envelope verdict (looks_like_envelope, ~lines 968-1005).",
+  "mechanism": "existing: recli.Evidence envelope + ops/cli_backends.py cli_call verdict parsing"
+ },
+ {
+  "id": "0.4-10",
+  "section": "0.4",
+  "lines": "L120-L121",
+  "quote": "`assert_unknown`（前提没建立）与 `assert_not_applicable`（结构上不适用）**不能混用**",
+  "class": "enforce",
+  "evidence": "Existing gates: tmp/gate_envelope_semantics.py (22692 B) and tmp/gate_envelope_mutations.py (13766 B) exist, and both are in run_all_gates ORDER (listed by --list).",
+  "mechanism": "existing: tmp/gate_envelope_semantics.py + tmp/gate_envelope_mutations.py"
+ },
+ {
+  "id": "0.4-11",
+  "section": "0.4",
+  "lines": "L122-L123",
+  "quote": "**改 `ops/` 前先 `git init` 的白名单仓库**",
+  "class": "enforce",
+  "evidence": "Git repo exists (git rev-parse true); .gitignore lines 74-85 whitelist corpus/manifest.json/plan.json/README.md/hard-manifest.json; git ls-files corpus returns only 4 metadata files (binaries excluded); no hooks installed (.git/hooks contains only *.sample).",
+  "mechanism": "existing .gitignore whitelist + git repo; proposed pre-commit/guard check (none installed)"
+ },
+ {
+  "id": "0.4-12",
+  "section": "0.4",
+  "lines": "L123",
+  "quote": "改动走「开分支 → 单独改 → gate 通过 → 合并」",
+  "class": "enforce",
+  "evidence": "Workflow rule; no enforcement exists: .git/hooks has only .sample files; no CI config check performed (inconclusive beyond hooks). | ENFORCED BY tmp/gate_workflow_discipline.py (PASS pass=6 fail=0)",
+  "mechanism": "tmp/gate_workflow_discipline.py W1：HEAD 必须是分支（detached HEAD 判红，已用阳性对照验证）"
+ },
+ {
+  "id": "0.4-13",
+  "section": "0.4",
+  "lines": "L124",
+  "quote": "gate 必须是**输出比对**，不是「没报错就算过」。",
+  "class": "enforce",
+  "evidence": "Rule not enforced by tmp/gate_manifest_check.py (checks C1-C8: deps/desc/cost/order/tier/count/deps-real/AGENTS size); no output-comparison meta-check found.",
+  "mechanism": "proposed: gate_manifest_check meta-assertion / mutation gate requiring output-comparison assertions"
+ },
+ {
+  "id": "0.5-1",
+  "section": "0.5",
+  "lines": "L128-L129",
+  "quote": "| 桶 | 数量 | 体积 |",
+  "class": "delete-dup",
+  "evidence": "Header only; values are data emitted by corpus/manifest.json and disk counts.",
+  "mechanism": "none"
+ },
+ {
+  "id": "0.5-2",
+  "section": "0.5",
+  "lines": "L130",
+  "quote": "| `corpus/android/` APK | 60 | 490.5 MB |",
+  "class": "delete-dup",
+  "evidence": "corpus/manifest.json items: 60 kind=apk, bytes=490537073 = 490.5 MB (decimal); find corpus/android -name '*.apk' = 60.",
+  "mechanism": "none; corpus/manifest.json + `samples-batch.py stat`"
+ },
+ {
+  "id": "0.5-3",
+  "section": "0.5",
+  "lines": "L131",
+  "quote": "| `corpus/windows/` 真 PE / 分发包 ZIP | 2 / 3 | 3.3 / 493.7 MB |",
+  "class": "delete-dup",
+  "evidence": "manifest: 5 kind=pe; 2 .exe = 3330280 B = 3.3 MB; 3 .zip = 493729341 B = 493.7 MB; disk corpus/windows = 5 files.",
+  "mechanism": "none; corpus/manifest.json + `samples-batch.py stat`"
+ },
+ {
+  "id": "0.5-4",
+  "section": "0.5",
+  "lines": "L132",
+  "quote": "| `corpus/native/arm64-v8a/` .so | 138 | 81.0 MB |",
+  "class": "delete-dup",
+  "evidence": "Disk: 138 files, 81041184 B = 81.0 MB decimal (not in manifest's 65 items; manifest covers apk+pe only).",
+  "mechanism": "none; `samples-batch.py stat` / disk"
+ },
+ {
+  "id": "0.5-5",
+  "section": "0.5",
+  "lines": "L134",
+  "quote": "真账是 `corpus/manifest.json`（65 条，已入 git；二进制不入 git，靠它复现）。",
+  "class": "delete-dup",
+  "evidence": "corpus/manifest.json items=65; git ls-files corpus/manifest.json tracked; .gitignore lines 77-85 excludes /corpus/* except 4 metadata files; git ls-files corpus = 4 files only.",
+  "mechanism": "none; manifest + git index"
+ },
+ {
+  "id": "0.5-6",
+  "section": "0.5",
+  "lines": "L135",
+  "quote": "**新样本先 `verify` 再用**",
+  "class": "enforce",
+  "evidence": "Same rule repeated from §0.3 L101; fetch verifies sha256 at download, verify verb recomputes; no automatic use-time verify.",
+  "mechanism": "proposed: samples-batch auto-verify before `so`/use; duplicate of 0.3-9"
+ },
+ {
+  "id": "0.5-7",
+  "section": "0.5",
+  "lines": "L136",
+  "quote": "`stat` 按**真实 magic** 分桶（2026-12-08 起），`declared_wrong` 会持续报「声明与真实不符」。",
+  "class": "delete-dup",
+  "evidence": "ops/samples-batch.py:581 _magic_kind; cmd_stat lines 619-678 computes declared_wrong and assert_note; reports/sample-library-state.md records commit 9271b12 on 2026-12-08.",
+  "mechanism": "none; code behavior in ops/samples-batch.py"
+ },
+ {
+  "id": "0.6-1",
+  "section": "0.6",
+  "lines": "L140-L141",
+  "quote": "**真值只能来自独立实现。**",
+  "class": "keep-minimal",
+  "evidence": "Principle/lesson; reports/format-family-collision.md records androguard 4.1.4 as the independent truth (method w/ code=14997 matching ghidra/idalib).",
+  "mechanism": "真值只能来自独立实现：两家相同不算数，两家 == 第三实现才算。"
+ },
+ {
+  "id": "0.6-2",
+  "section": "0.6",
+  "lines": "L141",
+  "quote": "`cli-bn` 曾把 zip 容器当裸 x86 解析并报 `verdict=pass`；",
+  "class": "keep-minimal",
+  "evidence": "Historical incident; reports/format-family-collision.md documents fn=488, arch=x86 and verdict=pass on an APK.",
+  "mechanism": "`cli-bn` 曾把 zip 容器当成 x86 解析却报 `verdict=pass`。"
+ },
+ {
+  "id": "0.6-3",
+  "section": "0.6",
+  "lines": "L142",
+  "quote": "现在 `ops/bn-batch.py` 有 `_container_kind()`，非映像输入判 `not-applicable`。",
+  "class": "delete-dup",
+  "evidence": "ops/bn-batch.py:484 def _container_kind; lines 545/550 set container/not_an_image; lines 2657-2659 ev.assert_not_applicable(\"作为可执行映像解析\", ...); gate tmp/gate_format_family_collision.py exists.",
+  "mechanism": "none; code in ops/bn-batch.py + tmp/gate_format_family_collision.py"
+ },
+ {
+  "id": "0.7-1",
+  "section": "0.7",
+  "lines": "L146-L147",
+  "quote": "68 条全量实测 **11912 秒（199 分钟）**，前 15 条占 89.1%，",
+  "class": "delete-dup",
+  "evidence": "tmp/gates.json: count=70, entries=70, total_cost=11935.3 (198.9 min), by_tier fast=33/medium=23/slow=14; top-15 share=87.3% (computed); fast total 127.2s = 1.07% of total (~1.1%). STALE on 68/11912/89.1%.",
+  "mechanism": "none; data emitted by tmp/gates.json + `run_all_gates.py --list`"
+ },
+ {
+  "id": "0.7-2",
+  "section": "0.7",
+  "lines": "L147",
+  "quote": "每次全量 = 3.3 小时换不来更多信息。",
+  "class": "keep-minimal",
+  "evidence": "Judgement/why; derived from gates.json total_cost 11935.3s = 198.9 min ≈ 3.3h.",
+  "mechanism": "每次全量 = 3.3 小时换不来更多信息。"
+ },
+ {
+  "id": "0.7-3",
+  "section": "0.7",
+  "lines": "L149",
+  "quote": "| 命令 | 跑什么 | 耗时 |",
+  "class": "delete-dup",
+  "evidence": "Header only; rows mirror `run_all_gates.py --list` output.",
+  "mechanism": "none"
+ },
+ {
+  "id": "0.7-4",
+  "section": "0.7",
+  "lines": "L151",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --list` prints default: fast 33 条 (2.1 分钟), 另有 37 条中/慢/未知; gates.json fast=33. STALE: 32 -> 33 ('约 2 分钟' still ~2.1 min).",
+  "mechanism": "none; `run_all_gates.py --list`"
+ },
+ {
+  "id": "0.7-5",
+  "section": "0.7",
+  "lines": "L152",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |",
+  "class": "delete-dup",
+  "evidence": "ops/tmp run_all_gates.py --changed implemented (lines 268,285-385: selects gates whose deps intersect git-changed files; no changes falls back to fast).",
+  "mechanism": "none; `run_all_gates.py --changed` self-documents"
+ },
+ {
+  "id": "0.7-6",
+  "section": "0.7",
+  "lines": "L153",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |",
+  "class": "delete-dup",
+  "evidence": "--only implemented (lines 272, 343-346, unknown names reported).",
+  "mechanism": "none; runner self-documents"
+ },
+ {
+  "id": "0.7-7",
+  "section": "0.7",
+  "lines": "L154",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 22 条 | 约 45 分钟 |",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --tier medium --list` prints 23 条, 预计 26.4 分钟; gates.json medium=23, sum cost 1583.9s. STALE: 22 -> 23 and 45 -> ~26 min.",
+  "mechanism": "none; runner --list"
+ },
+ {
+  "id": "0.7-8",
+  "section": "0.7",
+  "lines": "L155",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --full --list` prints 70 条, 预计 198.9 分钟; gates.json count=70 total_cost=11935.3 (198.9 min). STALE: 68 -> 70 ('199 分钟' still accurate).",
+  "mechanism": "none; runner --list"
+ },
+ {
+  "id": "0.7-9",
+  "section": "0.7",
+  "lines": "L157",
+  "quote": "**每次提交后必须跑默认（2 分钟）**",
+  "class": "enforce",
+  "evidence": "No enforcement: .git/hooks has only *.sample files; run_all_gates supports default selection; no pre-commit/post-commit hook or CI config found. | ENFORCED BY tmp/gate_workflow_discipline.py (PASS pass=6 fail=0)",
+  "mechanism": "tmp/gate_workflow_discipline.py W2：--fast 检查 runner/台账可列举；--strict 实跑默认档并要求 exit 0"
+ },
+ {
+  "id": "0.7-10",
+  "section": "0.7",
+  "lines": "L157-L158",
+  "quote": "改到哪些 `ops/*.py` 就 `--changed` 补中/慢档；",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --changed` already intersects deps with git changes (lines 285-385); gate deps recorded in tmp/gates.json and validated by gate_manifest_check C1/C7.",
+  "mechanism": "none; `run_all_gates.py --changed` implements it"
+ },
+ {
+  "id": "0.7-11",
+  "section": "0.7",
+  "lines": "L158",
+  "quote": "发版或动 runner/manifest 才 `--full`。",
+  "class": "enforce",
+  "evidence": "Policy only; no release/CI hook found (no .git/hooks installed; no CI config verified). | ENFORCED BY tmp/gate_workflow_discipline.py (PASS pass=6 fail=0)",
+  "mechanism": "tmp/gate_workflow_discipline.py W3：提交标题含 --full 时必须同时改到 runner/manifest"
+ },
+ {
+  "id": "0.7-12",
+  "section": "0.7",
+  "lines": "L158-L159",
+  "quote": "**未执行的不是绿** —— runner 会明写",
+  "class": "delete-dup",
+  "evidence": "ops/tmp run_all_gates.py:684 prints `本轮 GREEN %d 条，未执行 %d 条（%s）—— 未执行的不是绿。`; line 686 prints 未执行清单.",
+  "mechanism": "none; runner output already states it (run_all_gates.py:684)"
+ },
+ {
+  "id": "0.7-13",
+  "section": "0.7",
+  "lines": "L161",
+  "quote": "gate 的描述不在本文档里，在 **`tmp/gates.json`**（机器可读：tier / cost / deps / desc）。",
+  "class": "delete-dup",
+  "evidence": "tmp/gates.json has 70 gate entries, each with tier/cost/deps/desc (sample: aggregator_bytes {cost:10.6,deps:[ops/cli_backends.py],desc:...,tier:'fast'}).",
+  "mechanism": "none; tmp/gates.json"
+ },
+ {
+  "id": "0.7-14",
+  "section": "0.7",
+  "lines": "L162",
+  "quote": "查某条守什么：`D:/python.exe tmp/build_gate_manifest.py`（重算）或直接读 json。",
+  "class": "delete-dup",
+  "evidence": "tmp/build_gate_manifest.py exists; it regenerates tmp/gates.json (ast.get_docstring for desc + _all_gates_run7.log costs + MANUAL_COST), no subprocess calls; '重算' is accurate but it writes the whole json rather than querying one gate.",
+  "mechanism": "none; read tmp/gates.json directly; build_gate_manifest.py regenerates"
+ },
+ {
+  "id": "0.7-15",
+  "section": "0.7",
+  "lines": "L163-L164",
+  "quote": "**加 gate 的规则**：必须有 `deps`、有 docstring、有实测耗时，且总数 <= 72；",
+  "class": "enforce",
+  "evidence": "Existing: tmp/gate_manifest_check.py BUDGET=72 (line 39), C1 deps (106-107), C2 desc (109-110; desc sourced from docstring via build_gate_manifest ast.get_docstring lines 185-186 + problems '没有 docstring 一句话描述'), C3 cost (112-114), C6 count<=BUDGET (150-151); ran: PASS 9 FAIL 0 with 70/72.",
+  "mechanism": "existing: tmp/gate_manifest_check.py C1/C2/C3/C6 + tmp/build_gate_manifest.py docstring extraction"
+ },
+ {
+  "id": "0.7-16",
+  "section": "0.7",
+  "lines": "L164",
+  "quote": "`tmp/gate_manifest_check.py` 会把不合规的判红",
+  "class": "enforce",
+  "evidence": "Executed: PASS 9 FAIL 0 (C1-C8 all pass, 70/72 gates, AGENTS.md 38982 B <= 48KB); code checks C1-C8 lines 106-168.",
+  "mechanism": "existing: tmp/gate_manifest_check.py"
+ },
+ {
+  "id": "0.7-17",
+  "section": "0.7",
+  "lines": "L164-L165",
+  "quote": "收益只由加的人享受，所以必须先删再增。",
+  "class": "keep-minimal",
+  "evidence": "Rationale/why; C6 BUDGET=72 in gate_manifest_check enforces the count cap, but the incentive argument is subjective.",
+  "mechanism": "加 gate 的边际成本由所有人承担，所以必须先删再增。"
+ }
+]

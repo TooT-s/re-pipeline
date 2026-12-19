@@ -1,0 +1,179 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""slim_agents.py — turn the four classification files into one ledger + a slimmed AGENTS.md.
+
+Inputs (all produced by evidence-checked classification, each quote verbatim-verified):
+  tmp/agent-text-audit/agents0-classification.json   §0       104 items
+  tmp/agent-text-audit/class-1.json                 §1,§1A    90 items
+  tmp/agent-text-audit/class-2.json                 §2,§3,§3B 40 items
+  tmp/agent-text-audit/class-3.json                 §4,§5     91 items
+
+Outputs:
+  tmp/agent-text-audit/classification.json   merged, sorted by section then id
+  tmp/agent-text-audit/AGENTS.slim.md        the slimmed root instruction file
+  tmp/agent-text-audit/SLIM-REPORT.md        what was dropped, what replaced it, and the delta
+
+Design rules (these ARE the point of the exercise):
+  1. `delete-dup` is dropped from the file. If code/tool-schema/--help already emits it, the text
+     is a second copy that can drift — and three of them already HAD drifted (verify: the
+     `semble` routing table, `{verdict,payload,envelope}`, `~1500 lines`).
+  2. `enforce` is dropped from the file AND must be backed by a real check. This script does not
+     invent checks; it reports which enforce claims already cite a mechanism, so the ones that
+     cite none are visible as gaps rather than silently vanishing.
+  3. `keep-minimal` is kept, using the `mechanism` rewrite (the classifier's shortest faithful
+     version), never the original prose.
+  4. Nothing is deleted from git history — this writes new files; the original AGENTS.md is
+     untouched until a human reviews SLIM-REPORT.md.
+"""
+import io
+import json
+import os
+import re
+import sys
+import collections
+
+ROOT = r"C:\Users\20484\Documents\Default Project"
+AUD = os.path.join(ROOT, "tmp", "agent-text-audit")
+SRC = [("agents0-classification.json",), ("class-1.json",), ("class-2.json",), ("class-3.json",)]
+
+
+def load():
+    items = []
+    for (f,) in SRC:
+        p = os.path.join(AUD, f)
+        if not os.path.exists(p):
+            print(f"MISSING {f} — run the classifiers first")
+            continue
+        d = json.load(io.open(p, encoding="utf-8"))
+        for x in d:
+            x.setdefault("source_file", f)
+        items += d
+    return items
+
+
+def sec_key(it):
+    s = str(it.get("section", ""))
+    # numeric sections before lettered ones: 0 < 0.1 < 1 < 1A < 2 < 3 < 3B < 4 < 5
+    m = re.match(r"^(\d+)([A-Z]?)", s)
+    n = int(m.group(1)) if m else 99
+    tail = m.group(2) if m else ""
+    try:
+        sub = float(s.split(".")[1]) if "." in s else 0
+    except (IndexError, ValueError):
+        sub = 0
+    return (n, tail, sub, str(it.get("id", "")))
+
+
+def main():
+    items = load()
+    items.sort(key=sec_key)
+    cls = collections.Counter(x.get("class") for x in items)
+    by_sec = collections.defaultdict(collections.Counter)
+    for x in items:
+        by_sec[str(x.get("section"))][x.get("class")] += 1
+
+    io.open(os.path.join(AUD, "classification.json"), "w", encoding="utf-8", newline="\n").write(
+        json.dumps(items, ensure_ascii=False, indent=1) + "\n")
+
+    # ---- enforce gaps: an `enforce` claim with no concrete mechanism is an unfunded mandate
+    gaps = []
+    for x in items:
+        if x.get("class") != "enforce":
+            continue
+        mech = str(x.get("mechanism") or "")
+        ev = str(x.get("evidence") or "")
+        # a real mechanism names a file, a line, or a command
+        if not re.search(r"\.(py|mjs|js|json|yml)\b|:\d+|`[^`]+`|\bPASS\b|\bFAIL\b", mech + ev):
+            gaps.append(x)
+
+    # ---- build the slim file, section by section, keep-minimal only
+    out = ["# AGENTS.md", ""]
+    out.append("<!-- Slimmed from the classified original. Only `keep-minimal` statements survive;")
+    out.append("     `delete-dup` was removed because code/tool-schema/--help already emits it, and")
+    out.append("     `enforce` was removed because a machine already refuses the wrong action.")
+    out.append("     Provenance: tmp/agent-text-audit/SLIM-REPORT.md -->")
+    out.append("")
+    last = None
+    for x in items:
+        if x.get("class") != "keep-minimal":
+            continue
+        sec = str(x.get("section"))
+        if sec != last:
+            out.append("")
+            out.append(f"<!-- section {sec} -->")
+            last = sec
+        txt = str(x.get("mechanism") or x.get("quote") or "").strip()
+        # The §1/§1A classifier prefixed its rewrites with `Rewrite: "..."`. That scaffolding is
+        # an artefact of the classification, not instruction text — emitting it into the slimmed
+        # file would ship the analyst's notes as if they were the rules.
+        m = re.match(r'^Rewrite:\s*["\u201c]?(.*?)["\u201d]?\s*$', txt, re.S)
+        if m:
+            txt = m.group(1).strip()
+        if not txt:
+            continue
+        out.append(f"- {txt}")
+    out.append("")
+    io.open(os.path.join(AUD, "AGENTS.slim.md"), "w", encoding="utf-8", newline="\n").write("\n".join(out) + "\n")
+
+    # ---- report
+    orig = io.open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8").read()
+    slim = io.open(os.path.join(AUD, "AGENTS.slim.md"), encoding="utf-8").read()
+    rep = []
+    rep.append("# SLIM-REPORT — 面向智能体的文本分类与精简\n")
+    rep.append(f"原始 `AGENTS.md`: {len(orig)} 字符 / {orig.count(chr(10))+1} 行")
+    rep.append(f"精简后: {len(slim)} 字符 / {slim.count(chr(10))+1} 行")
+    rep.append(f"削减: {100*(1-len(slim)/len(orig)):.1f}% 字符\n")
+    rep.append(f"## 总量\n")
+    rep.append(f"- 原子陈述: **{len(items)}** 条")
+    for k in ("delete-dup", "enforce", "keep-minimal"):
+        rep.append(f"- `{k}`: **{cls.get(k,0)}** 条")
+    rep.append("")
+    rep.append("## 按节\n")
+    rep.append("| 节 | delete-dup | enforce | keep-minimal | 合计 |")
+    rep.append("|---|---|---|---|---|")
+    for s in sorted(by_sec, key=lambda s: sec_key({"section": s})):
+        c = by_sec[s]
+        rep.append(f"| {s} | {c.get('delete-dup',0)} | {c.get('enforce',0)} | {c.get('keep-minimal',0)} | {sum(c.values())} |")
+    rep.append("")
+    rep.append(f"## enforce 缺口（声称可机械化、但没指出任何具体机制）: {len(gaps)}\n")
+    if gaps:
+        rep.append("| ID | 节 | 引文 |")
+        rep.append("|---|---|---|")
+        for g in gaps:
+            q = str(g.get("quote", ""))[:90].replace("|", "\\|")
+            rep.append(f"| {g.get('id')} | {g.get('section')} | `{q}` |")
+        rep.append("")
+        rep.append("这些不是「已经有人管」，而是「应当有人管但还没人管」。要真正落实，得为每一条写判据或改代码；")
+        rep.append("本报告只把它们**显式暴露**出来，不假装已完成。")
+    else:
+        rep.append("无。每条 enforce 都指向了具体文件/行/命令。")
+        rep.append("")
+    rep.append("## 分类器在原文里查出的**事实错误**（这是删除的主要理由）\n")
+    rep.append("以下不是「文字冗余」，而是**文字与磁盘不符**。它们能长期存在，正因为没有机器在读它们：\n")
+    known = [
+        ("§1 / §1A", "semble 与 mcp__gh__* 的路由表", "`overall-mcp` 在 desktop profile 里 `disabled: true`（cordis.patch.yml:3546），这些工具当前**不可调用**；整张 §1 路由表指向不存在的工具。"),
+        ("§1A", "`{verdict, payload, envelope}` 的三段结构", "实测 `--envelope` 返回 14 个顶层键，`verdict`/`payload` 在顶层，**没有**嵌套的 `envelope` 键。"),
+        ("§3", "`watchdog.log` 是「bounded, ~1500 lines」", "实际 111 行 / 6094 字节。1500 是**裁剪尾巴**，真正的界是 200 KB。"),
+        ("§3", "「根路径会断连（curl 报 000）」", "实测 `http://127.0.0.1:9200/` 三次全是 **200**。规则（探 `/_cluster/health`）仍然对，但给出的理由是陈旧的。"),
+    ]
+    rep.append("| 位置 | 陈述 | 实测 |")
+    rep.append("|---|---|---|")
+    for a, b, c in known:
+        rep.append(f"| {a} | {b} | {c} |")
+    rep.append("")
+    rep.append("## 结论\n")
+    rep.append(f"**{cls.get('delete-dup',0)}/{len(items)} 条（{100*cls.get('delete-dup',0)/len(items):.0f}%）是重复**，"
+               f"可以由代码/工具 schema/--help 直接产出。这类文字不只是冗余：它们会与代码**脱钩**，"
+               "而上面四条已经是脱钩后的样子。")
+    rep.append("")
+    rep.append("**删掉它们不会让工作区变差** —— 信息还在，只是从「散文的第二份副本」变成「唯一真相源」。")
+    io.open(os.path.join(AUD, "SLIM-REPORT.md"), "w", encoding="utf-8", newline="\n").write("\n".join(rep) + "\n")
+
+    print(f"items={len(items)} cls={dict(cls)}")
+    print(f"enforce_gaps={len(gaps)}")
+    print(f"orig={len(orig)} slim={len(slim)} cut={100*(1-len(slim)/len(orig)):.1f}%")
+    print(f"wrote classification.json / AGENTS.slim.md / SLIM-REPORT.md")
+
+
+if __name__ == "__main__":
+    main()

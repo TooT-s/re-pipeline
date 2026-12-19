@@ -1,0 +1,821 @@
+[
+  {
+    "id": "4-1",
+    "section": "4",
+    "lines": "L387",
+    "quote": "## 4. 大输出：先砍量，再按「谁在管」选通道",
+    "class": "keep-minimal",
+    "evidence": "ops_inspect_local_file AGENTS.md L387 (revision 9ac4edaecf87...); heading only, no verifiable assertion",
+    "mechanism": "Keep: 大输出分流（§4 目录）"
+  },
+  {
+    "id": "4-2",
+    "section": "4",
+    "lines": "L389-L390",
+    "quote": "`ctx_*` 只解决一件事：让 500 行日志不要变成 500 行上下文。**它不是通用 shell。**",
+    "class": "keep-minimal",
+    "evidence": "First clause duplicates the ctx MCP server blurb 'keeps large output out of the conversation' (grep -c in server.mjs = 1). The operative half ('not a general shell') is judgement; no tool text states it.",
+    "mechanism": "ctx_* 只用于只读计算并压缩输出，不是通用 shell。"
+  },
+  {
+    "id": "4-3",
+    "section": "4",
+    "lines": "L390",
+    "quote": "（bili 管历史、ctx 管输出）见 §3B。",
+    "class": "delete-dup",
+    "evidence": "Same file §3B L373-L377 already carries the full two-layer table (billion-context vs context-mode, '管什么' row) and reports/context-tool-layers.md:12 restates it",
+    "mechanism": "dup of §3B table at AGENTS.md L373-L377"
+  },
+  {
+    "id": "4-4",
+    "section": "4",
+    "lines": "L390",
+    "quote": "三条执行通道选错的代价不是慢，而是把命令送出了 DSH 的策略范围",
+    "class": "keep-minimal",
+    "evidence": "No tool description states the consequence of picking the wrong channel; judgement/priority claim",
+    "mechanism": "选错通道 = 命令脱离 DSH 策略范围，不只是慢。"
+  },
+  {
+    "id": "4-5",
+    "section": "4",
+    "lines": "L394",
+    "quote": "| `ops_bash` | dsh-ops → niubash（`niu.exe`，BASH 5.3.20） | 宿主 sandbox / approvals / 后台 job |",
+    "class": "delete-dup",
+    "evidence": "ops_bash: `echo $BASH_VERSION` -> 5.3.20(1)-release, `$0` -> niu, `niu --version` -> 'Niubash 1.5.0 / rubash git 29bbf52481c3 / winuxcmd WinuxCmd 1.2.1'. Sandbox/approvals/job wording is emitted by the dsh-ops tool description itself (profiles/desktop/node_modules/dsh-ops/lib/shells/prompt.js:26,30-31).",
+    "mechanism": "engine+version come from `niu --version`/`$BASH_VERSION`; sandbox|approvals|job from dsh-ops prompt.js"
+  },
+  {
+    "id": "4-6",
+    "section": "4",
+    "lines": "L394",
+    "quote": "**workspace 内一切 shell 活，默认走这里**（§5）",
+    "class": "keep-minimal",
+    "evidence": "Routing preference; the tool descriptions describe capability, not which channel to prefer per task",
+    "mechanism": "workspace 内 shell 活默认走 ops_bash。"
+  },
+  {
+    "id": "4-7",
+    "section": "4",
+    "lines": "L395",
+    "quote": "| `pwsh` | PowerShell 7.6.6 | 同上 | Windows 原生语义：cmdlet、注册表、服务、COM |",
+    "class": "delete-dup",
+    "evidence": "ops_bash: `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion` -> 7.6.6 (self-reported). 'Windows-native semantics only (cmdlets, registry, services, COM)' is verbatim in the resident ops_bash tool description (reproduced from profiles/desktop/node_modules/dsh-ops/lib/shells/prompt.js).",
+    "mechanism": "version from pwsh itself; the 'Windows-native only' rule is already in the ops_bash tool description"
+  },
+  {
+    "id": "4-8",
+    "section": "4",
+    "lines": "L396",
+    "quote": "| `ctx_execute` | **Git Bash 5.3.15**（`/usr/bin/bash`），自带子进程 |",
+    "class": "delete-dup",
+    "evidence": "ctx_execute run: `$0` -> /usr/bin/bash, `BASH_VERSION` -> 5.3.15(2)-release, MSYSTEM=MINGW64 (the shell reports its own identity)",
+    "mechanism": "`echo $0; echo $BASH_VERSION` inside ctx_execute already answers this"
+  },
+  {
+    "id": "4-9",
+    "section": "4",
+    "lines": "L396",
+    "quote": "**无**——不受 DSH 权限预设与文件 sandbox 约束",
+    "class": "keep-minimal",
+    "evidence": "Partially checkable: ctx_execute's schema has no sandbox_permissions argument and it ran with cwd /c/Users/20484/.dsh/profiles/desktop (outside the workspace). The 'outside DSH presets' half is NOT falsifiable in this session (policy = danger-full-access, so nothing would deny) -> unverified",
+    "mechanism": "ctx_execute 不受 DSH 权限预设/文件 sandbox 约束。"
+  },
+  {
+    "id": "4-10",
+    "section": "4",
+    "lines": "L396",
+    "quote": "只用于「只读计算 + 压缩输出」",
+    "class": "keep-minimal",
+    "evidence": "Tool description says ctx_execute 'Runs code in a sandboxed subprocess in the project directory' but never restricts it to read-only computation; the read-only restriction is this document's policy",
+    "mechanism": "ctx_execute 只做只读计算并压缩输出。"
+  },
+  {
+    "id": "4-11",
+    "section": "4",
+    "lines": "L398-L399",
+    "quote": "铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**",
+    "class": "delete-dup",
+    "evidence": "Third restatement in this file: AGENTS.md L384 ('破坏性 / 要写文件 / 要审批 / workspace 之外 -> ops_bash 或 pwsh，永不 ctx_execute'), L446-L448, and reports/context-tool-layers.md:54",
+    "mechanism": "dup of L384 (and L446-L448 / context-tool-layers.md:54)"
+  },
+  {
+    "id": "4-12",
+    "section": "4",
+    "lines": "L399-L402",
+    "quote": "三条通道**不是同一个 shell**（2026-12-12 实测）",
+    "class": "delete-dup",
+    "evidence": "One command per channel answers it: ops_bash `$0`=niu / `$BASH_VERSION`=5.3.20(1) / MSYSTEM empty; ctx_execute `$0`=/usr/bin/bash / 5.3.15(2) / MSYSTEM=MINGW64",
+    "mechanism": "`echo $0 $BASH_VERSION $MSYSTEM` per channel emits the difference"
+  },
+  {
+    "id": "4-13",
+    "section": "4",
+    "lines": "L399-L400",
+    "quote": "三条通道**不是同一个 shell**（2026-12-12 实测）：`ctx_execute` 里 `jq`",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ctx_execute `command -v jq` -> empty, rc=1. Environment fact; no tool text states it and no script on disk emits it (measurement not machine-emitted)",
+    "mechanism": "ctx_execute 里没有 jq。"
+  },
+  {
+    "id": "4-14",
+    "section": "4",
+    "lines": "L400",
+    "quote": "`rg` 落在 `/c/Tools`",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ctx_execute `command -v rg` -> /c/Tools/ripgrep/rg. Environment fact, not machine-emitted",
+    "mechanism": "ctx_execute 的 rg 是 /c/Tools/ripgrep/rg。"
+  },
+  {
+    "id": "4-15",
+    "section": "4",
+    "lines": "L400",
+    "quote": "工作目录是 `~/.dsh/profiles/desktop` **不是** workspace",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ctx_execute `pwd` -> /c/Users/20484/.dsh/profiles/desktop (session cwd is C:\\Users\\20484\\Documents\\Default Project)",
+    "mechanism": "ctx_execute 的 cwd 是 ~/.dsh/profiles/desktop，要用绝对路径或先 cd。"
+  },
+  {
+    "id": "4-16",
+    "section": "4",
+    "lines": "L401-L402",
+    "quote": "**Git Bash 5.3.15**（`$0=/usr/bin/bash`，\n`MSYSTEM=MINGW64`）",
+    "class": "delete-dup",
+    "evidence": "Self-reported by the shell this sentence describes: `$0`=/usr/bin/bash and `MSYSTEM`=MINGW64 in ctx_execute; identical to what `echo $0 $MSYSTEM` prints",
+    "mechanism": "emitted by `echo $0 $MSYSTEM` inside ctx_execute"
+  },
+  {
+    "id": "4-17",
+    "section": "4",
+    "lines": "L401",
+    "quote": "它的上一层起在 `cmd.exe` 之上",
+    "class": "keep-minimal",
+    "evidence": "unverified: I did not walk the ctx_execute parent process chain in this session",
+    "mechanism": "ctx_execute 由 cmd.exe 之上的一层启动。"
+  },
+  {
+    "id": "4-18",
+    "section": "4",
+    "lines": "L404",
+    "quote": "**静默改写的准确归属**（2026-12-12 五次对照，别把两件事并成一条）",
+    "class": "keep-minimal",
+    "evidence": "Section heading + provenance; no machine source",
+    "mechanism": "静默改写要分两条归因。"
+  },
+  {
+    "id": "4-19",
+    "section": "4",
+    "lines": "L408",
+    "quote": "| 位置操作数 `/etc/passwd` | `…\\winuxcmd\\etc\\passwd` | `D:/Git/etc/passwd` |",
+    "class": "keep-minimal",
+    "evidence": "Reproduced both arms: ops_bash `D:/python.exe -c print(sys.argv)` /etc/passwd -> C:\\Users\\20484\\.dsh\\dsh-ops\\shells\\niubash-prepared\\e3765d43...\\winuxcmd\\etc\\passwd; ctx_execute same call -> D:/Git/etc/passwd. Measurement, no script emits it",
+    "mechanism": "位置操作数在两边各映射到自己的虚拟根（niubash: winuxcmd\\，Git Bash: D:/Git/）。"
+  },
+  {
+    "id": "4-20",
+    "section": "4",
+    "lines": "L409",
+    "quote": "| `--flag=value` 的值 | **不改写** | **改写**（`--out=/etc/y`→`--out=D:/Git/etc/y`） |",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ops_bash -> ['--out=/etc/y', '--path=/a/b'] unchanged; ctx_execute -> ['--out=D:/Git/etc/y', '--path=A:/b']. Measurement, no script emits it",
+    "mechanism": "只有 Git Bash 改写 --flag=value 的值；niubash 不改。"
+  },
+  {
+    "id": "4-21",
+    "section": "4",
+    "lines": "L410",
+    "quote": "| `awk '/x/{…}'` 用 **MSYS gawk** | 正常 | 正常 |",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ops_bash `echo x | awk '/x/{print \"OK\"}'` x3 -> OK/OK/OK, `command -v awk` -> /usr/bin/awk (md5 64b80a634a91871d3d9077ae834e887a = winuxcmd awk.exe); ctx_execute /usr/bin/awk -> OK",
+    "mechanism": "默认解析到的 awk 在两边都正常。"
+  },
+  {
+    "id": "4-22",
+    "section": "4",
+    "lines": "L411",
+    "quote": "| `awk '/x/{…}'` 用 **winuxcmd 原生 `awk.exe`** | 正常 | `/x/`→`X:/` → `syntax error` |",
+    "class": "keep-minimal",
+    "evidence": "Reproduced exactly: in ctx_execute, `echo x | <niubash-prepared>/.../winuxcmd/usr/bin/awk.exe '/x/{print \"OK\"}'` -> \"awk: cmd. line:1: X:/{print \"OK\"} ... syntax error\"; control with MSYS2_ARG_CONV_EXCL='*' -> OK",
+    "mechanism": "Git Bash exec 到 winuxcmd awk.exe 时程序文本被当路径改写。"
+  },
+  {
+    "id": "4-23",
+    "section": "4",
+    "lines": "L413-L414",
+    "quote": "关键区分：**awk 被破坏不是 Git Bash 的问题，而是「MSYS argv 转换」撞上「winuxcmd 原生 exe」的跨工具链",
+    "class": "keep-minimal",
+    "evidence": "Causal control reproduced: same Git Bash + same program, only difference is which awk.exe is exec'd and MSYS2_ARG_CONV_EXCL='*' flips the result to OK -> the MSYS argv conversion is the cause, not the shell",
+    "mechanism": "破坏来自 MSYS argv 转换 x winuxcmd 原生 exe，不是 Git Bash 本身。"
+  },
+  {
+    "id": "4-24",
+    "section": "4",
+    "lines": "L414-L416",
+    "quote": "唯一触发条件是**在 Git Bash 里 exec 到 winuxcmd 的 `awk.exe`**",
+    "class": "keep-minimal",
+    "evidence": "Reproduced both directions: nested `D:/Git/usr/bin/bash.exe -c` inherits a PATH whose first entries are winuxcmd/usr/{local/,}bin -> awk breaks (X:/ syntax error); `bash.exe -lc` resolves /usr/bin/awk -> OK",
+    "mechanism": "只有 Git Bash 解析到 winuxcmd 的 awk.exe 时才会崩。"
+  },
+  {
+    "id": "4-25",
+    "section": "4",
+    "lines": "L416-L418",
+    "quote": "所以判据是**解析到哪个 awk**：2026-12-12 22:22 复测 `ctx_execute` 的 `command -v awk` 就是",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ctx_execute `command -v awk` -> /usr/bin/awk; PATH first segment /mingw64/bin:/usr/bin; `awk '/x/{print \"OK\"}'` x3 -> OK/OK/OK. Measurement (no script on disk emits it)",
+    "mechanism": "判据 = command -v awk 指向哪个 awk。"
+  },
+  {
+    "id": "4-26",
+    "section": "4",
+    "lines": "L418-L419",
+    "quote": "三种修法都验证过：改用 `/usr/bin/awk`、",
+    "class": "keep-minimal",
+    "evidence": "All three reproduced in ctx_execute: /usr/bin/awk -> OK; MSYS2_ARG_CONV_EXCL='*' with winuxcmd awk -> OK; `bash -lc 'command -v awk; ...'` -> /usr/bin/awk + OK",
+    "mechanism": "/usr/bin/awk、MSYS2_ARG_CONV_EXCL='*'、bash -lc 三种修法都有效。"
+  },
+  {
+    "id": "4-27",
+    "section": "4",
+    "lines": "L419-L421",
+    "quote": "反过来**在 `ops_bash` 里显式调 Git Bash 的 `bash.exe` 再跑 awk 才会崩**",
+    "class": "keep-minimal",
+    "evidence": "CONTRADICTED IN PART: `D:/Git/usr/bin/bash.exe -lc \"echo x | awk '/x/{print \\\"OK\\\"}'\"` -> OK (PATH resolves /usr/bin/awk); the same with `-c` -> X:/ syntax error. So it breaks only when the nested shell inherits the winuxcmd-prefixed PATH, not on every explicit bash.exe call",
+    "mechanism": "只有嵌套 bash 继承了 winuxcmd PATH 时 awk 才崩（-lc 不崩，-c 崩）。"
+  },
+  {
+    "id": "4-28",
+    "section": "4",
+    "lines": "L421-L422",
+    "quote": "`--flag=value` 那行归属无疑（四组对照：`ops_bash` 直跑未改写；`ctx_execute`",
+    "class": "keep-minimal",
+    "evidence": "Reproduced the two decisive arms: ops_bash direct -> --out=/etc/y unchanged; ctx_execute -> --out=D:/Git/etc/y; ops_bash -> nested bash.exe -lc -> --out=D:/Git/etc/y (rewrite returns)",
+    "mechanism": "--flag=value 只在 Git Bash 层被改写，niubash 层不改。"
+  },
+  {
+    "id": "4-29",
+    "section": "4",
+    "lines": "L422-L423",
+    "quote": "同一句命令两边结果可以不同，**不要拿 `ctx_execute` 的输出",
+    "class": "keep-minimal",
+    "evidence": "Demonstrated by my own runs: identical python -c argv call yields winuxcmd\\etc\\passwd under ops_bash and D:/Git/etc/passwd under ctx_execute",
+    "mechanism": "ctx_execute 的输出不能当 ops_bash 的事实。"
+  },
+  {
+    "id": "4-30",
+    "section": "4",
+    "lines": "L425-L427",
+    "quote": "Trigger——命中任意一条就**先砍量**",
+    "class": "delete-dup",
+    "evidence": "ctx MCP server instructions emit the same trigger verbatim: 'When a step counts, sums, filters or finds something in over about 20 lines of data (logs, test or build output, big JSON or CSV, long files, web pages), use ctx_execute and print only the answer' (grep -c in AppData/Roaming/npm/node_modules/context-mode/server.mjs = 1)",
+    "mechanism": "dup of ctx server instructions (>20 lines threshold)"
+  },
+  {
+    "id": "4-31",
+    "section": "4",
+    "lines": "L425",
+    "quote": "（`| wc -l`、`| head`、`Select-Object -First N`）",
+    "class": "delete-dup",
+    "evidence": "ops_bash tool description (prompt.js renderBashGuidance + the resident ops_bash description) already says: 'Bound long output at the source (| Select-Object -First N, or redirect to a file and read a slice) instead of printing it and trimming afterwards.'",
+    "mechanism": "dup of the ops_bash tool description's bound-at-source sentence"
+  },
+  {
+    "id": "4-32",
+    "section": "4",
+    "lines": "L427-L428",
+    "quote": "拒绝整读——用\n`file=` 只打印真正需要的切片。",
+    "class": "delete-dup",
+    "evidence": "server.mjs instructions: \"A large tool result is indexed and cut to its best-matching parts; ctx_search finds the rest. A large file's Read is denied: use offset and limit, or ctx_execute with file set.\" (grep -c 'A large file's Read is denied' = 1)",
+    "mechanism": "dup of ctx server instructions + ctx_execute `file` param description"
+  },
+  {
+    "id": "4-33",
+    "section": "4",
+    "lines": "L432",
+    "quote": "| count/sum/filter/find in >20 lines，且只读 | `ctx_execute`，只打印答案 | 把原始输出整段倒出来 |",
+    "class": "delete-dup",
+    "evidence": "Same sentence in server.mjs: 'When a step counts, sums, filters or finds something in over about 20 lines of data ... use ctx_execute and print only the answer, not a raw Bash or Read result.'",
+    "mechanism": "dup of ctx server instructions"
+  },
+  {
+    "id": "4-34",
+    "section": "4",
+    "lines": "L433",
+    "quote": "| 同样的统计，但要写文件/要审批/workspace 外 | `ops_bash` 或 `pwsh`（先 `\\| wc -l`、`\\| head`） | `ctx_execute` |",
+    "class": "delete-dup",
+    "evidence": "Duplicate of AGENTS.md L384 and L446-L448 in the same file; the approval half is the resident ops_bash description sentence 'The host session sandbox remains authoritative; a denial or rejected approval must not be bypassed by switching shells.'",
+    "mechanism": "dup of L384 / L446-L448 + ops_bash description"
+  },
+  {
+    "id": "4-35",
+    "section": "4",
+    "lines": "L434",
+    "quote": "| 几条命令 + 几个问题一次问完 | `ctx_batch` | 一连串分开的调用 |",
+    "class": "delete-dup",
+    "evidence": "ctx_batch description: 'Runs several shell commands, then answers several search queries over their combined output, in one call. Use it to collect facts from more than one command at once' (server.mjs)",
+    "mechanism": "dup of the ctx_batch tool description"
+  },
+  {
+    "id": "4-36",
+    "section": "4",
+    "lines": "L435",
+    "quote": "| 找回被大结果切掉的片段 | `ctx_search` | 重跑命令 |",
+    "class": "delete-dup",
+    "evidence": "server.mjs: 'A large tool result is indexed and cut to its best-matching parts; ctx_search finds the rest.' plus ctx_search description 'Searches content stored with ctx_index and earlier sandbox output'",
+    "mechanism": "dup of ctx_search description + server instructions"
+  },
+  {
+    "id": "4-37",
+    "section": "4",
+    "lines": "L436",
+    "quote": "| 反复查阅的参考资料 | `ctx_index` 一次，之后 `ctx_search` | 每轮重读文件 |",
+    "class": "delete-dup",
+    "evidence": "ctx_index description: 'Use it for documentation or large files you will query more than once, then use ctx_search instead of reading the content again.' (server.mjs)",
+    "mechanism": "dup of the ctx_index tool description"
+  },
+  {
+    "id": "4-38",
+    "section": "4",
+    "lines": "L437",
+    "quote": "| 跨轮携带决策/状态 | `ctx_resume` | 从零重推 |",
+    "class": "delete-dup",
+    "evidence": "ctx_resume description: 'Returns a summary of up to 2 KB for this session: the last task and user request, files changed, open errors, and search terms for ctx_search.' (server.mjs)",
+    "mechanism": "dup of the ctx_resume tool description"
+  },
+  {
+    "id": "4-39",
+    "section": "4",
+    "lines": "L438",
+    "quote": "| 证明省了多少 | `ctx_stats` | 相信 README |",
+    "class": "delete-dup",
+    "evidence": "ctx_stats description: 'Reports the bytes context-mode kept out of the chat: a text report (bars, per tool, per agent) and a Markdown table.' (server.mjs)",
+    "mechanism": "dup of the ctx_stats tool description"
+  },
+  {
+    "id": "4-40",
+    "section": "4",
+    "lines": "L439",
+    "quote": "| 自检安装 | `ctx_doctor` | 猜为什么工具不在 |",
+    "class": "delete-dup",
+    "evidence": "ctx_doctor description: 'Checks this context-mode install and reports a table with one row per check... Use it when the user asks whether context-mode works, or after a context-mode error.' (server.mjs)",
+    "mechanism": "dup of the ctx_doctor tool description"
+  },
+  {
+    "id": "4-41",
+    "section": "4",
+    "lines": "L440",
+    "quote": "| 删除已索引数据 | `ctx_purge`（破坏性，先问） | — |",
+    "class": "delete-dup",
+    "evidence": "ctx_purge description: 'Deletes stored data: one session, one indexed source, or everything stored for this project. This cannot be undone. Use it only when the user asks to forget or reset data.'",
+    "mechanism": "dup of the ctx_purge tool description"
+  },
+  {
+    "id": "4-42",
+    "section": "4",
+    "lines": "L442",
+    "quote": "**Print the answer, not the evidence.** 打一行的脚本胜过打 300 行的 grep。",
+    "class": "delete-dup",
+    "evidence": "server.mjs: 'use ctx_execute and print only the answer, not a raw Bash or Read result' and ctx_execute description 'Write code that prints only the answer, not the raw data.'",
+    "mechanism": "dup of ctx server instructions / ctx_execute description"
+  },
+  {
+    "id": "4-43",
+    "section": "4",
+    "lines": "L442-L443",
+    "quote": "输出可能大就设 `intent`：\n  匹配段落回来、全文留在本地索引里供 `ctx_search`。",
+    "class": "delete-dup",
+    "evidence": "ctx_execute `intent` param description (server.mjs): 'Set `intent` when output may be large: the matching sections come back and the full output is indexed for ctx_search.'",
+    "mechanism": "dup of the ctx_execute `intent` parameter description"
+  },
+  {
+    "id": "4-44",
+    "section": "4",
+    "lines": "L443-L444",
+    "quote": "语言按任务选：`shell` 管道一行、`python` 解析/算术、",
+    "class": "keep-minimal",
+    "evidence": "Tool description only lists available runtimes ('shell, powershell, javascript, typescript, python, or another runtime on PATH'); the per-task mapping is judgement",
+    "mechanism": "按任务选语言：shell 管道、python 解析、javascript 处理 JSON。"
+  },
+  {
+    "id": "4-45",
+    "section": "4",
+    "lines": "L445-L446",
+    "quote": "`ctx_execute` 自带子进程，**不在** DSH 权限预设与文件",
+    "class": "keep-minimal",
+    "evidence": "unverified in this session (policy=danger-full-access, so no denial is produced either way). Note the ctx_execute description says 'sandboxed subprocess in the project directory', which describes its own sandbox, not DSH's presets",
+    "mechanism": "ctx_execute 不受 DSH 权限预设与文件 sandbox 管辖。"
+  },
+  {
+    "id": "4-46",
+    "section": "4",
+    "lines": "L446-L448",
+    "quote": "只接受「只读或幂等、且在 workspace 内」的计算；破坏性/需审批/workspace 外 → `ops_bash`、",
+    "class": "delete-dup",
+    "evidence": "Duplicate of AGENTS.md L384 in the same file, of L398-L399 earlier in this section, and of reports/context-tool-layers.md:54 ('破坏性操作 / 要写文件 / 要审批 / workspace 之外 → ops_bash 或 pwsh，永不 ctx_execute')",
+    "mechanism": "dup of L384 / L398-L399 / context-tool-layers.md:54"
+  },
+  {
+    "id": "4-47",
+    "section": "4",
+    "lines": "L447-L448",
+    "quote": "`bash` 不是独立挂载的工具，但 `ops_bash` 本身就是 bash（niubash，见 §5）",
+    "class": "keep-minimal",
+    "evidence": "Corrects a specific misreading recorded in this workspace ('bash 没挂载' -> 'only ctx_execute'); the premise is verified (`$0`=niu, BASH 5.3.20 in ops_bash), but no tool text states the inference rule",
+    "mechanism": "ops_bash 就是 bash；bash 未挂载不等于只能走 ctx_execute。"
+  },
+  {
+    "id": "4-48",
+    "section": "4",
+    "lines": "L449-L450",
+    "quote": "**`Read` 拒绝非 UTF-8 字节**（`invalid UTF-8 text` 是错误不是截断，`ctx_execute(file=…)` 同样撞墙）：",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ops_inspect_local_file reports/@WanaDecryptor@.exe.lnk -> 'error: ERR_INVALID_ENCODING / File is not valid UTF-8'. DISCREPANCY on the remedy: `iconv` is NOT on PATH in ops_bash ('niu: line 1: iconv: command not found', rc=1) though it exists in ctx_execute (/usr/bin/iconv, libiconv 1.19); the python decode path works",
+    "mechanism": "Read 拒非 UTF-8；在 ctx_execute 里 iconv 或用 python 以 replace 解码。"
+  },
+  {
+    "id": "4-49",
+    "section": "4",
+    "lines": "L451-L452",
+    "quote": "**`.asar` 是一个文件不是目录**：`cd` 报 `Not a directory`，`rg -a` 在 NUL 串附近什么也不返回",
+    "class": "keep-minimal",
+    "evidence": "Reproduced the cd half: `cd .../resources/app.asar` -> 'Not a directory'. The rg half did NOT reproduce: `rg -a -c flutter app.asar` -> 3 and `rg -a -c onProgress` -> 115 (matched), so `rg -a` does find strings in the asar",
+    "mechanism": ".asar 是文件；cd 报 Not a directory，按字节偏移读。"
+  },
+  {
+    "id": "4-50",
+    "section": "4",
+    "lines": "L452-L453",
+    "quote": "「grep 没找到」什么都不能证明。按字节偏移读（`re.finditer` 后",
+    "class": "keep-minimal",
+    "evidence": "Pattern is sound and the accompanying int requirement is real: slicing with a float raises 'TypeError: slice indices must be integers or None or have an __index__ method' (verified with D:/python.exe)",
+    "mechanism": "在 asar 里按 finditer 的偏移取 data[n-450:n+450] 并清 NUL。"
+  },
+  {
+    "id": "4-51",
+    "section": "4",
+    "lines": "L453",
+    "quote": "偏移必须是 int（否则 `int() argument must be a string, a bytes-like object or a number`）",
+    "class": "delete-dup",
+    "evidence": "The quoted text is the interpreter's own message; D:/python.exe `int((1,2))` -> \"TypeError: int() argument must be a string, a bytes-like object or a real number, not 'tuple'\" (Python prints it)",
+    "mechanism": "python 自己会打印该 TypeError，不必抄进文档"
+  },
+  {
+    "id": "4-52",
+    "section": "4",
+    "lines": "L454-L455",
+    "quote": "若 `ctx_*` 全缺：MCP server 没起——确认",
+    "class": "keep-minimal",
+    "evidence": "Diagnostic ordering/judgement; no tool text emits this triage rule",
+    "mechanism": "ctx_* 全缺先查 MCP server 是否起来。"
+  },
+  {
+    "id": "4-53",
+    "section": "4",
+    "lines": "L455-L456",
+    "quote": "`plugins/context-mode-mcp/cordis.patch.yml` 里的解释器是 Node ≥ 24.15。",
+    "class": "delete-dup",
+    "evidence": "The requirement is emitted by the server itself: server.mjs has `var NODE_MIN = \"24.15.0\"` and 'Context Mode needs Node 24.15.0 or newer'. Verified on disk: cordis.patch.yml:7 points at 'C:\\Program Files\\nodejs\\node.exe', which is v24.18.0; cli.mjs exists (490255 B)",
+    "mechanism": "server.mjs NODE_MIN 会自己报版本要求"
+  },
+  {
+    "id": "4-54",
+    "section": "4",
+    "lines": "L457-L459",
+    "quote": "`--agent codex` 是必需而非装饰：没有 agent id 服务器对每次调用都回 `Error: Project source --agent is",
+    "class": "delete-dup",
+    "evidence": "The message is a code template in server.mjs: 'Project source ${kind} is missing. Fix: run ctx_doctor.' The --agent value flows into that `${kind}` (ctx_execute was launched with --agent codex per plugins/context-mode-mcp/cordis.patch.yml:11-12)",
+    "mechanism": "server.mjs 的 'Project source ${kind} is missing' 模板自己会报"
+  },
+  {
+    "id": "4-55",
+    "section": "4",
+    "lines": "L458-L459",
+    "quote": "hook 那一半从未安装也未被使用——只有",
+    "class": "keep-minimal",
+    "evidence": "Consistent with disk: the active profile (profiles/desktop/cordis.patch.yml) has no context-mode hook entry (grep 'context-mode' hits only 'hooksDenyBypass: true'); absence is weak evidence, so treat the 'never installed' claim as unverified-in-detail",
+    "mechanism": "只用 context-mode 的 MCP 工具，hook 那半没装。"
+  },
+  {
+    "id": "5-1",
+    "section": "5",
+    "lines": "L461",
+    "quote": "## 5. Shell habits: `ops_bash` first, `pwsh` only for Windows-native",
+    "class": "keep-minimal",
+    "evidence": "Heading only, no assertion beyond the policy restated below",
+    "mechanism": "Keep: shell 习惯小节标题"
+  },
+  {
+    "id": "5-2",
+    "section": "5",
+    "lines": "L463",
+    "quote": "实测 2026-12-12（从 `ops_bash` 内部计时，n=8×3 轮，**报范围不报点值**）。",
+    "class": "keep-minimal",
+    "evidence": "Provenance only. Searched for a harness: tmp/bench_*.py are all MCP/orchestrator overhead (bench_overhead.py imports stack_mcp), reports/*bench*.{py,sh,ps1} for shells do not exist -> measurement not machine-emitted",
+    "mechanism": "标注测量来源与报范围而非点值。"
+  },
+  {
+    "id": "5-3",
+    "section": "5",
+    "lines": "L464-L465",
+    "quote": "**`ops_bash` 已经不是 Git Bash**：它的引擎是 dsh-ops 的 niubash（`niu.exe`，BASH 5.3.20，",
+    "class": "delete-dup",
+    "evidence": "Self-reported: ops_bash `$BASH_VERSION` -> 5.3.20(1)-release, `$0` -> niu, `niu --version` -> 'Niubash 1.5.0 - bash-compatible shell for Windows...; rubash git 29bbf52481c3; winuxcmd WinuxCmd 1.2.1'",
+    "mechanism": "`niu --version` / `$BASH_VERSION` 已经回答引擎是什么"
+  },
+  {
+    "id": "5-4",
+    "section": "5",
+    "lines": "L465",
+    "quote": "所以下面这条整体结论与 2026-11-20 那版相反",
+    "class": "keep-minimal",
+    "evidence": "Historical note that prevents citing the superseded timing conclusion; no machine source",
+    "mechanism": "本条结论取代 2026-11-20 版。"
+  },
+  {
+    "id": "5-5",
+    "section": "5",
+    "lines": "L469",
+    "quote": "| `git` **直接**在 `ops_bash` 里跑 | **32–93 ms** |",
+    "class": "keep-minimal",
+    "evidence": "measurement not machine-emitted (no harness on disk). My own 3-run re-measure in ops_bash: 79 / 85 / 90 ms — same order; the text's range sits slightly lower",
+    "mechanism": "直接跑 git 是三条路径里最省的。"
+  },
+  {
+    "id": "5-6",
+    "section": "5",
+    "lines": "L470",
+    "quote": "| 同一条命令再套一层 `bash -lc` | 131–306 ms（≈4–5x） |",
+    "class": "keep-minimal",
+    "evidence": "measurement not machine-emitted. My re-measure (same command, `date +%s%N` around it): 208 / 221 / 233 ms vs direct 79 / 85 / 90 ms -> factor ~2.6x, not 4-5x; order of magnitude holds, the ratio does not",
+    "mechanism": "套一层 bash -lc 慢 2-5x。"
+  },
+  {
+    "id": "5-7",
+    "section": "5",
+    "lines": "L471",
+    "quote": "| 同一条命令改用 `pwsh -NoProfile -NonInteractive -Command` | 329–550 ms（≈10x） |",
+    "class": "keep-minimal",
+    "evidence": "measurement not machine-emitted. My re-measure: 430 / 444 / 471 ms vs direct 79-90 ms -> ~5x, not 10x; pwsh 7.6.6 confirmed via $PSVersionTable",
+    "mechanism": "换 pwsh 慢一个量级。"
+  },
+  {
+    "id": "5-8",
+    "section": "5",
+    "lines": "L473-L474",
+    "quote": "区间不是误差，是真实抖动（同一脚本连跑三轮：native `32/65/40`、`bash -lc` `134/131/213`、",
+    "class": "keep-minimal",
+    "evidence": "measurement not machine-emitted; my own runs also jitter (direct 79/85/90, bash -lc 208/221/233, pwsh 430/444/471), so the 'report ranges, not points' advice reproduces",
+    "mechanism": "报量级与比例，不抄绝对毫秒。"
+  },
+  {
+    "id": "5-9",
+    "section": "5",
+    "lines": "L476",
+    "quote": "结论：**不要为了\"用 bash\"再嵌一层 bash，也不要为了跑 `git`/`node`/`python` 去换 pwsh。**",
+    "class": "keep-minimal",
+    "evidence": "Judgement backed by the (re-measured) cost ordering: direct < nested bash < pwsh in every run I did",
+    "mechanism": "别为了用 bash 再嵌 bash，别为跑 git/node/python 换 pwsh。"
+  },
+  {
+    "id": "5-10",
+    "section": "5",
+    "lines": "L477-L478",
+    "quote": "`pwsh` 只留给真正的 Windows 原生语义",
+    "class": "delete-dup",
+    "evidence": "Resident ops_bash tool description already ends with: 'Keep pwsh for Windows-native semantics only (cmdlets, registry, services, COM)' — same sentence, and it is also the L395 table row",
+    "mechanism": "dup of the ops_bash tool description and of L395"
+  },
+  {
+    "id": "5-11",
+    "section": "5",
+    "lines": "L480-L481",
+    "quote": "**默认 `ops_bash`**：workspace 内的 shell 活（git / node / python / xerj / jadx / jeb /",
+    "class": "delete-dup",
+    "evidence": "Same routing instruction as the §4 table row at L394 ('workspace 内一切 shell 活，默认走这里')",
+    "mechanism": "dup of L394"
+  },
+  {
+    "id": "5-12",
+    "section": "5",
+    "lines": "L481-L483",
+    "quote": "管道 / 循环 / heredoc）都在这里直接写。它的 POSIX 语义比 Git Bash 严格更好：\n  36/39 探针通过，且**不会**改写 `--flag=value` 的值",
+    "class": "keep-minimal",
+    "evidence": "36/39 is not machine-emitted: reports/shell-engine-comparison.md:22 states it, but the harness it cites (reports/shell-compat-probe.sh) does not exist on disk. The --flag=value half I reproduced directly (ops_bash keeps '--out=/etc/y' verbatim)",
+    "mechanism": "niubash 36/39 探针通过且不改写 --flag=value。"
+  },
+  {
+    "id": "5-13",
+    "section": "5",
+    "lines": "L484-L485",
+    "quote": "**那是跨工具链的 exec 差异，不是 shell 差异**，",
+    "class": "keep-minimal",
+    "evidence": "Interpretive correction preventing a wrong generalisation; the underlying facts are reproduced in §4 (MSYS2_ARG_CONV_EXCL control flips the outcome)",
+    "mechanism": "awk 差异是跨工具链 exec 差异，不是 shell 差异。"
+  },
+  {
+    "id": "5-14",
+    "section": "5",
+    "lines": "L487-L489",
+    "quote": "`python -c ... /etc/passwd --out=/etc/y --path=/a/b` →",
+    "class": "keep-minimal",
+    "evidence": "Reproduced exactly both arms: ops_bash -> [winuxcmd\\etc\\passwd, '--out=/etc/y', '--path=/a/b']; ctx_execute -> ['D:/Git/etc/passwd', '--out=D:/Git/etc/y', '--path=A:/b']",
+    "mechanism": "同一条命令两边 argv 对照。"
+  },
+  {
+    "id": "5-15",
+    "section": "5",
+    "lines": "L491-L492",
+    "quote": "即：**位置操作数两边都被映射到各自的虚拟根**（只是根不同），而**只有 Git Bash 还会改写",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: position operands map to winuxcmd\\etc\\passwd (niubash) vs D:/Git/etc/passwd (Git Bash); only Git Bash rewrote --out=/etc/y. Mechanism control: MSYS2_ARG_CONV_EXCL='*' restores the literal",
+    "mechanism": "位置操作数两边都映射；只有 Git Bash 改写 --flag=value。"
+  },
+  {
+    "id": "5-16",
+    "section": "5",
+    "lines": "L493-L495",
+    "quote": "niubash 的 `/usr`、`/etc`、`/opt`、`/var` 是**它自己的**虚拟根",
+    "class": "keep-minimal",
+    "evidence": "Verified: ops_bash `ls -d /usr /etc /opt /var` all exist; `md5sum /usr/bin/awk` = 64b80a634a91871d3d9077ae834e887a = winuxcmd/usr/bin/awk.exe under ~/.dsh/dsh-ops/shells/niubash-prepared/e3765d43.../; `/c` and `/d` list real drives",
+    "mechanism": "/usr /etc /opt /var 是 niubash 虚拟根；真实盘符用 /c、/d。"
+  },
+  {
+    "id": "5-17",
+    "section": "5",
+    "lines": "L497-L498",
+    "quote": "niubash（`ops_bash`）：`ls -d /proc` → `No such file or directory`；",
+    "class": "keep-minimal",
+    "evidence": "Reproduced verbatim: `ls -d /proc` -> \"ls: cannot access '/proc': No such file or directory\"; `cat /proc/self/cmdline` -> \"niu: line 1: cat: /proc/self/cmdline: No such file or directory\"; `stat /proc/self/cmdline` -> cannot statx",
+    "mechanism": "niubash 里 /proc 不存在。"
+  },
+  {
+    "id": "5-18",
+    "section": "5",
+    "lines": "L499",
+    "quote": "但 `test -e /proc/self/cmdline` 返回**真**——假阳性。",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: `test -e /proc/self/cmdline && echo TRUE` -> TRUE while ls/cat/stat all fail -> genuine false positive in niubash",
+    "mechanism": "test -e 在 niubash 里对 /proc 会假阳性。"
+  },
+  {
+    "id": "5-19",
+    "section": "5",
+    "lines": "L499-L501",
+    "quote": "`ls -d /proc` 成功、`wc -l < /proc/self/status` → 17，**而原生 `python` 的",
+    "class": "keep-minimal",
+    "evidence": "Reproduced exactly: ctx_execute `ls -d /proc` -> /proc; `wc -l < /proc/self/status` -> 17; native `D:/python.exe -c os.path.isdir('/proc')` -> False",
+    "mechanism": "Git Bash 的 /proc 只对 MSYS 程序可见。"
+  },
+  {
+    "id": "5-20",
+    "section": "5",
+    "lines": "L502-L504",
+    "quote": "两处都是同一条规律（虚拟根只对本工具链生效），**别交叉引用结论**。",
+    "class": "keep-minimal",
+    "evidence": "Rule inferred from the two reproduced /proc results; no tool text emits it",
+    "mechanism": "虚拟根只对本工具链生效，别交叉引用。"
+  },
+  {
+    "id": "5-21",
+    "section": "5",
+    "lines": "L505-L507",
+    "quote": "**`jq` 在 `ops_bash` 里不在 PATH**（`command -v jq` → 空），`bash -lc` 才把 `D:\\jq`",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ops_bash `command -v jq` -> empty rc=1; `bash -lc 'command -v jq'` -> /d/jq/jq.exe; `command -v rg` -> .../niubash-prepared/e3765d43.../winuxcmd/usr/bin/rg.exe",
+    "mechanism": "jq 不在 niubash PATH；需要时用绝对路径或 bash -lc。"
+  },
+  {
+    "id": "5-22",
+    "section": "5",
+    "lines": "L508-L509",
+    "quote": "**`LC_CTYPE` 仍未设置**（实测 `lc=unset`），所以 `${#中文}` = **6**（按字节）、",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: ops_bash `LC_CTYPE` unset; `v=中文; ${#v}` -> 6; `${v:0:1}` -> mojibake byte. The mechanism is in dsh-ops: constants.js:72-77 ENV_OVERRIDES pins LC_MESSAGES but not LC_CTYPE, and constants.js:102-106 only forwards ambient LC_ALL",
+    "mechanism": "LC_CTYPE 未设，CJK 长度按字节。"
+  },
+  {
+    "id": "5-23",
+    "section": "5",
+    "lines": "L510-L511",
+    "quote": "在**启动 DSH 的环境**里设 `LC_CTYPE=C.UTF-8`（不是 `LC_ALL=C`），一行即可。",
+    "class": "keep-minimal",
+    "evidence": "Verified both arms: `LC_CTYPE=C.UTF-8 bash -c 'v=中文; echo \"${#v} [${v:0:1}]\"'` -> '2 [中]'; control without it -> '6 [mojibake]'",
+    "mechanism": "设 LC_CTYPE=C.UTF-8 即可修复 CJK 长度。"
+  },
+  {
+    "id": "5-24",
+    "section": "5",
+    "lines": "L512",
+    "quote": "任何 CJK 长度/截断计算都不要用 `${#v}` / `${v:0:n}`，用 python。",
+    "class": "keep-minimal",
+    "evidence": "Derived rule from the reproduced byte-vs-char behaviour; judgement about which tool to use",
+    "mechanism": "CJK 长度/截断用 python，不用 ${#v}。"
+  },
+  {
+    "id": "5-25",
+    "section": "5",
+    "lines": "L513-L515",
+    "quote": "**别在 `ops_bash` 里再套一层 Git Bash**：显式调用 `bash.exe` 会把 Git Bash 那套",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: nested `D:/Git/usr/bin/bash.exe -lc` re-introduced the rewrite ('--out=D:/Git/etc/y', '--path=A:/b', D:/Git/etc/passwd) and cost 208-233 ms vs 79-90 ms direct",
+    "mechanism": "别在 ops_bash 里套 Git Bash：argv 改写回来还多付启动。"
+  },
+  {
+    "id": "5-26",
+    "section": "5",
+    "lines": "L516-L518",
+    "quote": "Python printing Chinese through a pipe mojibakes — identically under both shells —",
+    "class": "keep-minimal",
+    "evidence": "HALF-CONTRADICTED: in ops_bash the pipe gives mojibake ('���Ĳ���') and PYTHONIOENCODING=utf-8 fixes it (-> 中文测试), but the SAME bare command in ctx_execute printed 中文测试 correctly without the env var — so it is not identical across both shells",
+    "mechanism": "非 ASCII 输出要显式编码：设 PYTHONIOENCODING=utf-8 或写文件。"
+  },
+  {
+    "id": "5-27",
+    "section": "5",
+    "lines": "L519-L520",
+    "quote": "`UnicodeEncodeError: 'gbk' codec can't encode character` kills the call.",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: `D:/python.exe -c \"print('\\u01c6')\"` -> \"UnicodeEncodeError: 'gbk' codec can't encode character '\\u01c6' in position 0: illegal multibyte sequence\", rc=1 (fatal, not mojibake)",
+    "mechanism": "GBK 编不出的字符会直接抛 UnicodeEncodeError 终止调用。"
+  },
+  {
+    "id": "5-28",
+    "section": "5",
+    "lines": "L521-L522",
+    "quote": "`sys.stdout.reconfigure(encoding='utf-8')`，或干脆写文件再读。",
+    "class": "keep-minimal",
+    "evidence": "reconfigure arm verified ('中文ok'). The 'write a file then read it' arm needs care: python is native, so python's '/tmp/u8.txt' is NOT niubash's /tmp (which maps to %LOCALAPPDATA%\\Temp) — my write+cat lost the file",
+    "mechanism": "用 sys.stdout.reconfigure(encoding='utf-8') 或写文件（注意 /tmp 不是同一路径）。"
+  },
+  {
+    "id": "5-29",
+    "section": "5",
+    "lines": "L523",
+    "quote": "**Exit codes**: `ops_bash` 传播正确（未知命令 127、`false`→1、`sh -c 'exit 42'`→42）；",
+    "class": "keep-minimal",
+    "evidence": "Reproduced all three in ops_bash: unknown command -> 127, `false` -> 1, `sh -c 'exit 42'` -> 42",
+    "mechanism": "ops_bash 退出码透传正确。"
+  },
+  {
+    "id": "5-30",
+    "section": "5",
+    "lines": "L524",
+    "quote": "`pwsh` 里缺失命令塌缩成 1，所以 pwsh 下的\"exit code 1\"不能当作程序跑过的证据。",
+    "class": "keep-minimal",
+    "evidence": "Reproduced: `pwsh -NoProfile -NonInteractive -Command nosuchcommandxyz` -> rc=1 (and 'exit 1' -> 1), i.e. a missing command is indistinguishable from a real exit 1 at the status level",
+    "mechanism": "pwsh 下缺失命令也是 1，不能当程序跑过的证据。"
+  },
+  {
+    "id": "5-31",
+    "section": "5",
+    "lines": "L525-L527",
+    "quote": "**Do not compare counts across shells.** Same tree: `find . -name \"*.md\" -type f` =",
+    "class": "keep-minimal",
+    "evidence": "measurement not machine-emitted (the declared harness reports/shell-interop-bench.ps1 and its log reports/shell-bench.txt are both absent). The numbers are stale but the phenomenon reproduces on my re-run: -name=26337, -iname=26339, Get-ChildItem=26340 (three different counts, same tree)",
+    "mechanism": "跨 shell 不比计数：先把谓词对齐。"
+  },
+  {
+    "id": "5-32",
+    "section": "5",
+    "lines": "L528-L530",
+    "quote": "工作区 guard 的 `SHELL_TOOLS` 只登记了 `['bash', 'pwsh']`",
+    "class": "keep-minimal",
+    "evidence": "Verified at v3/out/plugin/index.js:129: `const SHELL_TOOLS = new Set(['bash', 'pwsh'])`; also used at lines 151/396/438. Derivable from the file, but the inference drawn from it is not",
+    "mechanism": "SHELL_TOOLS 只有 bash/pwsh，不含 ops_bash。"
+  },
+  {
+    "id": "5-33",
+    "section": "5",
+    "lines": "L530-L532",
+    "quote": "它的 sandbox / approvals / job 管控在 dsh-ops 驱动层",
+    "class": "keep-minimal",
+    "evidence": "Reproduced in my own ops_bash output: '[cwd: resolvedFrom=...; cwdSource=...]' and '[EXIT_CODE; effects: unknown; retry: after-input-change]' — exactly the fields named here, plus dsh-ops/lib/shells/prompt.js:26,30-31 describing sandbox/approvals/jobs",
+    "mechanism": "协议在 dsh-ops 驱动层，不在工作区 guard 里。"
+  },
+  {
+    "id": "5-34",
+    "section": "5",
+    "lines": "L532",
+    "quote": "真正的越界风险在 `ctx_execute`（§4）。",
+    "class": "delete-dup",
+    "evidence": "Same claim stated in §4 at L445-L448 and already emitted by AGENTS.md L384 / L446-L448; plus the context-tool-layers.md:54 restatement",
+    "mechanism": "dup of §4 L445-L448"
+  },
+  {
+    "id": "5-35",
+    "section": "5",
+    "lines": "L533-L536",
+    "quote": "**旧基准脚本已不可用**：`reports/shell-interop-bench.ps1`、",
+    "class": "keep-minimal",
+    "evidence": "The conclusion holds but the stated reason does not reproduce: all three named scripts are simply ABSENT (`ls` -> 'No such file or directory', which is why `pwsh -File` fails), and a recursive search found 0 files matching *.WNCRY under reports/ or tmp/ — only the plain-text probes _wncry_probe_*.txt exist",
+    "mechanism": "三个旧基准脚本都不在了，别引用其路径。"
+  },
+  {
+    "id": "5-36",
+    "section": "5",
+    "lines": "L536-L537",
+    "quote": "的探针方法重写，不要引用不存在的路径。",
+    "class": "keep-minimal",
+    "evidence": "Target report exists: reports/shell-engine-comparison.md (215 lines, §2.1-2.2 carry the probe method); the scripts it cites are absent, so 'rewrite from the report' is the only reproducible route",
+    "mechanism": "照 shell-engine-comparison.md 的探针方法重写。"
+  }
+]

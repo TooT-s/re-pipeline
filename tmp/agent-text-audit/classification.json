@@ -1,0 +1,3252 @@
+[
+ {
+  "id": "0-1",
+  "section": "0",
+  "lines": "L5",
+  "quote": "**这个工作区的主题是逆向工程，不是普通写代码。**",
+  "class": "keep-minimal",
+  "evidence": "Orientation/priority, not machine-readable data. Workspace has 60 APK + 138 .so in corpus/ and 11 drivers in ops/ (verified); no command emits this judgement.",
+  "mechanism": "这个工作区做逆向工程：.apk/.so/.exe 等二进制是主素材，优先用现成后端而不是自己拼命令行。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0-2",
+  "section": "0",
+  "lines": "L5-L7",
+  "quote": "`.apk` / `.so` / `.exe` / `.dex` / `.i64` 才是主要素材；`ops/` 是驱动层，`corpus/`",
+  "class": "keep-minimal",
+  "evidence": "ops/ and corpus/ exist; corpus has 60 .apk and 138 .so (find counts); the layer roles are conceptual orientation, not emitted by code.",
+  "mechanism": "素材是 .apk/.so/.exe/.dex/.i64；ops/ 是驱动层，corpus/ 是样本库。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0-3",
+  "section": "0",
+  "lines": "L7-L8",
+  "quote": "**在写任何脚本之前**，先看下面这两条命令能不能用——大概率能，",
+  "class": "keep-minimal",
+  "evidence": "Priority/'why'. Drivers and verbs exist (11 backends/216 verbs; samples-batch 7 verbs), but the '快一个数量级' claim was not re-benchmarked (inconclusive).",
+  "mechanism": "写脚本前先看 ops/ 的现成后端；它通常比自拼命令行快一个数量级。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-1",
+  "section": "0.1",
+  "lines": "L13",
+  "quote": "# MCP 侧（推荐）：11 个后端 / 216 个动词，0.3 秒内省，不 spawn 任何进程",
+  "class": "delete-dup",
+  "evidence": "`ops/cli_backends.py list` -> 11 backends, 216 verbs (exact per-backend counts match §0.2). Live `mcp__restack__stack_list {}` returned 22 keys = 11 cli-* + 11 other MCP backends (jeb/jadx/decx/r2/x64dbg/bn/bnbridge/retools/reaudit/ida/burp), so '11 个后端' covers only the CLI subset. ops/stack_mcp.py:799-820 confirms default stack_list does not spawn (started:false, CLI names from registry). 0.3s not timed for MCP; cli_backends import+count took 0.016s.",
+  "mechanism": "none; data emitted by `ops/cli_backends.py list`; if kept, say '11 个 CLI 后端 / 216 个动词'",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-10",
+  "section": "0.1",
+  "lines": "L29",
+  "quote": "python ops/cli_backends.py list -v",
+  "class": "delete-dup",
+  "evidence": "Executed: emits driver, timeout, note, verbs for all 11 backends. (Two notes have stale internal counts: cli-ida note says '16 verbs' vs 18; cli-idalib says '27 verbs' vs 28.)",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-11",
+  "section": "0.1",
+  "lines": "L30",
+  "quote": "python ops/cli_backends.py schema cli-uc sturb",
+  "class": "delete-dup",
+  "evidence": "Executed without args: prints JSON Schema with properties binary/min_len/limit/etc.; cli-uc sturb exists.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-12",
+  "section": "0.1",
+  "lines": "L31",
+  "quote": "python ops/cli_backends.py call cli-uc list '{\"binary\":\"<so>\",\"limit\":3}'",
+  "class": "delete-dup",
+  "evidence": "`call` subcommand exists (--help); cli-uc list verb exists; schema accepts binary/limit.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-13",
+  "section": "0.1",
+  "lines": "L32",
+  "quote": "python ops/cli_backends.py call cli-uc sturb '{\"binary\":\"<so>\",\"min_len\":8}' --envelope",
+  "class": "delete-dup",
+  "evidence": "`--envelope` is supported (ops/cli_backends.py:556 flag metadata, :1347 parses it into args['envelope']); cli-uc sturb exists; schema accepts binary/min_len.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-14",
+  "section": "0.1",
+  "lines": "L33",
+  "quote": "python ops/cli_backends.py selfcheck",
+  "class": "delete-dup",
+  "evidence": "`--help` lists selfcheck; executed: 11 backends, 11 consistent, 0 flags missing in driver (flags_in_driver_but_undeclared ['--action'] for cli-ida).",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-2",
+  "section": "0.1",
+  "lines": "L14",
+  "quote": "stack_list({})",
+  "class": "delete-dup",
+  "evidence": "Tool exists: ops/stack_mcp.py:470 (name=\"stack_list\"); live call returned registry with 22 backends, no spawn.",
+  "mechanism": "none; tool schema/description at ops/stack_mcp.py:10-14",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-3",
+  "section": "0.1",
+  "lines": "L15",
+  "quote": "stack_list({ backend: \"cli-ida\" })",
+  "class": "delete-dup",
+  "evidence": "backend cli-ida exists in cli_backends (18 verbs) and stack_list; live stack_list output includes it with tools=18.",
+  "mechanism": "none; backend metadata emitted by stack_list / list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-4",
+  "section": "0.1",
+  "lines": "L16",
+  "quote": "stack_help({ backend: \"cli-uc\", tool: \"sturb\" })",
+  "class": "delete-dup",
+  "evidence": "Tool exists (ops/stack_mcp.py:491); cli-uc sturb exists (cli_backends list: 6 verbs incl sturb).",
+  "mechanism": "none; stack_help returns the inputSchema",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-5",
+  "section": "0.1",
+  "lines": "L16",
+  "quote": "先 help 再 call，别猜",
+  "class": "enforce",
+  "evidence": "ops/cli_backends.py:814 raises `does not take %r; accepted: %s`; cli schema validation rejects unknown args; stack_help returns the schema (ops/stack_mcp.py:848-856).",
+  "mechanism": "existing: ops/cli_backends.py _argv_for schema validation (line 814) + cli_schema; no agent rule needed",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-6",
+  "section": "0.1",
+  "lines": "L17-L18",
+  "quote": "stack_call({ backend: \"cli-uc\", tool: \"sturb\",",
+  "class": "delete-dup",
+  "evidence": "Tool exists (ops/stack_mcp.py:504); cli-uc sturb exists; `ops/cli_backends.py schema cli-uc sturb` accepts binary and min_len.",
+  "mechanism": "none; schema emitted by `ops/cli_backends.py schema cli-uc sturb`",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-7",
+  "section": "0.1",
+  "lines": "L19-L22",
+  "quote": "stack_chain({ steps: [",
+  "class": "delete-dup",
+  "evidence": "Tool exists (ops/stack_mcp.py:519); cli-ida funcs/decompile exist; ops/stack_mcp.py:888 sets `stop = a.get(\"stop_on_error\", True)` confirming '遇错即停' default.",
+  "mechanism": "none; tool description in ops/stack_mcp.py:14 and default stop_on_error=True at line 888",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-8",
+  "section": "0.1",
+  "lines": "L25",
+  "quote": "注意文件名是下划线 `cli_backends.py`",
+  "class": "delete-dup",
+  "evidence": "ops/cli_backends.py exists (69673 B); no ops/cli-backends.py; every command below already spells the real path.",
+  "mechanism": "none; the filename is in the commands and on disk",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.1-9",
+  "section": "0.1",
+  "lines": "L28",
+  "quote": "python ops/cli_backends.py list",
+  "class": "delete-dup",
+  "evidence": "Executed: outputs JSON mapping of 11 backends to 216 verb names; `--help` documents subcommand list.",
+  "mechanism": "none; CLI self-documents (`--help`)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-1",
+  "section": "0.2",
+  "lines": "L38",
+  "quote": "| MCP 后端 | 驱动 | 动词 | 什么时候用 |",
+  "class": "delete-dup",
+  "evidence": "Header only; columns mirror fields emitted by `list -v` (driver, verbs, note).",
+  "mechanism": "none",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-10",
+  "section": "0.2",
+  "lines": "L48",
+  "quote": "| `cli-android` | `android-batch.py` | 10 | adb：decode/build/sign/devices/frida-ps |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver android-batch.py, 10 verbs; decode/build/sign/devices/frida-ps present.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-11",
+  "section": "0.2",
+  "lines": "L49",
+  "quote": "| `cli-angr` | `angr-batch.py` | 7 | 符号执行 |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver angr-batch.py, 7 verbs; note says唯一能符号执行/约束求解的引擎.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-12",
+  "section": "0.2",
+  "lines": "L50",
+  "quote": "| `cli-uc` | `uc-batch.py` | 6 | **unicorn 模拟**：`list`/`run`/`sweep`/`hunt`/`plt`/`sturb` |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver uc-batch.py, 6 verbs; verbs exactly list/run/sweep/hunt/plt/sturb.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-13",
+  "section": "0.2",
+  "lines": "L52-L55",
+  "quote": "**为什么值得用（实测，不是设计承诺）**：`cli_call` 返回**结构化 JSON**",
+  "class": "delete-dup",
+  "evidence": "ops/cli_backends.py:1008-1028 cli_call returns exactly {ok, verdict, exit, json, stdout, stderr_tail, argv}; line 814 emits `does not take ...; accepted: ...`; cli_call recognizes flat envelope verdict pass/fail/partial (~lines 964-1005).",
+  "mechanism": "none; behavior/code in ops/cli_backends.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-14",
+  "section": "0.2",
+  "lines": "L55-L56",
+  "quote": "同一次 `sturb` 调用走 MCP **2.51 秒**，",
+  "class": "keep-minimal",
+  "evidence": "Measured anecdote; no stored benchmark found; not re-run (would spawn backend; inconclusive).",
+  "mechanism": "同一次调用走 MCP 比手工拼参数少 5-10 轮工具调用。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-15",
+  "section": "0.2",
+  "lines": "L58-L59",
+  "quote": "**`stack_list({})` 的 `note` 字段是血泪教训，别跳过它。**",
+  "class": "keep-minimal",
+  "evidence": "stack_list returns note for all 22 backends; list -v prints notes. Caveat: cli-ida note says '16 verbs' but array has 18; cli-idalib note says '27 verbs' but array has 28.",
+  "mechanism": "先看 `stack_list` 的 `note` 字段（每个后端的坑都在里面）。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-16",
+  "section": "0.2",
+  "lines": "L61-L62",
+  "quote": "**所有动词先 stage_copy**",
+  "class": "enforce",
+  "evidence": "ops/ida-lib.py:1946-1953: comment '一律在 staging 副本上跑' then `work_bin = recli.stage_copy(args.binary, staging)`; line 103 says DB-writing verbs need staging copy and never touch original.",
+  "mechanism": "existing: ops/ida-lib.py main() unconditional stage_copy (line 1953)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-17",
+  "section": "0.2",
+  "lines": "L62",
+  "quote": "写动词默认 dry-run，必须 `--apply` 才落盘。",
+  "class": "enforce",
+  "evidence": "ops/ida-lib.py:1893-1894 `--apply` action=store_true default False; dry-run payload notes at lines 1174 and 1249; only staging is written (line 1953).",
+  "mechanism": "existing: ops/ida-lib.py --apply gate (default dry-run)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-18",
+  "section": "0.2",
+  "lines": "L63-L64",
+  "quote": "已内置 `--retries 3`，全崩才算 unknown；",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:105 `def run_with_retry(argv, timeout=1800, retries=3)`; line 2317 `--retries` default=3; lines 719-734 assert_unknown after all attempts crash; docstring lines 99-104 documents vivisect 0xC0000005/0/0.",
+  "mechanism": "existing: ops/triage-batch.py run_with_retry(retries=3) + --retries default",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-19",
+  "section": "0.2",
+  "lines": "L65",
+  "quote": "`floss` 的 `--only` 必须写在 sample **之后**",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:658-667 cmd_floss appends args.binary first, then --only; comment explains nargs='+' swallows path.",
+  "mechanism": "existing: ops/triage-batch.py cmd_floss builds argv sample-before---only",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-2",
+  "section": "0.2",
+  "lines": "L40",
+  "quote": "| `cli-ida` | `ida-batch.py` | 18 | IDA GUI 已连（8737）：反编译、xref、microcode、ctree、lvars、deobf、patch |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver ida-batch.py, 18 verbs (matches). STALE: ops/ida-batch.py docstring is 'headless IDA 驱动' and find_idat() uses idat.exe/idat64.exe; cli_backends note says 'idat headless'; no '8737' in ops/ida-batch.py; 8737 appears only as a listed DOWN port in ops/cli_backends.py:8. A separate `ida` (official ida-mcp http) backend exists in stack_list.",
+  "mechanism": "none; driver/verb data emitted by list -v; fix '8737' wording",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-20",
+  "section": "0.2",
+  "lines": "L66",
+  "quote": "`de4dot` 对非 .NET 会抛异常且 rc 是 4e9 级无符号，应判 `applicable=false`；",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:2004-2032 classifies CLR header; not_dotnet -> ev.assert_not_applicable(...) and payload['applicable']=False (lines 2028-2032); docstring lines 15-17.",
+  "mechanism": "existing: ops/triage-batch.py cmd_de4dot CLR-header classification",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-21",
+  "section": "0.2",
+  "lines": "L67",
+  "quote": "`capa` 对本机样本常 0 命中，**0 命中是结论不是失败**。",
+  "class": "enforce",
+  "evidence": "ops/triage-batch.py:516 `ev.assert_note(\"capa 命中的规则数(0 是合法结论)\", ...)`; docstring lines 10-11 says capa empty capabilities is a conclusion.",
+  "mechanism": "existing: ops/triage-batch.py cmd_capa assert_note (0 hits legal)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-22",
+  "section": "0.2",
+  "lines": "L68-L69",
+  "quote": "**不要打开项目**，SLEIGH 规格编进二进制；",
+  "class": "keep-minimal",
+  "evidence": "ops/kuna-batch.py has 8 verbs (version/info/functions/decompile/batch/strings/xrefs/raw), none opens a project; cli_backends note records the rationale (0.30s vs Ghidra 38.3s).",
+  "mechanism": "`cli-kuna` 不用打开项目，SLEIGH 规格已编进二进制。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-23",
+  "section": "0.2",
+  "lines": "L68-L69",
+  "quote": "`rc=1 + 合法 JSON(unknown)`，不是失败；",
+  "class": "enforce",
+  "evidence": "ops/kuna-batch.py docstring lines 18-19 '函数名不存在 → rc=1,但 stdout 里是合法 JSON ... unknown,不是驱动失败'; lines 241-244 ev.assert_unknown(\"目标函数可解析\", ...).",
+  "mechanism": "existing: ops/kuna-batch.py cmd_decompile assert_unknown path (lines 241-244)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-24",
+  "section": "0.2",
+  "lines": "L69-L70",
+  "quote": "`strings` 默认 `--termination nul`，",
+  "class": "enforce",
+  "evidence": "ops/kuna-batch.py:526 argparse `--termination` default=\"nul\"; cmd_strings passes `--termination args.termination` at line 372; docstring lines 364-369.",
+  "mechanism": "existing: ops/kuna-batch.py argparse default 'nul' (line 526)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-25",
+  "section": "0.2",
+  "lines": "L71-L72",
+  "quote": "`build` 产物**必然未签名**（apktool 不签名），`verify` 报",
+  "class": "enforce",
+  "evidence": "ops/android-batch.py:196-215 cmd_build only runs `apktool b ... -o out` and checks file exists/size>0 (no signing step); cmd_verify lines 276-279 sets ev.assert_not_applicable + payload['applicable']=False when not verified.",
+  "mechanism": "existing: ops/android-batch.py cmd_build (no sign) + cmd_verify assert_not_applicable (lines 276-279)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-26",
+  "section": "0.2",
+  "lines": "L72",
+  "quote": "`adb devices` 空列表 = 模拟器没开，记 not-applicable；",
+  "class": "enforce",
+  "evidence": "ops/android-batch.py:307-312 cmd_devices: if no devs -> ev.assert_not_applicable(\"adb 在线设备\", \"空列表（模拟器/真机未连接）\").",
+  "mechanism": "existing: ops/android-batch.py cmd_devices empty-list not-applicable (lines 307-312)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-27",
+  "section": "0.2",
+  "lines": "L73",
+  "quote": "`frida-ls-devices` 无设备时会**挂死**（实测 >60 s），硬超时 20 s 记 unknown。",
+  "class": "enforce",
+  "evidence": "ops/android-batch.py:99 `FRIDA_TIMEOUT = 20`; line 316 run_backend([fp,'-U'], timeout=FRIDA_TIMEOUT); lines 323-327 assert_unknown on timeout; docstring lines 13-14.",
+  "mechanism": "existing: ops/android-batch.py FRIDA_TIMEOUT=20 + assert_unknown (lines 99,316,323-327)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-28",
+  "section": "0.2",
+  "lines": "L74-L75",
+  "quote": "**CLI 层按产物判 verdict，不信 exit code**",
+  "class": "enforce",
+  "evidence": "ops/jadx-batch.py docstring lines 11-12 (5169 .java outputs, 84 class failures, exit 1); line 1015 '退出码只作记录: jadx 有产物时分失败也返回 1'; cli_backends note confirms.",
+  "mechanism": "existing: ops/jadx-batch.py artifact-based verdict (docstring lines 11-12, line 1015)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-29",
+  "section": "0.2",
+  "lines": "L75",
+  "quote": "`rename-variable` 用两遍法。",
+  "class": "delete-dup",
+  "evidence": "Restates ops/cli_backends.py:368 note ('rename-variable 用两遍法(code data 必须早于 load()), 单遍 reloadCodeData 无效'). In ops/jadxdriver/JadxProbe.java the variable rename path (lines 1026-1053) calls pushRename + one d.reloadCodeData(); only one d.load() found (line 1319). Two-pass logic could NOT be confirmed in source (inconclusive).",
+  "mechanism": "none; note data in cli_backends.py:368 (verify/fix note)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-3",
+  "section": "0.2",
+  "lines": "L41",
+  "quote": "| `cli-idalib` | `ida-lib.py` | 28 | **headless IDA**（不用开 GUI），含 disasm/insns/operands/flowchart |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver ida-lib.py, 28 verbs; verbs include disasm/insns/operands/flowchart; ops/ida-lib.py docstring 'idalib in-process'.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-30",
+  "section": "0.2",
+  "lines": "L76-L77",
+  "quote": "`xrefs` 与 `refs-from` **形状不对称**",
+  "class": "enforce",
+  "evidence": "ops/bn-batch.py:2172-2174 comments `get_code_refs(ea) -> ReferenceSource`, `get_code_refs_from(ea) -> 纯整数地址列表(不对称!)`; line 2246 handles bare int; cli_backends note repeats it.",
+  "mechanism": "proposed: normalize refs-from output to ReferenceSource in ops/bn-batch.py + schema/test; currently asymmetric (bn-batch.py:2246)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-31",
+  "section": "0.2",
+  "lines": "L77",
+  "quote": "~4 ms/函数（12.6 s 加载之后）。",
+  "class": "delete-dup",
+  "evidence": "ops/bn-batch.py docstring line 13 '500 个函数 HLIL 全量反编译 1.99 s (边际 4 ms/函数)'; cli_backends note '~4 ms/function marginal after a 12.6 s load'.",
+  "mechanism": "none; note/code docstring",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-32",
+  "section": "0.2",
+  "lines": "L78-L79",
+  "quote": "真反编译路径是 `decompileClass(sig, DecompilationContext)` +",
+  "class": "delete-dup",
+  "evidence": "Implemented in ops/jebdriver/JebProbe.py:690,695 (`dc.decompileClass(sig, cctx)` then `dc.getDecompiledClassText(sig)`) and lines 1110-1111; cli_backends note.",
+  "mechanism": "none; code in ops/jebdriver/JebProbe.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-33",
+  "section": "0.2",
+  "lines": "L80-L82",
+  "quote": "存在的理由是 **JEB 的 EEmulator 跑不了 arm64 的",
+  "class": "keep-minimal",
+  "evidence": "Why/rationale; cli_backends note at ops/cli_backends.py:132-133 records the exact `eval() fails: untranslated instruction @ <ea>` error and unicorn comparison; ops/uc_batch_lib.py implements emulation.",
+  "mechanism": "`cli-uc` 存在是因为 JEB EEmulator 跑不了 arm64 的 `mrs xN, tpidr_el0`（系统 unicorn 能）。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-34",
+  "section": "0.2",
+  "lines": "L82-L83",
+  "quote": "（`br x17`）当返回 0，并自动补未映射读页。",
+  "class": "delete-dup",
+  "evidence": "ops/uc_batch_lib.py:776-782 handles PLT stub `br xN` with GOT target 0 -> return 0; lines 859-893 autopage hook maps unmapped read/write/fetch pages up to max_autopages=2048; cli_backends note.",
+  "mechanism": "none; behavior in ops/uc_batch_lib.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-35",
+  "section": "0.2",
+  "lines": "L84",
+  "quote": "`cli-angr`：必须用 `angr-venv` 解释器。",
+  "class": "enforce",
+  "evidence": "ops/angr-batch.py docstring lines 28-29; lines 73-76 comment '调用方用别的解释器敲这个脚本时, 驱动自己换过去' with ANGR_PY default C:\\Users\\20484\\tools\\angr-venv\\Scripts\\python.exe.",
+  "mechanism": "existing: ops/angr-batch.py auto re-exec into angr-venv interpreter (lines 73-76)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-36",
+  "section": "0.2",
+  "lines": "L86",
+  "quote": "**`stack_chain` 遇错即停**",
+  "class": "delete-dup",
+  "evidence": "ops/stack_mcp.py:888 `stop = a.get(\"stop_on_error\", True)`; loop breaks on failure (lines 892+).",
+  "mechanism": "none; default stop_on_error=True in stack_mcp.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-37",
+  "section": "0.2",
+  "lines": "L86-L87",
+  "quote": "适合「上一步的输出决定下一步参数」的场景。",
+  "class": "keep-minimal",
+  "evidence": "Usage judgement; neither stack_mcp nor a test encodes when to choose chain vs parallel.",
+  "mechanism": "上一步输出决定下一步参数时才用 `stack_chain`。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-38",
+  "section": "0.2",
+  "lines": "L86-L87",
+  "quote": "互不依赖的任务——那种情况应该并行调 `stack_call`。",
+  "class": "keep-minimal",
+  "evidence": "Priority/lesson; no check can infer task independence.",
+  "mechanism": "互不依赖的任务并行调 `stack_call`，不要用 `stack_chain`。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-4",
+  "section": "0.2",
+  "lines": "L42",
+  "quote": "| `cli-ghidra` | `ghidra-batch.py` | 32 | Ghidra：funcs/methods/search/decompile/IR/datatypes/bookmark |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver ghidra-batch.py, 32 verbs; verbs include funcs/methods/search/decompile/ir/datatypes/bookmark.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-5",
+  "section": "0.2",
+  "lines": "L43",
+  "quote": "| `cli-bn` | `bn-batch.py` | 36 | Binary Ninja：ssa/mlil/cfg/stack-layout/calling-conv/defuse/expr |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver bn-batch.py, 36 verbs; verbs include ssa/mlil/cfg/stack-layout/calling-conv/defuse/expr.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-6",
+  "section": "0.2",
+  "lines": "L44",
+  "quote": "| `cli-jeb` | `jeb-batch.py` | 32 | JEB：dex 反编译、emulate、find-dynamic-library、unpack |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver jeb-batch.py, 32 verbs; verbs include decompile/emulate/find-dynamic-library/unpack.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-7",
+  "section": "0.2",
+  "lines": "L45",
+  "quote": "| `cli-jadx` | `jadx-batch.py` | 30 | jadx：smali/resources/components/nodes-at/method-detail |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver jadx-batch.py, 30 verbs; verbs include smali/resources/components/nodes-at/method-detail.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-8",
+  "section": "0.2",
+  "lines": "L46",
+  "quote": "| `cli-kuna` | `kuna-batch.py` | 8 | Kuna：轻量 decompile |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver kuna-batch.py, 8 verbs; decompile present.",
+  "mechanism": "none; emitted by list -v",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.2-9",
+  "section": "0.2",
+  "lines": "L47",
+  "quote": "| `cli-triage` | `triage-batch.py` | 9 | **入口必跑**：capa/floss/die/yara/goresym/de4dot/apk |",
+  "class": "delete-dup",
+  "evidence": "list -v: driver triage-batch.py, 9 verbs; capa/floss/die/yara/goresym/de4dot/apk all present.",
+  "mechanism": "none; data emitted by list -v ('入口必跑' is a priority; keep separately if wanted)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-1",
+  "section": "0.3",
+  "lines": "L92",
+  "quote": "python ops/samples-batch.py index",
+  "class": "delete-dup",
+  "evidence": "VERBS in ops/samples-batch.py includes index; MIRRORS[0] is mirrors.tuna.tsinghua.edu.cn/fdroid/repo/; docstring lines 34-36 record 6.1 s / 79 MB index.",
+  "mechanism": "none; CLI self-documents (--help) + code docstring",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-2",
+  "section": "0.3",
+  "lines": "L93",
+  "quote": "python ops/samples-batch.py plan --abi arm64-v8a --native-only --limit 20",
+  "class": "delete-dup",
+  "evidence": "plan verb in VERBS; argparse accepts --abi (default arm64-v8a), --native-only, --limit.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-3",
+  "section": "0.3",
+  "lines": "L94",
+  "quote": "python ops/samples-batch.py fetch",
+  "class": "delete-dup",
+  "evidence": "fetch verb in VERBS; _download uses .part + Range resume + sha256 verify per docstring lines 38-44 and code _download.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-4",
+  "section": "0.3",
+  "lines": "L95",
+  "quote": "python ops/samples-batch.py so",
+  "class": "delete-dup",
+  "evidence": "so verb in VERBS; line 41 docstring corpus/native/<abi>/; cmd_so line 531.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-5",
+  "section": "0.3",
+  "lines": "L96",
+  "quote": "python ops/samples-batch.py exe",
+  "class": "delete-dup",
+  "evidence": "exe verb in VERBS; PE_SAMPLES tuple has 5 entries with MSVC/MinGW/.NET/NSIS comments (ops/samples-batch.py).",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-6",
+  "section": "0.3",
+  "lines": "L97",
+  "quote": "python ops/samples-batch.py stat",
+  "class": "delete-dup",
+  "evidence": "stat verb in VERBS; cmd_stat line 619 docstring '纯离线盘点...按 magic 判类型'.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-7",
+  "section": "0.3",
+  "lines": "L98",
+  "quote": "python ops/samples-batch.py verify",
+  "class": "delete-dup",
+  "evidence": "verify verb in VERBS; module docstring lines 46-47 'verify 对库里每个样本跑 sha256 比对，报告损坏'.",
+  "mechanism": "none; CLI self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-8",
+  "section": "0.3",
+  "lines": "L101",
+  "quote": "已建库状态见 §0.5。",
+  "class": "delete-dup",
+  "evidence": "Section 0.5 exists in AGENTS.md (lines 126-136) with the state table.",
+  "mechanism": "none",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.3-9",
+  "section": "0.3",
+  "lines": "L101",
+  "quote": "**新样本先 `verify` 再用**",
+  "class": "enforce",
+  "evidence": "fetch checks sha256 at download (_download, docstring constraint 2); verify verb exists; no automatic verify-before-use on so/stat (not enforced at use time).",
+  "mechanism": "proposed: ops/samples-batch.py auto-verify manifest hash on `so`/`stat`/use or fail closed",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-1",
+  "section": "0.4",
+  "lines": "L105",
+  "quote": "**判据要有阳性对照**。阴性结论的价值上限 = 判据的阳性验证强度。",
+  "class": "keep-minimal",
+  "evidence": "Methodological lesson; no single check enforces positive controls across all gates (inconclusive whether every gate has one).",
+  "mechanism": "判据必须有阳性对照：没有对照，「工具说不是 X」与「工具坏了」等价。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-10",
+  "section": "0.4",
+  "lines": "L120-L121",
+  "quote": "`assert_unknown`（前提没建立）与 `assert_not_applicable`（结构上不适用）**不能混用**",
+  "class": "enforce",
+  "evidence": "Existing gates: tmp/gate_envelope_semantics.py (22692 B) and tmp/gate_envelope_mutations.py (13766 B) exist, and both are in run_all_gates ORDER (listed by --list).",
+  "mechanism": "existing: tmp/gate_envelope_semantics.py + tmp/gate_envelope_mutations.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-11",
+  "section": "0.4",
+  "lines": "L122-L123",
+  "quote": "**改 `ops/` 前先 `git init` 的白名单仓库**",
+  "class": "enforce",
+  "evidence": "Git repo exists (git rev-parse true); .gitignore lines 74-85 whitelist corpus/manifest.json/plan.json/README.md/hard-manifest.json; git ls-files corpus returns only 4 metadata files (binaries excluded); no hooks installed (.git/hooks contains only *.sample).",
+  "mechanism": "existing .gitignore whitelist + git repo; proposed pre-commit/guard check (none installed)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-12",
+  "section": "0.4",
+  "lines": "L123",
+  "quote": "改动走「开分支 → 单独改 → gate 通过 → 合并」",
+  "class": "enforce",
+  "evidence": "Workflow rule; no enforcement exists: .git/hooks has only .sample files; no CI config check performed (inconclusive beyond hooks). | ENFORCED BY tmp/gate_workflow_discipline.py (PASS pass=6 fail=0)",
+  "mechanism": "tmp/gate_workflow_discipline.py W1：HEAD 必须是分支（detached HEAD 判红，已用阳性对照验证）",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-13",
+  "section": "0.4",
+  "lines": "L124",
+  "quote": "gate 必须是**输出比对**，不是「没报错就算过」。",
+  "class": "enforce",
+  "evidence": "Rule not enforced by tmp/gate_manifest_check.py (checks C1-C8: deps/desc/cost/order/tier/count/deps-real/AGENTS size); no output-comparison meta-check found.",
+  "mechanism": "proposed: gate_manifest_check meta-assertion / mutation gate requiring output-comparison assertions",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-2",
+  "section": "0.4",
+  "lines": "L106-L107",
+  "quote": "`ida-batch.py` 的 `m_goto` 只取了 `mop_z`、33 条边全丢却一路输出 `verdict: clean`。",
+  "class": "keep-minimal",
+  "evidence": "Historical example from 2026-12-05; not re-verified in this audit (ops/ida-batch.py exists).",
+  "mechanism": "`ida-batch.py` 的 `m_goto` 只取 `mop_z`、丢 33 条边却报 `verdict: clean`，就是缺阳性对照。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-3",
+  "section": "0.4",
+  "lines": "L108",
+  "quote": "**对照造不出来时，改代码让它可以被造出来。**",
+  "class": "enforce",
+  "evidence": "Partially existing: tmp/gate_auto_update_newfeatures.mjs:526 injects `{ readDescription: () => '到处都有描述' }` and line 560 asserts /deps\\?\\.readDescription/; no general rule/lint enforces injectability for all gates.",
+  "mechanism": "proposed: require injectable deps seam + mutation test (SURVIVED->KILLED) for each gate; existing example gate_auto_update_newfeatures.mjs:526,560",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-4",
+  "section": "0.4",
+  "lines": "L108-L112",
+  "quote": "删掉整条闸门，11 条断言依然全绿（变异体 SURVIVED）。",
+  "class": "keep-minimal",
+  "evidence": "Historical evidence (2026-12-14); gate file comment at tmp/gate_auto_update_newfeatures.mjs:525 mentions SURVIVED; the 11 assertions were not re-run here.",
+  "mechanism": "删掉闸门仍全绿（变异体 SURVIVED）＝判据无效。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-5",
+  "section": "0.4",
+  "lines": "L112-L113",
+  "quote": "**可注入性本身是判据的一部分**，所以门禁里有一条断言就盯着",
+  "class": "enforce",
+  "evidence": "Confirmed: tmp/gate_auto_update_newfeatures.mjs:560 `/deps\\?\\.readDescription/.test(body), 'not injectable'`; line 504 uses INV.localToolDescription; line 526 injects readDescription.",
+  "mechanism": "existing: tmp/gate_auto_update_newfeatures.mjs:560 assertion",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-6",
+  "section": "0.4",
+  "lines": "L114",
+  "quote": "**一个 bug 可以整段失效而不留痕迹**。块数、边数、圈复杂度都能是合理数字，",
+  "class": "keep-minimal",
+  "evidence": "Lesson/priority; `verdict_basis` found only in ops/ida-batch.py among ops/*.py (grep), so not universally emitted (inconclusive).",
+  "mechanism": "一个 bug 可以整段失效：看判据的输入量（`verdict_basis`），不要只看结论。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-7",
+  "section": "0.4",
+  "lines": "L116",
+  "quote": "**阈值必须标定**。同一个时期凭感觉定的阈值和写坏的统计会互相自洽，谁都发现不了对方。",
+  "class": "keep-minimal",
+  "evidence": "Methodological lesson; gates such as gate_manifest_check calibraction exist but no general check enforces threshold calibration.",
+  "mechanism": "阈值必须标定：凭感觉的阈值和坏统计会互相自洽。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-8",
+  "section": "0.4",
+  "lines": "L117-L118",
+  "quote": "**先 triage 再深入**",
+  "class": "keep-minimal",
+  "evidence": "Priority/lesson; cli-triage has capa/floss/die/yara verbs (verified) but nothing enforces triage-before-decompile.",
+  "mechanism": "先跑 `cli-triage`（capa/floss/die/yara）再决定是否全量 `decompile`。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.4-9",
+  "section": "0.4",
+  "lines": "L119",
+  "quote": "**`--envelope` 是判据，不是日志**",
+  "class": "enforce",
+  "evidence": "Existing: drivers map envelope verdict to exit codes (e.g. ops/triage-batch.py:46 '0 pass / 1 fail / 2 partial|unknown / 3 用法错'); ops/cli_backends.py cli_call parses flat/nested envelope verdict (looks_like_envelope, ~lines 968-1005).",
+  "mechanism": "existing: recli.Evidence envelope + ops/cli_backends.py cli_call verdict parsing",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.5-1",
+  "section": "0.5",
+  "lines": "L128-L129",
+  "quote": "| 桶 | 数量 | 体积 |",
+  "class": "delete-dup",
+  "evidence": "Header only; values are data emitted by corpus/manifest.json and disk counts.",
+  "mechanism": "none",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.5-2",
+  "section": "0.5",
+  "lines": "L130",
+  "quote": "| `corpus/android/` APK | 60 | 490.5 MB |",
+  "class": "delete-dup",
+  "evidence": "corpus/manifest.json items: 60 kind=apk, bytes=490537073 = 490.5 MB (decimal); find corpus/android -name '*.apk' = 60.",
+  "mechanism": "none; corpus/manifest.json + `samples-batch.py stat`",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.5-3",
+  "section": "0.5",
+  "lines": "L131",
+  "quote": "| `corpus/windows/` 真 PE / 分发包 ZIP | 2 / 3 | 3.3 / 493.7 MB |",
+  "class": "delete-dup",
+  "evidence": "manifest: 5 kind=pe; 2 .exe = 3330280 B = 3.3 MB; 3 .zip = 493729341 B = 493.7 MB; disk corpus/windows = 5 files.",
+  "mechanism": "none; corpus/manifest.json + `samples-batch.py stat`",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.5-4",
+  "section": "0.5",
+  "lines": "L132",
+  "quote": "| `corpus/native/arm64-v8a/` .so | 138 | 81.0 MB |",
+  "class": "delete-dup",
+  "evidence": "Disk: 138 files, 81041184 B = 81.0 MB decimal (not in manifest's 65 items; manifest covers apk+pe only).",
+  "mechanism": "none; `samples-batch.py stat` / disk",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.5-5",
+  "section": "0.5",
+  "lines": "L134",
+  "quote": "真账是 `corpus/manifest.json`（65 条，已入 git；二进制不入 git，靠它复现）。",
+  "class": "delete-dup",
+  "evidence": "corpus/manifest.json items=65; git ls-files corpus/manifest.json tracked; .gitignore lines 77-85 excludes /corpus/* except 4 metadata files; git ls-files corpus = 4 files only.",
+  "mechanism": "none; manifest + git index",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.5-6",
+  "section": "0.5",
+  "lines": "L135",
+  "quote": "**新样本先 `verify` 再用**",
+  "class": "enforce",
+  "evidence": "Same rule repeated from §0.3 L101; fetch verifies sha256 at download, verify verb recomputes; no automatic use-time verify.",
+  "mechanism": "proposed: samples-batch auto-verify before `so`/use; duplicate of 0.3-9",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.5-7",
+  "section": "0.5",
+  "lines": "L136",
+  "quote": "`stat` 按**真实 magic** 分桶（2026-12-08 起），`declared_wrong` 会持续报「声明与真实不符」。",
+  "class": "delete-dup",
+  "evidence": "ops/samples-batch.py:581 _magic_kind; cmd_stat lines 619-678 computes declared_wrong and assert_note; reports/sample-library-state.md records commit 9271b12 on 2026-12-08.",
+  "mechanism": "none; code behavior in ops/samples-batch.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.6-1",
+  "section": "0.6",
+  "lines": "L140-L141",
+  "quote": "**真值只能来自独立实现。**",
+  "class": "keep-minimal",
+  "evidence": "Principle/lesson; reports/format-family-collision.md records androguard 4.1.4 as the independent truth (method w/ code=14997 matching ghidra/idalib).",
+  "mechanism": "真值只能来自独立实现：两家相同不算数，两家 == 第三实现才算。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.6-2",
+  "section": "0.6",
+  "lines": "L141",
+  "quote": "`cli-bn` 曾把 zip 容器当裸 x86 解析并报 `verdict=pass`；",
+  "class": "keep-minimal",
+  "evidence": "Historical incident; reports/format-family-collision.md documents fn=488, arch=x86 and verdict=pass on an APK.",
+  "mechanism": "`cli-bn` 曾把 zip 容器当成 x86 解析却报 `verdict=pass`。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.6-3",
+  "section": "0.6",
+  "lines": "L142",
+  "quote": "现在 `ops/bn-batch.py` 有 `_container_kind()`，非映像输入判 `not-applicable`。",
+  "class": "delete-dup",
+  "evidence": "ops/bn-batch.py:484 def _container_kind; lines 545/550 set container/not_an_image; lines 2657-2659 ev.assert_not_applicable(\"作为可执行映像解析\", ...); gate tmp/gate_format_family_collision.py exists.",
+  "mechanism": "none; code in ops/bn-batch.py + tmp/gate_format_family_collision.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-1",
+  "section": "0.7",
+  "lines": "L146-L147",
+  "quote": "68 条全量实测 **11912 秒（199 分钟）**，前 15 条占 89.1%，",
+  "class": "delete-dup",
+  "evidence": "tmp/gates.json: count=70, entries=70, total_cost=11935.3 (198.9 min), by_tier fast=33/medium=23/slow=14; top-15 share=87.3% (computed); fast total 127.2s = 1.07% of total (~1.1%). STALE on 68/11912/89.1%.",
+  "mechanism": "none; data emitted by tmp/gates.json + `run_all_gates.py --list`",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-10",
+  "section": "0.7",
+  "lines": "L157-L158",
+  "quote": "改到哪些 `ops/*.py` 就 `--changed` 补中/慢档；",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --changed` already intersects deps with git changes (lines 285-385); gate deps recorded in tmp/gates.json and validated by gate_manifest_check C1/C7.",
+  "mechanism": "none; `run_all_gates.py --changed` implements it",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-11",
+  "section": "0.7",
+  "lines": "L158",
+  "quote": "发版或动 runner/manifest 才 `--full`。",
+  "class": "enforce",
+  "evidence": "Policy only; no release/CI hook found (no .git/hooks installed; no CI config verified). | ENFORCED BY tmp/gate_workflow_discipline.py (PASS pass=6 fail=0)",
+  "mechanism": "tmp/gate_workflow_discipline.py W3：提交标题含 --full 时必须同时改到 runner/manifest",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-12",
+  "section": "0.7",
+  "lines": "L158-L159",
+  "quote": "**未执行的不是绿** —— runner 会明写",
+  "class": "delete-dup",
+  "evidence": "ops/tmp run_all_gates.py:684 prints `本轮 GREEN %d 条，未执行 %d 条（%s）—— 未执行的不是绿。`; line 686 prints 未执行清单.",
+  "mechanism": "none; runner output already states it (run_all_gates.py:684)",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-13",
+  "section": "0.7",
+  "lines": "L161",
+  "quote": "gate 的描述不在本文档里，在 **`tmp/gates.json`**（机器可读：tier / cost / deps / desc）。",
+  "class": "delete-dup",
+  "evidence": "tmp/gates.json has 70 gate entries, each with tier/cost/deps/desc (sample: aggregator_bytes {cost:10.6,deps:[ops/cli_backends.py],desc:...,tier:'fast'}).",
+  "mechanism": "none; tmp/gates.json",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-14",
+  "section": "0.7",
+  "lines": "L162",
+  "quote": "查某条守什么：`D:/python.exe tmp/build_gate_manifest.py`（重算）或直接读 json。",
+  "class": "delete-dup",
+  "evidence": "tmp/build_gate_manifest.py exists; it regenerates tmp/gates.json (ast.get_docstring for desc + _all_gates_run7.log costs + MANUAL_COST), no subprocess calls; '重算' is accurate but it writes the whole json rather than querying one gate.",
+  "mechanism": "none; read tmp/gates.json directly; build_gate_manifest.py regenerates",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-15",
+  "section": "0.7",
+  "lines": "L163-L164",
+  "quote": "**加 gate 的规则**：必须有 `deps`、有 docstring、有实测耗时，且总数 <= 72；",
+  "class": "enforce",
+  "evidence": "Existing: tmp/gate_manifest_check.py BUDGET=72 (line 39), C1 deps (106-107), C2 desc (109-110; desc sourced from docstring via build_gate_manifest ast.get_docstring lines 185-186 + problems '没有 docstring 一句话描述'), C3 cost (112-114), C6 count<=BUDGET (150-151); ran: PASS 9 FAIL 0 with 70/72.",
+  "mechanism": "existing: tmp/gate_manifest_check.py C1/C2/C3/C6 + tmp/build_gate_manifest.py docstring extraction",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-16",
+  "section": "0.7",
+  "lines": "L164",
+  "quote": "`tmp/gate_manifest_check.py` 会把不合规的判红",
+  "class": "enforce",
+  "evidence": "Executed: PASS 9 FAIL 0 (C1-C8 all pass, 70/72 gates, AGENTS.md 38982 B <= 48KB); code checks C1-C8 lines 106-168.",
+  "mechanism": "existing: tmp/gate_manifest_check.py",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-17",
+  "section": "0.7",
+  "lines": "L164-L165",
+  "quote": "收益只由加的人享受，所以必须先删再增。",
+  "class": "keep-minimal",
+  "evidence": "Rationale/why; C6 BUDGET=72 in gate_manifest_check enforces the count cap, but the incentive argument is subjective.",
+  "mechanism": "加 gate 的边际成本由所有人承担，所以必须先删再增。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-2",
+  "section": "0.7",
+  "lines": "L147",
+  "quote": "每次全量 = 3.3 小时换不来更多信息。",
+  "class": "keep-minimal",
+  "evidence": "Judgement/why; derived from gates.json total_cost 11935.3s = 198.9 min ≈ 3.3h.",
+  "mechanism": "每次全量 = 3.3 小时换不来更多信息。",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-3",
+  "section": "0.7",
+  "lines": "L149",
+  "quote": "| 命令 | 跑什么 | 耗时 |",
+  "class": "delete-dup",
+  "evidence": "Header only; rows mirror `run_all_gates.py --list` output.",
+  "mechanism": "none",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-4",
+  "section": "0.7",
+  "lines": "L151",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 32 条 | **约 2 分钟** |",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --list` prints default: fast 33 条 (2.1 分钟), 另有 37 条中/慢/未知; gates.json fast=33. STALE: 32 -> 33 ('约 2 分钟' still ~2.1 min).",
+  "mechanism": "none; `run_all_gates.py --list`",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-5",
+  "section": "0.7",
+  "lines": "L152",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |",
+  "class": "delete-dup",
+  "evidence": "ops/tmp run_all_gates.py --changed implemented (lines 268,285-385: selects gates whose deps intersect git-changed files; no changes falls back to fast).",
+  "mechanism": "none; `run_all_gates.py --changed` self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-6",
+  "section": "0.7",
+  "lines": "L153",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |",
+  "class": "delete-dup",
+  "evidence": "--only implemented (lines 272, 343-346, unknown names reported).",
+  "mechanism": "none; runner self-documents",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-7",
+  "section": "0.7",
+  "lines": "L154",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 22 条 | 约 45 分钟 |",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --tier medium --list` prints 23 条, 预计 26.4 分钟; gates.json medium=23, sum cost 1583.9s. STALE: 22 -> 23 and 45 -> ~26 min.",
+  "mechanism": "none; runner --list",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-8",
+  "section": "0.7",
+  "lines": "L155",
+  "quote": "| `D:/python.exe tmp/run_all_gates.py --full` | 全量 68 条 | **约 199 分钟** |",
+  "class": "delete-dup",
+  "evidence": "`run_all_gates.py --full --list` prints 70 条, 预计 198.9 分钟; gates.json count=70 total_cost=11935.3 (198.9 min). STALE: 68 -> 70 ('199 分钟' still accurate).",
+  "mechanism": "none; runner --list",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "0.7-9",
+  "section": "0.7",
+  "lines": "L157",
+  "quote": "**每次提交后必须跑默认（2 分钟）**",
+  "class": "enforce",
+  "evidence": "No enforcement: .git/hooks has only *.sample files; run_all_gates supports default selection; no pre-commit/post-commit hook or CI config found. | ENFORCED BY tmp/gate_workflow_discipline.py (PASS pass=6 fail=0)",
+  "mechanism": "tmp/gate_workflow_discipline.py W2：--fast 检查 runner/台账可列举；--strict 实跑默认档并要求 exit 0",
+  "source_file": "agents0-classification.json"
+ },
+ {
+  "id": "1-1",
+  "section": "1",
+  "lines": "L167",
+  "quote": "Code & documentation search: route it, never dump it",
+  "class": "keep-minimal",
+  "evidence": "AGENTS.md:167. No tool description or schema states a routing rule; the engines' own descriptions each advocate themselves, never which one to pick.",
+  "mechanism": "Rewrite: \"One engine per question; open the cited file:line instead of pasting bulk output.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-10",
+  "section": "1",
+  "lines": "L184",
+  "quote": "| Other implementations / callers / tests of a known anchor | `mcp__semble__find_related` (`file_path`+`line`) | manual reading |",
+  "class": "delete-dup",
+  "evidence": "`file_path` + `line` are the tool's input schema fields; the use case is the tool's stated purpose (\"Find code similar to a specific location\" per `semble --help`).",
+  "mechanism": "Emitted by the semble find_related schema.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-11",
+  "section": "1",
+  "lines": "L185",
+  "quote": "| Value/name match, or a tree XERJ has not indexed | `xerj_search` (plain query, `index: *-docs`) | grep |",
+  "class": "delete-dup",
+  "evidence": "xerj_search's description documents both the plain-string definition-first mode and the `prefix`/`index` arguments; `*-docs` is an index pattern the tool resolves.",
+  "mechanism": "Emitted by the xerj_search tool description.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-12",
+  "section": "1",
+  "lines": "L186",
+  "quote": "| Many IDs/questions at once | `xerj_batch_search` | looped greps |",
+  "class": "delete-dup",
+  "evidence": "xerj_batch_search's description opens \"Search 1..50 IDs or questions in one call, in input order\".",
+  "mechanism": "Emitted by the xerj_batch_search tool description.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-13",
+  "section": "1",
+  "lines": "L187",
+  "quote": "| Structured filter (field=value, date range) | `xerj_search` with `query_dsl` | grep + manual filtering |",
+  "class": "delete-dup",
+  "evidence": "`query_dsl` is a named argument of xerj_search, whose description says to pass an ES query-DSL clause for structured queries.",
+  "mechanism": "Emitted by the xerj_search tool description / schema.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-14",
+  "section": "1",
+  "lines": "L188",
+  "quote": "| What fields exist in an index | `xerj_map` | guessing column names |",
+  "class": "delete-dup",
+  "evidence": "xerj_map's description is literally \"Per-index FIELD MAP ... call it BEFORE writing query DSL, so you stop guessing field names\".",
+  "mechanism": "Emitted by the xerj_map tool description.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-15",
+  "section": "1",
+  "lines": "L189",
+  "quote": "| Memory across sessions | `xerj_memory_store` / `xerj_memory_recall` | re-reading everything |",
+  "class": "delete-dup",
+  "evidence": "Both tools' descriptions state the durable-across-sessions purpose (\"Store a durable agent memory in a namespace\" / \"Recall the most relevant memories from a namespace\").",
+  "mechanism": "Emitted by the xerj_memory_store / xerj_memory_recall tool descriptions.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-16",
+  "section": "1",
+  "lines": "L190",
+  "quote": "| Exact literal / regex, or the file is already open | `grep` tool, then `read` | another search engine |",
+  "class": "keep-minimal",
+  "evidence": "reports/semble-vs-xerj-bench.md:9 covers the regex half (\"字面量 / regex / 刚改的未索引代码 | grep\"), but the \"file is already open\" half is a judgement no report or tool description states.",
+  "mechanism": "Rewrite: \"Exact literal/regex, or a file you already have open: grep tool, then read — no index needed.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-17",
+  "section": "1",
+  "lines": "L191",
+  "quote": "More than ~20 lines of output",
+  "class": "delete-dup",
+  "evidence": "AGENTS.md §4 carries the identical trigger in its \"Trigger——命中任意一条就先砍量\" paragraph and its Need/Use table (\"count/sum/filter/find in >20 lines\"), and §4's own table is the fuller copy of this row.",
+  "mechanism": "Emitted by §4 (L~455-470) of the same document, plus the ctx_execute tool description.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-18",
+  "section": "1",
+  "lines": "L195-L197",
+  "quote": "**One engine, then read.** Both return `file:line`; open the file and read that region.",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md:175-178 concludes \"路由优先\" and the §0 table's \"组合 | **路由 > 并集**\". The file:line contract is in both tools' descriptions (xerj_search documents `match_line`).",
+  "mechanism": "Emitted by the bench report conclusion + both tool descriptions.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-19",
+  "section": "1",
+  "lines": "L196-L197",
+  "quote": "Do not re-run the same query on the other engine \"to be safe\" — that is the union strategy",
+  "class": "delete-dup",
+  "evidence": "Same source: reports/semble-vs-xerj-bench.md:10 and 178 (并集 15/17@5 但 7.5k tokens, 2 次调用).",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-2",
+  "section": "1",
+  "lines": "L169-L170",
+  "quote": "Two local engines are mounted.",
+  "class": "delete-dup",
+  "evidence": "The mounted-engine set is emitted by the tool catalog itself. In this DSH session the callable search surface is mcp__xerj__* only: no mcp__semble__* tool exists in my tool table. semble is registered only in ~/.claude.json:184-196 and ~/.dsh/overall-mcp/registry.json servers[22], and the plugin that would mount it (~/.dsh/profiles/desktop/cordis.patch.yml:3542-3543, `- id: overall-mcp` / `disabled: true`) is disabled. So this sentence is not just duplicated — it is currently wrong.",
+  "mechanism": "Emitted by the session tool catalog / MCP registration, not by prose.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-20",
+  "section": "1",
+  "lines": "L198-L199",
+  "quote": "**semble is the first call for unfamiliar code**; `xerj_def` is the first call when the symbol name is already known",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md:7-8 is the same two-row routing verdict with its measurements (hit@1 3/8 for semble on semantic; xerj def 3/3 rank1).",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-21",
+  "section": "1",
+  "lines": "L200-L202",
+  "quote": "**grep is still correct** for an exact literal/regex, a file you already have open, or code changed since the last index",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md:9: \"字面量 / regex / 刚改的未索引代码 | grep | 唯一不需要索引、永远最新、可表达任意正则\".",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-22",
+  "section": "1",
+  "lines": "L203-L205",
+  "quote": "XERJ hits carry `path:match_line` — cite as `file:line`. semble returns `file_path` + `start_line`/`end_line`",
+  "class": "delete-dup",
+  "evidence": "These are the response contracts in the tool definitions themselves: xerj_search's description specifies `match_line` / `match_lines` / `start_line`; the semble schema exposes `file_path`, `start_line`, `end_line`.",
+  "mechanism": "Emitted by the xerj_search and semble tool descriptions.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-23",
+  "section": "1",
+  "lines": "L206-L208",
+  "quote": "Index names follow the autoindex prefix: pass an `index` pattern (`*-docs`, `plugs-*`); the default `ax-*` matches nothing here.",
+  "class": "delete-dup",
+  "evidence": "Ran `~/.xerj/bin/xerj.exe search --help`: line 9 emits `--prefix <P> one index prefix to search (default \"ax\" — what `xerj autoindex` writes)`. The \"matches nothing here\" half is checkable and true: `curl 'http://127.0.0.1:9200/_cat/indices?h=index' | grep -c '^ax-'` -> 0.",
+  "mechanism": "Emitted by `xerj search --help` (the --prefix default) and by xerj_search's own prefix description.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-24",
+  "section": "1",
+  "lines": "L207-L208",
+  "quote": "An `index_stale` hint means re-run `xerj autoindex <folder>` before concluding something is missing.",
+  "class": "delete-dup",
+  "evidence": "`xerj search --help` (lines 25-29) already documents this verbatim in effect: \"the command prints the last index time and a reindex command\"; the xerj_search/xerj_def tool descriptions carry an `index_stale` hint clause.",
+  "mechanism": "Emitted by `xerj search --help` and the xerj_search / xerj_def tool descriptions.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-25",
+  "section": "1",
+  "lines": "L214",
+  "quote": "| semble | 12/17 | 14/17 | 16/17 | 1 984 |",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md §3.1 row `| **全部 (17)** | semble | 12 | **14** | 16 | **1 984** | 1.6 s |` — identical numbers.",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1 (linked at L221).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-26",
+  "section": "1",
+  "lines": "L215",
+  "quote": "| `xerj_search` | 9/17 | 14/17 | 15/17 | 5 733 |",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md §3.1: `| | xerj | 9 | **14** | 15 | 5 733 | **0.59 s** |` — identical.",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-27",
+  "section": "1",
+  "lines": "L216",
+  "quote": "| 两者并集 | 12/17 | 15/17 | 16/17 | 7 538 |",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md §3.1: `| | union（两次调用） | 12 | **15** | 16 | 7 538 | ~2.2 s |` — identical.",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-28",
+  "section": "1",
+  "lines": "L217",
+  "quote": "| grep + read | 12/17 | — | — | 32 518 |",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md §3.1: `| | grep+read | 12/17 找到 | — | — | 32 518 | 5 轮 / ~0.1 s |` — identical.",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-29",
+  "section": "1",
+  "lines": "L219",
+  "quote": "结论：**自然语言 → semble**（rank1 3/8 vs 0/8，token 只要 1/4）；**已知符号 → `xerj_def`**（9/9 rank1）。",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md:7 gives \"hit@1 3/8、hit@5 5/8\" for semble on the semantic subset and §3.1 gives xerj 0 on that same subset; §3.1 symbol group gives xerj 9/9.",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0 + §3.1.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-3",
+  "section": "1",
+  "lines": "L169-L170",
+  "quote": "the router beats asking both (§1.1: the union costs 2× tokens for one extra hit).",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md:10 states exactly this: \"路由 14/17@5、中位 1.98k tokens、1 次调用；并集 15/17@5 但 7.5k tokens、2 次调用\"; §3.1 table gives 1 984 vs 7 538 median tokens. AGENTS.md:221 links that report.",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0 and §3.1, already linked at L221.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-30",
+  "section": "1",
+  "lines": "L220",
+  "quote": "并集只多 1 个命中却要 2 倍 token，**别两个引擎都问**。",
+  "class": "delete-dup",
+  "evidence": "reports/semble-vs-xerj-bench.md:10 states this as the §0 conclusion (路由 14/17@5 / 1.98k tokens / 1 次调用 vs 并集 15/17@5 / 7.5k tokens / 2 次调用).",
+  "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-31",
+  "section": "1",
+  "lines": "L221",
+  "quote": "完整报告：[reports/semble-vs-xerj-bench.md](reports/semble-vs-xerj-bench.md)。",
+  "class": "keep-minimal",
+  "evidence": "File exists: `reports/semble-vs-xerj-bench.md` (288 lines, verified with wc -l). A pointer, not a rule.",
+  "mechanism": "Keep as-is (or drop once the table above is deleted with it). No machine emits a doc cross-reference.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-4",
+  "section": "1",
+  "lines": "L172-L174",
+  "quote": "**XERJ** (`xerj` MCP, `http://127.0.0.1:9200`) — ES-compatible index, definition-first lexical ranking, structured DSL",
+  "class": "delete-dup",
+  "evidence": "The xerj MCP tool descriptions emit all of this: xerj_search documents \"definition-first code search\" and the ES query-DSL path; xerj_status documents the node; node identity verified live via `curl http://127.0.0.1:9200/_cluster/health` -> {\"cluster_name\":\"xerj\",\"status\":\"green\"}, 114 shards.",
+  "mechanism": "Emitted by the xerj_search / xerj_def / xerj_status tool descriptions.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-5",
+  "section": "1",
+  "lines": "L173-L174",
+  "quote": "Covers what is autoindexed (§2).",
+  "class": "delete-dup",
+  "evidence": "xerj_map's description covers autoindexed datasets and explicitly notes that an empty map does not establish that other data is absent; §2 of AGENTS.md (L316-330) holds the inventory. This sentence only points at §2.",
+  "mechanism": "Emitted by xerj_map's tool description + §2 itself.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-6",
+  "section": "1",
+  "lines": "L175-L178",
+  "quote": "**semble** (`mcp__semble__search` / `mcp__semble__find_related`) — tree-sitter chunks + static code embeddings + BM25/RRF",
+  "class": "delete-dup",
+  "evidence": "Every element is the tool's own description text. Not callable here: no mcp__semble__* entry exists in my tool table; the binary exists at ~/AppData/Roaming/uv/tools/semble/Scripts/semble.exe and its own `--help` lists search / find-related / file-types, matching the claim.",
+  "mechanism": "Emitted by the semble MCP tool schemas (and `semble --help`).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-7",
+  "section": "1",
+  "lines": "L176-L177",
+  "quote": "Indexes any path on demand (~3 s for 280 files, cached per session)",
+  "class": "delete-dup",
+  "evidence": "unverified: semble is not mounted in this session (no mcp__semble__* tool), so I could not time it. The on-demand/caching behaviour is the tool's own documented contract, not workspace knowledge.",
+  "mechanism": "Emitted by the semble tool description; the timing figure has no on-disk source I could check.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-8",
+  "section": "1",
+  "lines": "L182",
+  "quote": "| \"Which code implements X\", plain words, unfamiliar tree | `mcp__semble__search` (`query` + `repo`) | grep across the tree |",
+  "class": "delete-dup",
+  "evidence": "Same routing verdict as reports/semble-vs-xerj-bench.md:7 (\"自然语言意图 ... **semble**\", hit@1 3/8). The `query` + `repo` parameters are the tool's input schema.",
+  "mechanism": "Emitted by the bench report §0 routing table + semble's input schema.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1-9",
+  "section": "1",
+  "lines": "L183",
+  "quote": "| What does symbol `foo` look like (go-to-definition) | `xerj_def` | `grep \"foo\"` |",
+  "class": "delete-dup",
+  "evidence": "xerj_def's description is \"Find a symbol's definition ... like `xerj def --json`\"; reports/semble-vs-xerj-bench.md:8 gives the same winner (xerj def 3/3 rank1).",
+  "mechanism": "Emitted by the xerj_def tool description.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-1",
+  "section": "1A",
+  "lines": "L223",
+  "quote": "GitHub: always `ops/gh-batch.py`, never the built-in plugins",
+  "class": "keep-minimal",
+  "evidence": "ops/gh-batch.py exists (1061 lines). The 'never the built-in plugins' half is a policy choice no tool states; the fact behind it is item 1A-3.",
+  "mechanism": "Rewrite: \"GitHub work goes through `ops/gh-batch.py`; the built-in plugins are gone (see below).\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-10",
+  "section": "1A",
+  "lines": "L238",
+  "quote": "| Many repos at once | `python ops/gh-batch.py clone \"a/one,b/two c/three@v1.2.0\" --archive-only` |",
+  "class": "delete-dup",
+  "evidence": "`--help` positional text: \"clone 可用逗号/空白分隔多个\"; `--archive-only` help: \"跳过 git，直接用 codeload tar.gz\".",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-11",
+  "section": "1A",
+  "lines": "L239",
+  "quote": "| Code / issues / commits | same verbs with `--kind code` / `issues` / `commits` |",
+  "class": "delete-dup",
+  "evidence": "`--kind` help: \"search/crawl 的搜索类型: repos/code/issues/commits/users\".",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-12",
+  "section": "1A",
+  "lines": "L240",
+  "quote": "| Quota state | `python ops/gh-batch.py rate` |",
+  "class": "delete-dup",
+  "evidence": "`rate` is an emitted verb; ops/gh-batch.py cmd_rate is covered by a gate section (tmp/gate_gh_batch.py:2097 `section(\"cmd_rate verdict\")`).",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-13",
+  "section": "1A",
+  "lines": "L241",
+  "quote": "| Where the token comes from (never prints it) | `python ops/gh-batch.py token --envelope` |",
+  "class": "delete-dup",
+  "evidence": "`token` is an emitted verb; the no-secret behaviour is code: ops/gh-batch.py:927-946 builds the payload from `L.token_fingerprint(token)` (lib:38 \"凭据只记指纹，前 4 位 + sha256 前 12 位\").",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-14",
+  "section": "1A",
+  "lines": "L242",
+  "quote": "| Extend / stat / list an existing index | `python ops/gh-batch.py index --index-dir tmp/gh-idx` |",
+  "class": "delete-dup",
+  "evidence": "ops/gh-batch.py cmd_index: with no `--rows-from` it loads `_index_path(...)` or `DEFAULT_INDEX` (:82) and returns action=\"stat\" with rows/by_kind/top — the stat behaviour is in the code.",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-15",
+  "section": "1A",
+  "lines": "L243",
+  "quote": "| Merge a JSONL you already have into an index | `python ops/gh-batch.py index --rows-from rows.jsonl --index-dir tmp/gh-idx` |",
+  "class": "delete-dup",
+  "evidence": "cmd_index's first branch: `if args.rows_from:` -> `_merge_into_index(...)` -> action=\"merge\".",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-16",
+  "section": "1A",
+  "lines": "L244",
+  "quote": "| See the exact query string a crawl would send | `python ops/gh-batch.py query \"<query>\" --pages 3` |",
+  "class": "delete-dup",
+  "evidence": "`query` is an emitted verb; its body contains no fetch_page/open_request (grep of cmd_query).",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-17",
+  "section": "1A",
+  "lines": "L246-L247",
+  "quote": "`index` 一个动词三种入参：`--rows-from` 并入文件、`--index-dir` 增量更新、",
+  "class": "delete-dup",
+  "evidence": "The three modes are the three branches of ops/gh-batch.py cmd_index (rows_from -> merge; load_json(path) -> stat; else DEFAULT_INDEX at :82), and `--rows-from` / `--index-dir` help text states the same.",
+  "mechanism": "Emitted by cmd_index's control flow + `--help`.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-18",
+  "section": "1A",
+  "lines": "L247-L248",
+  "quote": "无入参则读 `DEFAULT_INDEX` 做统计。`rate` 看配额，`token` 只看**来源与指纹**， 两者都不打印密钥。",
+  "class": "delete-dup",
+  "evidence": "ops/gh-batch.py:927-946 (cmd_token) returns fingerprint/trail only; lib:38 documents the fingerprint rule. gate_gh_mcp asserts it at tmp/gate_gh_mcp.py (\"rate ... 不吐 token，只给 fingerprint.prefix\") — that assertion printed PASS in the run below.",
+  "mechanism": "Emitted by cmd_token's payload construction + the gate assertion.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-19",
+  "section": "1A",
+  "lines": "L250",
+  "quote": "### 1A.0 MCP 入口（`mcp__gh__*`，6 个工具）",
+  "class": "delete-dup",
+  "evidence": "The count and names are emitted by ops/gh-mcp.py's list_tools: exactly 6 `types.Tool(name=...)` entries = gh_search, gh_crawl, gh_clone, gh_fetch, gh_plan, gh_rate (regex count = 6). Caveat: none of them is callable in this DSH session (no mcp__gh__* in my tool table), so the heading overstates availability.",
+  "mechanism": "Emitted by `tools/list` of ops/gh-mcp.py; the availability half is emitted by the MCP mount, which is currently absent.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-2",
+  "section": "1A",
+  "lines": "L225",
+  "quote": "**This is not a preference, it is the only route.**",
+  "class": "keep-minimal",
+  "evidence": "Rhetorical framing; the mechanically true content is in the next sentence (1A-3). Nothing on disk emits this sentence.",
+  "mechanism": "Rewrite: \"There is no alternative route: the plugin/platform that used to answer is gone.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-20",
+  "section": "1A",
+  "lines": "L252-L253",
+  "quote": "同一个内核还有第二种调用形态：`ops/gh-mcp.py` 把它包成 stdio MCP server，注册在",
+  "class": "delete-dup",
+  "evidence": "ops/gh-mcp.py docstring lines 10-13 state exactly this (\"把 MCP 参数翻成 `gh-batch.py` 的 argv ... 启一个子进程\"), and the registration is on disk at ~/.claude.json:197-203 (\"gh\": {\"type\":\"stdio\",\"command\":\"D:\\\\python.exe\", \"args\": [...ops/gh-mcp.py]}), mirrored in ~/.dsh/overall-mcp/registry.json servers[24].",
+  "mechanism": "Emitted by ops/gh-mcp.py's own module docstring + the mcpServers.gh config entry.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-21",
+  "section": "1A",
+  "lines": "L253",
+  "quote": "`overall_mcp_scan` 实时发现，无需重启 DSH",
+  "class": "delete-dup",
+  "evidence": "The scanning behaviour is the overall-mcp plugin's own contract (registry at ~/.dsh/overall-mcp/registry.json, 25 servers, `scanned` key present). But the claim does not currently hold: `- id: overall-mcp` / `disabled: true` at cordis.patch.yml:3542-3543, so nothing registers these tools into DSH right now.",
+  "mechanism": "Emitted by the overall-mcp plugin's registry scan (currently disabled, so the sentence is stale).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-22",
+  "section": "1A",
+  "lines": "L254",
+  "quote": "**必须用 `D:\\python.exe`** —— 系统 python 没有 `mcp` 包（实测 `ModuleNotFoundError`），",
+  "class": "enforce",
+  "evidence": "Reproduced both halves: `python -c \"import mcp\"` -> `ModuleNotFoundError: No module named 'mcp'`; `D:/python.exe -c \"import mcp\"` -> `mcp OK`. The interpreter is already pinned in the config: ~/.claude.json:199 `\"command\": \"D:\\\\python.exe\"`.",
+  "mechanism": "Enforced by the interpreter's own import graph (the mcp package exists only under D:/python.exe) and by the pinned command in ~/.claude.json.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-23",
+  "section": "1A",
+  "lines": "L255",
+  "quote": "而 `gh-batch.py` 本身纯 stdlib，两个解释器都能跑。",
+  "class": "keep-minimal",
+  "evidence": "AST scan of ops/gh-batch.py imports: the only non-stdlib names are `_utf8`, `gh_batch_lib`, `recli` — all three are sibling files in ops/ (ops/_utf8.py 3547 B, ops/recli.py 62480 B, ops/gh_batch_lib.py 1805 lines). So \"pure stdlib\" is true modulo local modules, and nothing emits this fact.",
+  "mechanism": "Rewrite: \"gh-batch.py imports only stdlib plus local `ops/` modules, so either interpreter runs it.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-24",
+  "section": "1A",
+  "lines": "L259",
+  "quote": "| `gh_plan` | `plan` | 纯本地估算窗口/请求数，零网络。最安全，先探路。 |",
+  "class": "delete-dup",
+  "evidence": "gh_plan's own description in ops/gh-mcp.py list_tools; the zero-network claim is code-verifiable (cmd_plan has no fetch_page/open_request).",
+  "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-25",
+  "section": "1A",
+  "lines": "L260",
+  "quote": "| `gh_search` | `search` | 要结构化返回（rows 已归一、默认截断自曝）时 |",
+  "class": "delete-dup",
+  "evidence": "gh_search's description (\"要更多请用 gh_crawl 返回 rows、verdict、stop_reason\") plus the `_cap` truncation self-report at ops/gh-mcp.py:131-137.",
+  "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-26",
+  "section": "1A",
+  "lines": "L261",
+  "quote": "| `gh_crawl` | `crawl` | 同上；**但要先算时间**（见下） |",
+  "class": "delete-dup",
+  "evidence": "gh_crawl's description already warns to check stop_reason/time before a long crawl.",
+  "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-27",
+  "section": "1A",
+  "lines": "L262",
+  "quote": "| `gh_clone` | `clone` | 要 `status/via/files/caveats` 逐仓库结果时 |",
+  "class": "delete-dup",
+  "evidence": "These four field names are the rows gh_clone returns (ops/gh-mcp.py `_shape(..., want_rows=True)` over the CLI's per-repo records), so the field list is schema output, not prose worth keeping.",
+  "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-28",
+  "section": "1A",
+  "lines": "L263",
+  "quote": "| `gh_fetch` | `fetch` | 要看 README 但不想落盘 |",
+  "class": "delete-dup",
+  "evidence": "gh_fetch's description states the no-writeback intent.",
+  "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-29",
+  "section": "1A",
+  "lines": "L264",
+  "quote": "| `gh_rate` | `rate` | 查配额。**别循环调**，看 `retry_after_ms` |",
+  "class": "delete-dup",
+  "evidence": "Verified verbatim in the tool description: \"GitHub 配额与 token 状态。**不要循环调用** —— 返回里的 retry_after_ms 是唯一诚实的等待依据\" (ops/gh-mcp.py, name=\"gh_rate\").",
+  "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-3",
+  "section": "1A",
+  "lines": "L225-L228",
+  "quote": "`dsh-github-repo-search` is disabled and `dsh-free-search`'s `github` platform is removed from the profile",
+  "class": "enforce",
+  "evidence": "Verified on disk: (a) `ls ~/.dsh/profiles/desktop/node_modules/dsh-github-repo-search` -> \"No such file or directory\" (the package is not even installed); (b) `grep -n -i 'github-repo-search|platform_search' ~/.dsh/profiles/desktop/cordis.patch.yml` -> no match; (c) the free-search block at cordis.patch.yml:1953-1968 lists platforms v2ex/bilibili/reddit/hn/stackoverflow/wikipedia/npm/youtube/vimeo/juejin/douban/qiita/x — no `github`. So platform_search(platform=\"github\") cannot resolve.",
+  "mechanism": "Enforced by the plugin config: the `github` platform is absent from `web-search-free.config.platforms` (cordis.patch.yml:1953) and dsh-github-repo-search is not installed. No gate pins this; it would silently regress if someone re-adds the platform.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-30",
+  "section": "1A",
+  "lines": "L266-L267",
+  "quote": "外壳只做参数翻译 + 结果归一化，一条判定逻辑都没搬（阈值/退避/窗口二分仍在",
+  "class": "delete-dup",
+  "evidence": "ops/gh-mcp.py docstring lines 10-13 say the same (item 1 of the four things: \"把 MCP 参数翻成 `gh-batch.py` 的 argv (不重算任何阈值、退避、窗口切分)\") and the tail line \"阈值、退避、窗口二分全部留在 `gh_batch_lib`\".",
+  "mechanism": "Emitted by ops/gh-mcp.py's module docstring.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-31",
+  "section": "1A",
+  "lines": "L267",
+  "quote": "所以 **`verdict` 与 `stop_reason` 是 CLI 的原判**，不是外壳算的：",
+  "class": "delete-dup",
+  "evidence": "Docstring section \"三条不许抹平的语义\" states \"`stop_reason` 必须原样透出 ... 外壳不许把它折叠成一个布尔\". Code: _shape copies `res.get(\"verdict\")` and `payload.get(\"stop_reason\")` unchanged (ops/gh-mcp.py:265-272).",
+  "mechanism": "Emitted by the docstring + `_shape`'s straight copy of both fields.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-32",
+  "section": "1A",
+  "lines": "L268-L269",
+  "quote": "真机验证 `gh_fetch` 不存在的仓库 → `verdict=partial exit=2`，因为 404 既可能是",
+  "class": "delete-dup",
+  "evidence": "The exit-code semantics it depends on are documented in the same file: `_EXIT_VERDICT = {0:\"pass\", 1:\"fail\", 2:\"unknown\", 3:\"usage\"}` (ops/gh-mcp.py:140) and ops/recli.py:24 (\"2 = partial/unknown\"). ops/gh_batch_lib.py classify_status maps 404 -> action \"notfound\" with a message naming the private-repo ambiguity.",
+  "mechanism": "Emitted by _EXIT_VERDICT / recli's documented exit contract + classify_status.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-33",
+  "section": "1A",
+  "lines": "L271-L273",
+  "quote": "**MCP 客户端的超时比 crawl 短。**",
+  "class": "keep-minimal",
+  "evidence": "unverified: I did not run a 131.4 s crawl over MCP, and `grep -rn \"131.4\\|2382\" reports/*.md` returns nothing — the figure has no citation on disk. The actionable half (use gh_plan's eta_seconds, then a background job) is checkable and true: plan's payload contains `eta_seconds` (measured 3.6 for `language:zig --min-stars 9000`).",
+  "mechanism": "Rewrite: \"MCP clients time out well under a minute; run any crawl whose `eta_seconds` exceeds ~60 s as a background CLI job.\" Cite a measurement or drop the 2382/25/131.4 s numbers.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-34",
+  "section": "1A",
+  "lines": "L275",
+  "quote": "小爬取（十几秒内，如 `language:zig --min-stars 9000` → 0.9 s / 5 条）走 MCP 没问题；",
+  "class": "keep-minimal",
+  "evidence": "The threshold judgement (what counts as 'small') is not emitted by any tool; the 0.9 s / 5 条 figure is unverified (it needs a live crawl, and gh mcp tools are not mounted here to try).",
+  "mechanism": "Rewrite: \"Crawls that finish in seconds are fine over MCP.\" Drop the unverified sample.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-35",
+  "section": "1A",
+  "lines": "L276-L277",
+  "quote": "- 大爬取先 `gh_plan` 看 `eta_seconds`，超过约 60 秒就用 **CLI + 后台 job**",
+  "class": "keep-minimal",
+  "evidence": "`eta_seconds` verified present in plan's payload (ran `gh-batch.py plan ... --envelope` -> payload keys include eta_seconds, interval_ms, requests_wanted, requests_affordable, budget). No tool emits the 60-second routing decision itself.",
+  "mechanism": "Rewrite: \"`gh_plan` prints `eta_seconds`; above ~60 s use the CLI as a background job (`run_in_background` + `job_output`), not the MCP tool.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-36",
+  "section": "1A",
+  "lines": "L279-L280",
+  "quote": "判据：`tmp/gate_gh_mcp.py`（PASS 35 / FAIL 0，不碰网络）与",
+  "class": "enforce",
+  "evidence": "Ran it: `D:/python.exe tmp/gate_gh_mcp.py` -> \"PASS 35   FAIL 0   SKIP 0\". Ran the mutants: `D:/python.exe tmp/mut/run_mutants_gh_mcp.py` -> \"KILLED 7   SURVIVED 0   SKIP 0\". Both numbers match the text exactly.",
+  "mechanism": "Enforced by tmp/gate_gh_mcp.py (35 assertions) + tmp/mut/run_mutants_gh_mcp.py (7 mutants, all killed); both are executable and green.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-37",
+  "section": "1A",
+  "lines": "L280-L284",
+  "quote": "存活，处置不同，别当成一回事：`false-becomes-flag` 是**等价变异**（去掉",
+  "class": "keep-minimal",
+  "evidence": "tmp/mut/run_mutants_gh_mcp.py (198 lines) now reports 0 survivors including `bool-branch-removed` and `drop-stderr`, so the resolved state matches the text. The reasoning itself (which survivor meant 'bad mutant' vs 'real gate gap') is a judgement no file records.",
+  "mechanism": "Rewrite: \"Two mutants first survived: the bool one was equivalent (retargeted); `drop-stderr` was a real gate gap (now covered).\" Keep the lesson, drop the run narrative.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-38",
+  "section": "1A",
+  "lines": "L286-L287",
+  "quote": "Always add `--envelope` when a script will read the result: it prints",
+  "class": "delete-dup",
+  "evidence": "`--envelope` is a declared flag in `gh-batch.py --help`. The shape it claims is wrong on the next line (see 1A-39/1A-40), and the contract is owned by ops/recli.py `evidence()`/`emit()`.",
+  "mechanism": "Emitted by `--help` + ops/recli.py's envelope construction.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-39",
+  "section": "1A",
+  "lines": "L287-L288",
+  "quote": "`{verdict, payload, envelope}` and `payload.stop_reason` distinguishes",
+  "class": "delete-dup",
+  "evidence": "Shape misstated, verified by running: `gh-batch.py plan \"...\" --pages 3 --envelope` returns top-level keys [evidence_id, created, host, subject, provider, operation, confidence, authority, caps, limitations, assertions, timing, verdict, payload] — `verdict` and `payload` are top-level, there is NO nested `envelope` key. The real contract is ops/recli.py:1165-1181 `emit()` wrapping `envelope()`.",
+  "mechanism": "Emitted by the CLI's actual JSON (and ops/recli.py envelope()); the prose version should be deleted, not corrected.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-4",
+  "section": "1A",
+  "lines": "L228-L229",
+  "quote": "Do not re-enable either one to \"just look something up\".",
+  "class": "keep-minimal",
+  "evidence": "An instruction with no mechanical guard; the state it protects is verified in 1A-3 but nothing stops a future edit from re-adding the platform.",
+  "mechanism": "Rewrite: \"Do not re-add the `github` platform or dsh-github-repo-search.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-40",
+  "section": "1A",
+  "lines": "L288-L289",
+  "quote": "`complete` from `quota` / `secondary_limit` / `transport` / `capped` — never report a crawl as complete without checking it.",
+  "class": "delete-dup",
+  "evidence": "`capped` is not an emitted value: `grep -c capped ops/gh-batch.py ops/gh_batch_lib.py` -> 0 and 0 (it appears only in ops/gh-mcp.py prose/comments). Real vocabulary from gh_batch_lib.py literal assignments: auth, budget, complete, floor, incomplete, no-stars, no-window-dimension, tie, transport, plus _TERMINAL_STOPS (quota, auth, transport, invalid, notfound, retry, fail, secondary_limit, upstream).",
+  "mechanism": "Emitted by the payload's `stop_reason` field itself (ops/gh_batch_lib.py:726) + _TERMINAL_STOPS:413-414.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-41",
+  "section": "1A",
+  "lines": "L288-L290",
+  "quote": "never report a crawl as complete without checking it.",
+  "class": "keep-minimal",
+  "evidence": "The discipline (don't equate 'rows arrived' with 'crawl finished') is not mechanically derivable from a schema — it is the reason stop_reason exists. Verified the mechanism exists (payload.stop_reason).",
+  "mechanism": "Rewrite: \"A crawl is complete only when `payload.stop_reason == \"complete\"`.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-42",
+  "section": "1A",
+  "lines": "L289-L290",
+  "quote": "Add `--print-rows` or `--out FILE` to see rows (otherwise only counts come back).",
+  "class": "delete-dup",
+  "evidence": "Both flags are in `--help` (`--print-rows`, `--out OUT  把行写成 JSONL`), and the behaviour is code: ops/gh-batch.py:173-184 pops `rows` and sets `payload[\"rows_omitted\"]` when `--print-rows` is absent.",
+  "mechanism": "Emitted by `--help` + the _small() implementation.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-43",
+  "section": "1A",
+  "lines": "L292-L293",
+  "quote": "Skill (read before a non-trivial run): `github-batch-search-crawl` in `~/.dsh/skills/github-batch-search-crawl/`.",
+  "class": "delete-dup",
+  "evidence": "The skill catalog in this session already lists `github-batch-search-crawl` with its full trigger description, and the directory exists (`ls -d ~/.dsh/skills/github-batch-search-crawl` -> found).",
+  "mechanism": "Emitted by the session's available-skills catalog.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-44",
+  "section": "1A",
+  "lines": "L295",
+  "quote": "### 1A.1 大陆网络：默认它随时会断",
+  "class": "keep-minimal",
+  "evidence": "reports/gh-network-in-mainland-china.md exists (36 lines). The heading itself is orientation for a purely empirical section.",
+  "mechanism": "Keep as-is; it is a section header, not a rule.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-45",
+  "section": "1A",
+  "lines": "L297",
+  "quote": "- **IP 级间歇封锁**：curl 与 urllib 同拒同恢复，不是 TLS 指纹问题",
+  "class": "keep-minimal",
+  "evidence": "unverified in this session (would require hitting GitHub during a blocked window). Backed by reports/gh-network-in-mainland-china.md, and no code can emit 'the network may be blocked now'.",
+  "mechanism": "Rewrite: \"Blocking is IP-level and intermittent: no client setting fixes it; wait for the window.\" Cite the report inline.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-46",
+  "section": "1A",
+  "lines": "L298",
+  "quote": "- **`git clone` 可用但不可靠**：批量一律 `--archive-only`（codeload tar.gz），失败快。",
+  "class": "delete-dup",
+  "evidence": "`gh-batch.py --help` already states it for `--archive-only`: \"clone: 跳过 git，直接用 codeload tar.gz（本机 git 协议被重置时的唯一可用路径）\".",
+  "mechanism": "Emitted by `--archive-only` help text.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-47",
+  "section": "1A",
+  "lines": "L299",
+  "quote": "- **大页会截断**：`per_page=100` 约 50% 概率 `IncompleteRead`；库会退化 100→50→25 并记 `degraded_to`。",
+  "class": "delete-dup",
+  "evidence": "The mechanism is code with named constants: ops/gh_batch_lib.py:491-494 (\"实测：per_page=100 的响应约 555 KB、约一半概率断\", MIN_DEGRADE_PER_PAGE = 25, MAX_DEGRADES = 2), the halving at :610-612, and the field at :618 `\"degraded_to\": eff_per_page`.",
+  "mechanism": "Emitted by gh_batch_lib's degradation branch + the `degraded_to` payload field.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-48",
+  "section": "1A",
+  "lines": "L300",
+  "quote": "`stop_reason: transport` 在 25 上 = 窗口真关了，等，不要重试。",
+  "class": "keep-minimal",
+  "evidence": "Interpretation guidance (what a transport stop at the floor means for action) — the mechanism exists (`transport` is a real stop_reason, lib:622; MIN_DEGRADE_PER_PAGE=25 at :493) but no code tells the reader to stop rather than retry.",
+  "mechanism": "Rewrite: \"`stop_reason=transport` at per_page=25 means the window closed — wait, do not retry.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-49",
+  "section": "1A",
+  "lines": "L301",
+  "quote": "- **别循环调 `rate`/`403`**：`payload.retry_after_ms` 是唯一诚实的等待依据。",
+  "class": "delete-dup",
+  "evidence": "The gh_rate tool description says it verbatim (\"**不要循环调用** —— 返回里的 retry_after_ms 是唯一诚实的等待依据\"), and the field is real: lib:727 `\"retry_after_ms\": pending_wait_ms`.",
+  "mechanism": "Emitted by the gh_rate tool description + the payload field.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-5",
+  "section": "1A",
+  "lines": "L233",
+  "quote": "| Search repos (any size, past the 1000 cap) | `python ops/gh-batch.py crawl \"<query>\" --index-dir tmp/gh-idx` |",
+  "class": "delete-dup",
+  "evidence": "`gh-batch.py --help` emits `{search,crawl,index,clone,fetch,query,plan,rate,token}` and `--index-dir INDEX_DIR` (\"增量索引目录（默认 tmp/gh-index）\"). The 1000 cap is ops/gh_batch_lib.py:50 `SEARCH_RESULT_CAP = 1000` with the docstring at :22 and :47-48.",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-50",
+  "section": "1A",
+  "lines": "L303",
+  "quote": "### 1A.2 gh-batch 曾谎报的五件事",
+  "class": "keep-minimal",
+  "evidence": "reports/gh-batch-lie-fixes.md exists (99 lines) and gate sections F1-F5 exist in tmp/gate_gh_batch.py:1106/1194/1260/1277/1331/1343/1547. The heading is orientation for five enforce items.",
+  "mechanism": "Keep as-is; it is a section header.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-51",
+  "section": "1A",
+  "lines": "L305",
+  "quote": "每条都已修，且各有 gate 断言 + 变异体。",
+  "class": "enforce",
+  "evidence": "Ran `D:/python.exe tmp/gate_gh_batch.py` -> \"PASS 455   FAIL 0\"; ran `D:/python.exe tmp/mut/run_mutants2.py` -> \"杀死 17/17\". Gate sections map to the five items: F1 auth strip (:1106, :1194), F2/F3 incomplete_results (:1277), F4 --ref (:1331, :1744), F5 stop_reason single-source (:1343).",
+  "mechanism": "Enforced by tmp/gate_gh_batch.py sections F1-F5 + tmp/mut/run_mutants2.py; both run green.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-52",
+  "section": "1A",
+  "lines": "L305",
+  "quote": "**不要「简化」回去**：",
+  "class": "keep-minimal",
+  "evidence": "A warning against regression. The guard exists (the gate + mutants above), but 'do not simplify' is a judgement about intent, not a checkable predicate.",
+  "mechanism": "Rewrite: \"These five behaviours are pinned by gates; changing them means changing the gate first.\"",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-53",
+  "section": "1A",
+  "lines": "L307",
+  "quote": "1. `Authorization` 在跨源重定向时剥离 —— 比 `(scheme, hostname, port)` **三元组**，只比 hostname 会漏 `:10395→:10396`。",
+  "class": "enforce",
+  "evidence": "Code: ops/gh_batch_lib.py:1039-1050 compares `(sp.scheme, (sp.hostname or \"\").lower(), port)` with the explicit comment \"比较 (scheme, host, port) 三元组，不是只比 hostname：探针实测暴露过这个 bug\". Gate: tmp/gate_gh_batch.py:1106 `section(\"F1 重定向跨宿主必须剥掉 Authorization\")` with the port case at :1125-1143.",
+  "mechanism": "Enforced by _CrossHostAuthStrip's triple comparison + gate section F1.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-54",
+  "section": "1A",
+  "lines": "L308",
+  "quote": "token 放 `headers[...]`，不放 `add_unredirected_header`",
+  "class": "enforce",
+  "evidence": "Code + rationale at ops/gh_batch_lib.py:1013-1026 (docstring: headers[\"Authorization\"] survives a 302; add_unredirected_header never copies, so a leak becomes a silent private-repo 404) and :1214-1216. Gate has a second lock specifically for the unredirected path: tmp/gate_gh_batch.py:1143-1154.",
+  "mechanism": "Enforced by the headers[...] construction plus gate section F1's second lock.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-55",
+  "section": "1A",
+  "lines": "L309",
+  "quote": "2. **唯一出网接缝 `open_request(req, timeout=)`**",
+  "class": "enforce",
+  "evidence": "ops/gh_batch_lib.py:1072 `def open_request(req, timeout=None):` is the single egress seam; gate asserts it stays the only one: tmp/gate_gh_batch.py:1181 `check(\"F1 open_request 是唯一出网口 ...\")` and :1196-1209 asserts Transport actually routes through the strip handler. The \"356 项检查\" figure is unverified — gate_gh_batch now reports 455 passing assertions.",
+  "mechanism": "Enforced by open_request() + gate assertions that it exists and is used by Transport.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-56",
+  "section": "1A",
+  "lines": "L310",
+  "quote": "3. `incomplete_results` 绝不静默丢 —— 折叠进 `stop_reason=\"incomplete\"`，且要在 payload 构建**之前**。",
+  "class": "enforce",
+  "evidence": "Code: ops/gh_batch_lib.py:1385 returns `\"incomplete\": bool(data.get(\"incomplete_results\"))`; ops/gh-batch.py:242-243 `if stop_reason == \"complete\" and incomplete: stop_reason = \"incomplete\"` — i.e. before the payload dict is assembled at :251. Gate: tmp/gate_gh_batch.py:1277 `section(\"F2/F3 incomplete_results 必须影响 stop_reason\")`.",
+  "mechanism": "Enforced by the ordering in cmd_crawl + gate section F2/F3.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-57",
+  "section": "1A",
+  "lines": "L311",
+  "quote": "4. `--ref` 被 `fetch`/`clone` 尊重，且写回 repo spec（git 路径与 codeload 回退取同一快照）。",
+  "class": "enforce",
+  "evidence": "Code: ops/gh-batch.py:572-576 `ref = (getattr(args, \"ref\", None) or sp.get(\"ref\") or None)` then `sp[\"ref\"] = ref` with the comment that without the write-back the codeload fallback would still pull the default branch; :805-807 documents the historical bug. Gate: tmp/gate_gh_batch.py:1331 `section(\"F4 --ref 必须真的生效（fetch 与 clone）\")` and :1744 end-to-end against a local git repo.",
+  "mechanism": "Enforced by the write-back to the repo spec + gate section F4 (including an end-to-end clone).",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-58",
+  "section": "1A",
+  "lines": "L312",
+  "quote": "5. `stop_reason` 只从结构化字段推导，**绝不从消息子串猜**",
+  "class": "enforce",
+  "evidence": "Code comments forbid it by name (ops/gh_batch_lib.py:422 and :453: \"绝不用 `\\\"限流\\\" in str(exc)` 猜，那个判据三个方向全错\"); gh-batch.py:216-218 takes `exc.stop_reason` (single source of truth). Gate: tmp/gate_gh_batch.py:1343 `section(\"F5 stop_reason 是单一真源（不靠消息子串猜）\")`.",
+  "mechanism": "Enforced by QuotaStop.stop_reason as the only input + gate section F5.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-59",
+  "section": "1A",
+  "lines": "L314",
+  "quote": "复现：`tmp/gate_gh_batch.py`（PASS 455 / FAIL 0）+ `tmp/mut/run_mutants2.py`（17/17 KILLED）。",
+  "class": "enforce",
+  "evidence": "Ran both: `D:/python.exe tmp/gate_gh_batch.py` -> \"PASS 455   FAIL 0\"; `D:/python.exe tmp/mut/run_mutants2.py` -> \"杀死 17/17\" (each mutant shows PASS 454 / FAIL 1 / KILLED).",
+  "mechanism": "Enforced by the two scripts named; both execute and print the stated numbers.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-6",
+  "section": "1A",
+  "lines": "L234",
+  "quote": "| One page, when 100 results are genuinely enough | `python ops/gh-batch.py search \"<query>\" --per-page 100` |",
+  "class": "delete-dup",
+  "evidence": "`--per-page` is a declared flag in `gh-batch.py --help`; `search` is an emitted verb.",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-7",
+  "section": "1A",
+  "lines": "L235",
+  "quote": "| Look at a query string before spending requests | `python ops/gh-batch.py plan \"<query>\" --pages 3` |",
+  "class": "delete-dup",
+  "evidence": "`plan` and `--pages` are emitted verbs/flags; ops/gh-batch.py cmd_plan contains no fetch_page/open_request call (grep of the function body), so the zero-network claim also holds.",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-8",
+  "section": "1A",
+  "lines": "L236",
+  "quote": "| Repo metadata + README | `python ops/gh-batch.py fetch owner/name` |",
+  "class": "delete-dup",
+  "evidence": "`fetch` is an emitted verb; positional help says \"fetch/clone: owner/name[@ref]\".",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "1A-9",
+  "section": "1A",
+  "lines": "L237",
+  "quote": "| Pull source (git, auto codeload fallback) | `python ops/gh-batch.py clone owner/name[@ref] --dest tmp/repos` |",
+  "class": "delete-dup",
+  "evidence": "`clone` and `--dest` are emitted; `--no-archive-fallback` (\"clone: git 失败时不降级到 codeload tar.gz\") documents the fallback as the default.",
+  "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations.",
+  "source_file": "class-1.json"
+ },
+ {
+  "id": "2-1",
+  "section": "2",
+  "lines": "L318",
+  "quote": "Indexed per-folder on 2026-11-17, one index per folder (`<prefix>-*`).",
+  "class": "delete-dup",
+  "evidence": "`xerj autoindex --help` --prefix block prints: \"--prefix <P>  index prefix (default ax). One prefix is one source folder. The same prefix on a different folder is refused: ... indices are <prefix>-*\". Date verified: /c/Users/20484/.xerj/autoindex.log mtime 2026-11-17 03:21; all idx-*.log 2026-11-17 04:1x-04:2x.",
+  "mechanism": "The `<prefix>-*` naming rule and one-prefix-per-folder invariant are emitted by `xerj autoindex --help`; only the calendar date is workspace-local.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-10",
+  "section": "2",
+  "lines": "L333",
+  "quote": "Re-running the same command re-indexes only changed files (incremental).",
+  "class": "delete-dup",
+  "evidence": "`xerj autoindex --help` INCREMENTAL RECONCILIATION block: \"Generated journals with --no-graph reconcile added, removed, moved, and changed files.\" Also \"A re-run downloads only what changed\". And xerj_map's locator_hint: \"Unchanged files are not rewritten until the next republish or `--fresh`.\"",
+  "mechanism": "Emitted by `xerj autoindex --help` under INCREMENTAL RECONCILIATION, with a caveat the doc drops: graph-enabled journals leave a file needing a new dataset unindexed until --fresh.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-2",
+  "section": "2",
+  "lines": "L319-L320",
+  "quote": "`xerj_search`/`xerj_def`, pass an `index` pattern — the default `ax-*` matches nothing",
+  "class": "delete-dup",
+  "evidence": "Same sentence already appears at AGENTS.md:207 (\"the default `ax-*` matches nothing here\"). Measured to be true: `curl .../_cat/indices/ax-*?h=index` returned 0 lines; `xerj_search(index='ax-*', query='x')` returned hits.total.value=0.",
+  "mechanism": "Duplicated by AGENTS.md:207 (section 1) in nearly identical wording. Keep one copy.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-3",
+  "section": "2",
+  "lines": "L322-L323",
+  "quote": "All code/prose datasets: index `*-docs` (covers bn-extract-docs, jeb-out-docs,",
+  "class": "keep-minimal",
+  "evidence": "All named indices confirmed live via `_cat/indices`: bn-extract-docs, jeb-out-docs, re-docs, plugs-docs, ops-docs, frax-docs, ida-tests-docs; `skill-merge*` glob returned 7 indices. `*-docs` total = 125082 docs.",
+  "mechanism": "Rewrite: \"Most datasets are `<prefix>-docs`; `*-docs` matches them all.\" The enumeration is illustrative; `xerj_map` is the authoritative list.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-4",
+  "section": "2",
+  "lines": "L324-L325",
+  "quote": "Reverse-engineering type headers: `bn-extract-docs` (49k records: BN platform types,",
+  "class": "keep-minimal",
+  "evidence": "`bn-extract-docs/_count` = 49949 (\"49k\" accurate). Composition verified by terms agg on `path`: types/platform/windows-kernel-x86_64.c 4999, clang/include/opencl-c.h 5002, clang/include/altivec.h 2874, types/efi.c 1352; `types/jni.h` present (80 records match wildcard *jni*).",
+  "mechanism": "Rewrite: \"`bn-extract-docs`: BN type/signature library + clang headers (~50k records).\" Content hints are orientation no tool emits.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-5",
+  "section": "2",
+  "lines": "L326",
+  "quote": "- Frida/hook evidence: `frax-*`; decompiled Java: `jeb-out-docs`; RE notes: `re-docs`",
+  "class": "keep-minimal",
+  "evidence": "`frax-*` _count = 77993 across 12 indices (frax-docs, frax-artifacts, frax-phase3-decoded, frax-artifacts-events, ...). `jeb-out-docs` = 16956 docs. `re-docs` = 8840 docs. All three patterns resolve.",
+  "mechanism": "Rewrite: \"`frax-*` = Frida/hook runs, `jeb-out-docs` = decompiled Java, `re-docs` = RE notes.\" Index-to-topic mapping is not derivable from index names.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-6",
+  "section": "2",
+  "lines": "L327",
+  "quote": "- Ops/evidence logs: `ops-*`; agent skills source: `skill-merge-*-docs`",
+  "class": "keep-minimal",
+  "evidence": "`ops-*` _count = 2331 (ops-docs, ops-evidence). `skill-merge-*-docs` = 1105 docs across skill-merge-docs, skill-merge-mattpocock-skills-docs, skill-merge-agent-skills-docs, skill-merge-agent-skills-evals.",
+  "mechanism": "Rewrite: \"`ops-*` = ops/evidence logs, `skill-merge-*-docs` = agent-skill sources.\"",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-7",
+  "section": "2",
+  "lines": "L328",
+  "quote": "- Inspect what exists anytime with `xerj_map` (index pattern `*-docs` or `*`).",
+  "class": "delete-dup",
+  "evidence": "Ran `xerj_map(index='*')`: returned matched=2 with `indexes_omitted: 60`, i.e. the glob works. `xerj_map(index='bn-extract-docs')` and `('re-docs')` returned full field maps. xerj_map's own tool description documents the index/pattern argument and the summary-vs-detail paging.",
+  "mechanism": "xerj_map's tool description already documents that `index` accepts a name or `*`-glob and returns the field map. Re-stating the call shape duplicates the schema.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-8",
+  "section": "2",
+  "lines": "L330-L331",
+  "quote": "Never indexed (too big / low value): workspace root dumps, `17sui`, `reqable_re`,",
+  "class": "keep-minimal",
+  "evidence": "Verified via `autoindex-catalog` terms agg on field `root`: 35 roots catalogued, and all five names absent (17sui absent, reqable_re absent, jeb absent, bn_personal absent, intehub absent). All five directories do exist on disk. Note `jeb-out`, `jeb-tools` and `D:\\jeb\\doc\\apidoc_md` ARE catalogued, so excluding bare `jeb` is a separate decision.",
+  "mechanism": "Rewrite: \"Deliberately not indexed: 17sui, reqable_re, bare `jeb`, bn_personal, intehub, workspace root dumps.\" A negative-space list is emitted nowhere.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "2-9",
+  "section": "2",
+  "lines": "L331-L332",
+  "quote": "xerj autoindex \"C:\\Users\\20484\\Documents\\Default Project\\<dir>\" --prefix <name>",
+  "class": "delete-dup",
+  "evidence": "`xerj autoindex --help` emits the `--prefix <P>` flag, its default, and the one-prefix-per-folder refusal rule. Flag name, argument order and the `<folder> --prefix <name>` shape all come from --help.",
+  "mechanism": "The command form is --help output; the one-folder-per-prefix rule is enforced by the CLI (same prefix on a different folder is refused).",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-1",
+  "section": "3",
+  "lines": "L337",
+  "quote": "- XERJ node: `http://127.0.0.1:9200` (ES-compat; also native REST 8080, gRPC 8081). Binary",
+  "class": "enforce",
+  "evidence": "`netstat -ano | grep LISTENING` showed 127.0.0.1:8080, 127.0.0.1:8081 and 127.0.0.1:9200 all LISTENING under PID 28536. `xerj --help`: \"--port <PORT>  Port for the Elasticsearch-compatible API (default 9200)\" and \"Without it the native REST API listens on 8080 and gRPC on 8081 ([server] rest_port / grpc_port)\".",
+  "mechanism": "The binary binds these by default and `xerj --help` / `xerj_status` emit the numbers; a stale port cannot survive one netstat or one xerj_status call.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-10",
+  "section": "3",
+  "lines": "L349-L351",
+  "quote": "`Run(..., 0, ...)`): a task whose action is `powershell.exe` gets a console, which made",
+  "class": "keep-minimal",
+  "evidence": "Timestamp corroborated: .xerj directory mtime is `Nov 20 03:17`, and watchdog.log's first entry is 2026-11-20 03:08:07. The console-flash MECHANISM is unverified — I did not re-point the task at powershell.exe to observe a window.",
+  "mechanism": "Rewrite: \"Keep task → vbs → ps1; a task whose action is powershell.exe flashes a console window on every run.\" Drop the incident narrative.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-11",
+  "section": "3",
+  "lines": "L352",
+  "quote": "**`xerj mcp` is a client, not a node**: every MCP connection spawns `xerj.exe mcp`, a",
+  "class": "enforce",
+  "evidence": "`xerj mcp --help` states: \"Speaks MCP over stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout) and proxies 23 tools ... to a XERJ node that is ALREADY RUNNING. This command does not start a node; start one first with `xerj --insecure --data-dir ~/xerj-data`.\"",
+  "mechanism": "`xerj mcp --help` emits this verbatim; stdio-only transport means no listener, which netstat corroborates (only PID 28536 holds 8080/8081/9200).",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-12",
+  "section": "3",
+  "lines": "L353",
+  "quote": "stdio proxy that listens on nothing. Kill it and that client's xerj tools die (it",
+  "class": "keep-minimal",
+  "evidence": "Partly unverified: I did not kill the live MCP proxy to watch the respawn. Confirmed: the proxy is a distinct process from the node (`xerj mcp --help` — \"does not start a node\"; node cmdline has no `mcp` subcommand), and the MCP client config spawns it per connection.",
+  "mechanism": "Rewrite: \"It is spawned per client connection, so killing it drops only that client's xerj tools until it respawns.\"",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-13",
+  "section": "3",
+  "lines": "L354-L355",
+  "quote": "process name** — a name-based sweep killed the live proxy once a minute until 2026-11-20",
+  "class": "enforce",
+  "evidence": "Enforced in code: xerj-watchdog.ps1 Get-NodeProcs() returns `Get-CimInstance Win32_Process -Filter \"Name='xerj.exe'\" | Where-Object { $_.CommandLine -match '--data-dir' }`, with the comment \"Filtering on the process NAME instead was a real bug (2026-11-20 03:12): the sweep killed the live proxy every minute.\"",
+  "mechanism": "Get-NodeProcs selects on `CommandLine -match '--data-dir'`; no name-only sweep exists anywhere in the script.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-14",
+  "section": "3",
+  "lines": "L356",
+  "quote": "The health probe inside the watchdog is likewise retried (3×, 2 s apart): one",
+  "class": "enforce",
+  "evidence": "Test-NodeUp in xerj-watchdog.ps1: `for ($i = 0; $i -lt 3; $i++) { $r = & curl.exe -s -m 3 --noproxy '*' $Health; if ($LASTEXITCODE -eq 0 -and ...) { return $true }; if ($i -lt 2) { Start-Sleep -Seconds 2 } }` — exactly 3 attempts, 2 s gaps.",
+  "mechanism": "The bounds are literal in the script source (3 iterations, Start-Sleep 2 between).",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-15",
+  "section": "3",
+  "lines": "L358",
+  "quote": "- **Probe `/_cluster/health`, never `/`** — the root path drops the connection (curl",
+  "class": "enforce",
+  "evidence": "Rule is applied in code: `$Health = 'http://127.0.0.1:9200/_cluster/health'`, and Test-NodeUp comments it verbatim. BUT the stated premise is now FALSE on this build: `curl -o /dev/null -w %{http_code} http://127.0.0.1:9200/` returned 200 on three consecutive runs, and the root body returned valid cluster JSON (version 8.13.0).",
+  "mechanism": "Already enforced by `$Health`. The \"curl reports 000\" parenthetical is stale — verified 200 x3 on xerj 8.13.0; delete that clause and keep the rule.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-16",
+  "section": "3",
+  "lines": "L360-L361",
+  "quote": "- **Liveness invariant**: a live node holds `node.lock` *exclusively*, so the file cannot\n  even be read while it runs;",
+  "class": "enforce",
+  "evidence": "Reproduced live: `open(r'C:\\Users\\20484\\xerj-data\\node.lock')` under D:/python.exe raised `PermissionError [Errno 13] Permission denied` while the node runs (file size 11 bytes), while the sibling node.lock.pid read fine -> '28536\\n'. Test-LockHeld() implements it by opening with `[System.IO.FileShare]::None` and returning $true on the sharing-violation catch.",
+  "mechanism": "OS-level exclusive locking by the node plus Test-LockHeld(); demonstrable with one open() call.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-17",
+  "section": "3",
+  "lines": "L362-L363",
+  "quote": "node can sit forever waiting on it (CPU ≈ 0, no listener — indistinguishable from dead).",
+  "class": "keep-minimal",
+  "evidence": "Lock semantics verified (see 3-16) and the wedged case is encoded: `if ($held) { Log \"data dir held for ${ageSec}s and 9200 is silent - killing the wedged node process(es)\" ... }` gated by `$BootGraceSec = 150`. I did NOT reproduce the forever-wait (would require killing the live node).",
+  "mechanism": "Rewrite: \"A fresh node can wedge silently on a stale lock (no CPU, no listener) — hence the watchdog's 150 s boot grace and wedged-kill branch.\"",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-18",
+  "section": "3",
+  "lines": "L363-L364",
+  "quote": "Measured 2026-11-20. So: `Stop-Process -Force` on a node ⇒ delete\n  `C:\\Users\\20484\\xerj-data\\node.lock` (+ `.pid`) before starting a replacement",
+  "class": "enforce",
+  "evidence": "xerj-watchdog.ps1 L113-116: `if (Test-Path $LockPath) { Log 'clearing stale node.lock (owner is gone)'; Remove-Item $LockPath, $PidPath -Force }`, preceded by the zombie `Stop-Process` sweep at L107-111. watchdog.log confirms the path executed: \"2026-12-17 06:53:01 clearing stale node.lock (owner is gone)\".",
+  "mechanism": "The watchdog already performs the exact sequence (Stop-Process, then Remove-Item node.lock + node.lock.pid), so \"or just run the watchdog\" is literally true.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-19",
+  "section": "3",
+  "lines": "L366-L367",
+  "quote": "`C:\\Users\\20484\\Documents\\Default Project\\plugins\\context-mode-mcp`, launching",
+  "class": "delete-dup",
+  "evidence": "`plugins/context-mode-mcp/package.json` declares `\"name\": \"@local/context-mode-mcp\"` and `\"dsh\": { \"bundle\": { \"patch\": \"./cordis.patch.yml\" } }`; the directory holds cordis.patch.yml, docs/, locale/, package.json.",
+  "mechanism": "package.json's name and dsh.bundle fields are the machine-readable source; the prose is a copy of the manifest.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-2",
+  "section": "3",
+  "lines": "L337-L338",
+  "quote": "`C:\\Users\\20484\\.xerj\\bin\\xerj.exe`, data dir `C:\\Users\\20484\\xerj-data`. It runs",
+  "class": "delete-dup",
+  "evidence": "Both paths exist (xerj.exe 140755456 bytes; xerj-data populated). The live node's command line from `Get-CimInstance Win32_Process -Filter \"ProcessId=28536\"` is exactly: \"C:\\Users\\20484\\.xerj\\bin\\xerj.exe\" --insecure --data-dir C:\\Users\\20484\\xerj-data",
+  "mechanism": "The running process command line emits both paths verbatim; nothing needs them pre-written.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-20",
+  "section": "3",
+  "lines": "L368",
+  "quote": "`node C:\\Users\\20484\\AppData\\Roaming\\npm\\node_modules\\context-mode\\cli.mjs server --agent codex`.",
+  "class": "delete-dup",
+  "evidence": "`plugins/context-mode-mcp/cordis.patch.yml` contains command `C:\\Program Files\\nodejs\\node.exe` with args `cli.mjs`, `server`, `--agent`, `codex`. cli.mjs exists (490255 bytes, mtime Dec 17 23:42). The doc's bare `node` omits the real interpreter path and the file's `--agent codex` requirement is also stated by the tool descriptions.",
+  "mechanism": "Emitted by cordis.patch.yml (command + args array) — the config actually applied — which is also MORE accurate than the doc's bare `node`.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-21",
+  "section": "3",
+  "lines": "L369",
+  "quote": "Per-project index DB lives in `~/.context-mode`.",
+  "class": "delete-dup",
+  "evidence": "Verified on disk: `~/.context-mode/projects/4e84af6e4a6e3c66/context.db` = 391733248 bytes, mtime 2026-12-19 19:56, with -shm/-wal. `ctx_doctor` reports the DB path itself; ctx_search's description also names the project-scoped store.",
+  "mechanism": "ctx_doctor prints the DB path and the plugin creates it; the doc's coarser `~/.context-mode` understates the real `projects/<id>/context.db`.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-3",
+  "section": "3",
+  "lines": "L339",
+  "quote": "`--insecure` (no auth) on loopback only — never expose it beyond localhost; this is a",
+  "class": "enforce",
+  "evidence": "Command line confirms `--insecure` is live (PID 28536). Credential-free `curl http://127.0.0.1:9200/_cluster/health` returned http_code=200. Bind confinement is enforced by the binary: `xerj --help` --bind says \"Default 127.0.0.1\" and that exposing it \"needs server.allow_insecure_network_bind = true (or XERJ_ALLOW_INSECURE_NETWORK_BIND=true), because every request — API key included — would cross the network in cleartext.\"",
+  "mechanism": "The binary refuses a non-loopback bind under --insecure unless an explicit opt-in env/config is set (`xerj --help`, --bind block). That gate is the enforcement; the sentence is its human restatement.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-4",
+  "section": "3",
+  "lines": "L341-L342",
+  "quote": "binary directly — it calls `C:\\Users\\20484\\.xerj\\xerj-watchdog.ps1`, which is the single",
+  "class": "delete-dup",
+  "evidence": "`cat .../Startup/xerj-node.cmd` shows it contains only `start \"\" /b wscript.exe //nologo \"C:\\Users\\20484\\.xerj\\xerj-watchdog-hidden.vbs\"` + `exit /b 0`, and its own comments already say \"Single source of truth: xerj-watchdog.ps1\" and \"no longer starts the binary directly\".",
+  "mechanism": "The Startup .cmd's own comment block states both facts verbatim; reading the 8-line file supersedes the prose.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-5",
+  "section": "3",
+  "lines": "L342-L343",
+  "quote": "which is the single\n  copy of the logic (health probe → stale-lock handling → zombie kill → start → wait for",
+  "class": "delete-dup",
+  "evidence": "xerj-watchdog.ps1 header comment: \"Entry points (both run THIS file, so there is one copy of the logic)\". Functions in call order: Test-NodeUp (health probe), Test-LockHeld, stale-lock Remove-Item (L113-116), Stop-Process sweep (L107-111), Start-Process (L119), 30x health wait (L121-130).",
+  "mechanism": "The script's own header comment says it verbatim; the function order is readable from the file.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-6",
+  "section": "3",
+  "lines": "L344-L345",
+  "quote": "(single-instance: `MultipleInstances = IgnoreNew`) so a node that dies mid-session",
+  "class": "enforce",
+  "evidence": "`schtasks /query /tn \"XERJ Node Watchdog\" /xml` returned `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`, `<Interval>PT1M</Interval>`, `<Command>wscript.exe</Command>`, `<Arguments>//nologo \"...\\xerj-watchdog-hidden.vbs\"</Arguments>`, `<ExecutionTimeLimit>PT10M</ExecutionTimeLimit>`. State Enabled, Last Result 0, Next Run 2026/12/19 19:55:06.",
+  "mechanism": "Windows Task Scheduler enforces both the 1-minute cadence and IgnoreNew at runtime; `schtasks /query /xml` emits the policy on demand.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-7",
+  "section": "3",
+  "lines": "L346",
+  "quote": "Both exits are silent when the node is healthy; the log is",
+  "class": "enforce",
+  "evidence": "xerj-watchdog.ps1 L73-86: when `Test-NodeUp` is true the script calls `Log` only if `$strays.Count -gt 0`, then unconditionally `exit 0` — no heartbeat line. Header L8: \"Idempotent: exits silently when the node answers /_cluster/health.\" Consistent with watchdog.log: all 111 lines are start/kill/lock events, zero per-minute entries.",
+  "mechanism": "Unconditional code path: healthy + no strays means zero Add-Content calls. Self-demonstrating — a healthy minute leaves no trace.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-8",
+  "section": "3",
+  "lines": "L347",
+  "quote": "`C:\\Users\\20484\\.xerj\\watchdog.log` (bounded, ~1500 lines). Both entry points launch",
+  "class": "keep-minimal",
+  "evidence": "Path exists but is 6094 bytes / 111 lines — not ~1500. The bound mechanism is in Log(): `if ((Get-Item $Log).Length -gt 200KB) { $tail = Get-Content -Path $Log -Tail 1500; Set-Content ... }`. So 1500 is the TRIM TAIL, and the real bound is 200 KB.",
+  "mechanism": "Rewrite: \"log at `C:\\Users\\20484\\.xerj\\watchdog.log`; trims to the last 1500 lines once it passes 200 KB.\" Resolve the size/trim conflation.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3-9",
+  "section": "3",
+  "lines": "L348-L349",
+  "quote": "through `C:\\Users\\20484\\.xerj\\xerj-watchdog-hidden.vbs` (`wscript.exe //nologo` with",
+  "class": "delete-dup",
+  "evidence": "`cat xerj-watchdog-hidden.vbs` (10 lines) contains `sh.Run \"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"\"...xerj-watchdog.ps1\"\"\", 0, False`, and its comment says \"Both entry points (Startup .cmd and the per-minute task) go through this file\". Startup cmd and task XML both name the .vbs with `//nologo`.",
+  "mechanism": "The .vbs body and the two launchers emit all of it; the file is 10 lines long.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-1",
+  "section": "3B",
+  "lines": "L371",
+  "quote": "## 3B. 两层上下文工具（详见 [reports/context-tool-layers.md](reports/context-tool-layers.md)）",
+  "class": "keep-minimal",
+  "evidence": "`reports/context-tool-layers.md` exists (7025 bytes, 67 lines, mtime Dec 19 18:13); its lines 1-2 say the section was moved OUT of AGENTS.md on 2026-12-14 because AGENTS.md is injected every turn (65244-byte cap), and the report keeps the original verbatim.",
+  "mechanism": "Rewrite: \"Two context layers; full version in [context-tool-layers.md](reports/context-tool-layers.md).\" The pointer is the entire value.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-2",
+  "section": "3B",
+  "lines": "L373-L375",
+  "quote": "| 管什么 | **已进上下文的历史**（事后折叠，可逆） | **还没产生的输出**（事前在子进程算完只回一行） |",
+  "class": "keep-minimal",
+  "evidence": "bili half: the compress tool description says it replaces consumed ranges with self-contained summaries, restorable via decompress. ctx half: ctx_execute's description says only what the code prints comes back. The CONTRAST between the two layers is stated only here and in the report (lines 11-12).",
+  "mechanism": "Keep as-is — one line, and no tool description contrasts the two layers.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-3",
+  "section": "3B",
+  "lines": "L376",
+  "quote": "| 工具 | `compress` / `decompress` / `search_context` / `acp_status` | `ctx_execute` / `ctx_batch` / `ctx_search` / `ctx_resume` |",
+  "class": "delete-dup",
+  "evidence": "All eight tools are in this session's tool table with their own descriptions. The bili list matches exactly 4 of 4. The ctx list names 4 of the 9 context-mode tools that exist (ctx_index, ctx_stats, ctx_doctor, ctx_upgrade, ctx_purge omitted) — the report at line 12 lists all 9.",
+  "mechanism": "Tool schemas emit every name; a hand-maintained subset drifts (the referenced report already lists 9 while this table lists 4).",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-4",
+  "section": "3B",
+  "lines": "L377",
+  "quote": "| 代价 | fold 让折叠点之后的前缀缓存失效，当轮一次性重付 | 原始输出不进上下文；但**执行路径不在 DSH 权限预设内**（§4） |",
+  "class": "keep-minimal",
+  "evidence": "bili half not emitted anywhere else: report lines 17-18 quote `dist/chunks/bili-GMQIBOHH.js:263` \"Every compress call invalidates the upstream prefix cache from the fold point on, so every later turn re-pays the history after that point\" — a dist string, not a tool description. ctx half duplicates §4: AGENTS.md:398 and :445-448 say the same.",
+  "mechanism": "Rewrite the ctx half as a pointer (\"ctx path bypasses DSH policy — see §4\") and keep the bili cache-invalidation clause, which exists only in dist.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-5",
+  "section": "3B",
+  "lines": "L381",
+  "quote": "1. **先判膨胀在哪一层**：历史已堆很多 → bili；马上要跑一条吐 500 行的命令 → 先砍量，必要时 `ctx_execute`。",
+  "class": "keep-minimal",
+  "evidence": "A routing judgement with no checkable predicate — nothing inspects whether bloat is historical or prospective. Report line 47 carries the same rule plus a qualifier this line drops: \"例行 nudge 只是建议，只有 95% 的紧急 nudge 才必须折\".",
+  "mechanism": "Rewrite: \"History already large → fold with bili; about to run a 500-line command → cut volume first, then ctx_execute.\"",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-6",
+  "section": "3B",
+  "lines": "L382",
+  "quote": "2. **mid-task 不要自行折叠**：当前子任务在读的段落要保持可见；只有「已被消费」之后才折。",
+  "class": "keep-minimal",
+  "evidence": "Subjective timing judgement; nothing can detect that a paragraph is still being read. Report line 48 states the same rule.",
+  "mechanism": "Rewrite: \"Never fold mid-task; fold a range only once the current subtask is done reading it.\"",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-7",
+  "section": "3B",
+  "lines": "L383",
+  "quote": "判据是 `acp_cache` 的 `n*`（回本轮数），不是「折了没有」—— `n*` 超过剩余轮数就是折亏了。",
+  "class": "keep-minimal",
+  "evidence": "acp_cache's description names the concept (\"per-fold economics (breakeven turns vs measured cadence)\"). Calling it FAILED live: `acp_cache(detail=summary)` returned 404 \"unknown plugin conversation (no model request has arrived with this conversation id yet ...)\" (same for acp_status), so the current value and the exact `n*` field label are UNVERIFIED.",
+  "mechanism": "Rewrite: \"Judge with acp_cache's breakeven-turns figure: folding loses money when it exceeds the turns remaining.\" Keep the pointer; drop the unverified `n*` glyph.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-8",
+  "section": "3B",
+  "lines": "L384",
+  "quote": "3. **破坏性 / 要写文件 / 要审批 / workspace 之外** → `ops_bash` 或 `pwsh`，**永不 `ctx_execute`**。",
+  "class": "delete-dup",
+  "evidence": "Stated twice more in the same file: AGENTS.md:398 \"铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**\" and AGENTS.md:445-448 \"Security boundary — 本节存在的理由. `ctx_execute` 自带子进程，**不在** DSH 权限预设与文件 sandbox 之内\".",
+  "mechanism": "§4 states this rule twice (L398 铁律 and L445 Security boundary); this is a third copy. Keep one, in §4.",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "3B-9",
+  "section": "3B",
+  "lines": "L385",
+  "quote": "4. 同一份内容别两边重复付：`ctx_execute` 省「新内容」，`compress` 省「历史」，两笔账。",
+  "class": "keep-minimal",
+  "evidence": "An accounting mental model, not checkable. Report lines 50-53 carry the longer version, which adds a correction this line drops: \"不必二选一：先把输出砍小、之后再把这些轮折进摘要\" — the two are complementary, which the compressed line can be misread as denying.",
+  "mechanism": "Rewrite: \"They save different accounts — ctx_execute the not-yet-produced output, compress the already-in-context history; not either/or.\"",
+  "source_file": "class-2.json"
+ },
+ {
+  "id": "4-1",
+  "section": "4",
+  "lines": "L387",
+  "quote": "## 4. 大输出：先砍量，再按「谁在管」选通道",
+  "class": "keep-minimal",
+  "evidence": "ops_inspect_local_file AGENTS.md L387 (revision 9ac4edaecf87...); heading only, no verifiable assertion",
+  "mechanism": "Keep: 大输出分流（§4 目录）",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-10",
+  "section": "4",
+  "lines": "L396",
+  "quote": "只用于「只读计算 + 压缩输出」",
+  "class": "keep-minimal",
+  "evidence": "Tool description says ctx_execute 'Runs code in a sandboxed subprocess in the project directory' but never restricts it to read-only computation; the read-only restriction is this document's policy",
+  "mechanism": "ctx_execute 只做只读计算并压缩输出。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-11",
+  "section": "4",
+  "lines": "L398-L399",
+  "quote": "铁律：**破坏性操作、应当触发审批的操作、workspace 之外的操作，一律不进 `ctx_execute`**",
+  "class": "delete-dup",
+  "evidence": "Third restatement in this file: AGENTS.md L384 ('破坏性 / 要写文件 / 要审批 / workspace 之外 -> ops_bash 或 pwsh，永不 ctx_execute'), L446-L448, and reports/context-tool-layers.md:54",
+  "mechanism": "dup of L384 (and L446-L448 / context-tool-layers.md:54)",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-12",
+  "section": "4",
+  "lines": "L399-L402",
+  "quote": "三条通道**不是同一个 shell**（2026-12-12 实测）",
+  "class": "delete-dup",
+  "evidence": "One command per channel answers it: ops_bash `$0`=niu / `$BASH_VERSION`=5.3.20(1) / MSYSTEM empty; ctx_execute `$0`=/usr/bin/bash / 5.3.15(2) / MSYSTEM=MINGW64",
+  "mechanism": "`echo $0 $BASH_VERSION $MSYSTEM` per channel emits the difference",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-13",
+  "section": "4",
+  "lines": "L399-L400",
+  "quote": "三条通道**不是同一个 shell**（2026-12-12 实测）：`ctx_execute` 里 `jq`",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ctx_execute `command -v jq` -> empty, rc=1. Environment fact; no tool text states it and no script on disk emits it (measurement not machine-emitted)",
+  "mechanism": "ctx_execute 里没有 jq。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-14",
+  "section": "4",
+  "lines": "L400",
+  "quote": "`rg` 落在 `/c/Tools`",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ctx_execute `command -v rg` -> /c/Tools/ripgrep/rg. Environment fact, not machine-emitted",
+  "mechanism": "ctx_execute 的 rg 是 /c/Tools/ripgrep/rg。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-15",
+  "section": "4",
+  "lines": "L400",
+  "quote": "工作目录是 `~/.dsh/profiles/desktop` **不是** workspace",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ctx_execute `pwd` -> /c/Users/20484/.dsh/profiles/desktop (session cwd is C:\\Users\\20484\\Documents\\Default Project)",
+  "mechanism": "ctx_execute 的 cwd 是 ~/.dsh/profiles/desktop，要用绝对路径或先 cd。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-16",
+  "section": "4",
+  "lines": "L401-L402",
+  "quote": "**Git Bash 5.3.15**（`$0=/usr/bin/bash`，\n`MSYSTEM=MINGW64`）",
+  "class": "delete-dup",
+  "evidence": "Self-reported by the shell this sentence describes: `$0`=/usr/bin/bash and `MSYSTEM`=MINGW64 in ctx_execute; identical to what `echo $0 $MSYSTEM` prints",
+  "mechanism": "emitted by `echo $0 $MSYSTEM` inside ctx_execute",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-17",
+  "section": "4",
+  "lines": "L401",
+  "quote": "它的上一层起在 `cmd.exe` 之上",
+  "class": "keep-minimal",
+  "evidence": "unverified: I did not walk the ctx_execute parent process chain in this session",
+  "mechanism": "ctx_execute 由 cmd.exe 之上的一层启动。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-18",
+  "section": "4",
+  "lines": "L404",
+  "quote": "**静默改写的准确归属**（2026-12-12 五次对照，别把两件事并成一条）",
+  "class": "keep-minimal",
+  "evidence": "Section heading + provenance; no machine source",
+  "mechanism": "静默改写要分两条归因。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-19",
+  "section": "4",
+  "lines": "L408",
+  "quote": "| 位置操作数 `/etc/passwd` | `…\\winuxcmd\\etc\\passwd` | `D:/Git/etc/passwd` |",
+  "class": "keep-minimal",
+  "evidence": "Reproduced both arms: ops_bash `D:/python.exe -c print(sys.argv)` /etc/passwd -> C:\\Users\\20484\\.dsh\\dsh-ops\\shells\\niubash-prepared\\e3765d43...\\winuxcmd\\etc\\passwd; ctx_execute same call -> D:/Git/etc/passwd. Measurement, no script emits it",
+  "mechanism": "位置操作数在两边各映射到自己的虚拟根（niubash: winuxcmd\\，Git Bash: D:/Git/）。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-2",
+  "section": "4",
+  "lines": "L389-L390",
+  "quote": "`ctx_*` 只解决一件事：让 500 行日志不要变成 500 行上下文。**它不是通用 shell。**",
+  "class": "keep-minimal",
+  "evidence": "First clause duplicates the ctx MCP server blurb 'keeps large output out of the conversation' (grep -c in server.mjs = 1). The operative half ('not a general shell') is judgement; no tool text states it.",
+  "mechanism": "ctx_* 只用于只读计算并压缩输出，不是通用 shell。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-20",
+  "section": "4",
+  "lines": "L409",
+  "quote": "| `--flag=value` 的值 | **不改写** | **改写**（`--out=/etc/y`→`--out=D:/Git/etc/y`） |",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ops_bash -> ['--out=/etc/y', '--path=/a/b'] unchanged; ctx_execute -> ['--out=D:/Git/etc/y', '--path=A:/b']. Measurement, no script emits it",
+  "mechanism": "只有 Git Bash 改写 --flag=value 的值；niubash 不改。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-21",
+  "section": "4",
+  "lines": "L410",
+  "quote": "| `awk '/x/{…}'` 用 **MSYS gawk** | 正常 | 正常 |",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ops_bash `echo x | awk '/x/{print \"OK\"}'` x3 -> OK/OK/OK, `command -v awk` -> /usr/bin/awk (md5 64b80a634a91871d3d9077ae834e887a = winuxcmd awk.exe); ctx_execute /usr/bin/awk -> OK",
+  "mechanism": "默认解析到的 awk 在两边都正常。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-22",
+  "section": "4",
+  "lines": "L411",
+  "quote": "| `awk '/x/{…}'` 用 **winuxcmd 原生 `awk.exe`** | 正常 | `/x/`→`X:/` → `syntax error` |",
+  "class": "keep-minimal",
+  "evidence": "Reproduced exactly: in ctx_execute, `echo x | <niubash-prepared>/.../winuxcmd/usr/bin/awk.exe '/x/{print \"OK\"}'` -> \"awk: cmd. line:1: X:/{print \"OK\"} ... syntax error\"; control with MSYS2_ARG_CONV_EXCL='*' -> OK",
+  "mechanism": "Git Bash exec 到 winuxcmd awk.exe 时程序文本被当路径改写。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-23",
+  "section": "4",
+  "lines": "L413-L414",
+  "quote": "关键区分：**awk 被破坏不是 Git Bash 的问题，而是「MSYS argv 转换」撞上「winuxcmd 原生 exe」的跨工具链",
+  "class": "keep-minimal",
+  "evidence": "Causal control reproduced: same Git Bash + same program, only difference is which awk.exe is exec'd and MSYS2_ARG_CONV_EXCL='*' flips the result to OK -> the MSYS argv conversion is the cause, not the shell",
+  "mechanism": "破坏来自 MSYS argv 转换 x winuxcmd 原生 exe，不是 Git Bash 本身。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-24",
+  "section": "4",
+  "lines": "L414-L416",
+  "quote": "唯一触发条件是**在 Git Bash 里 exec 到 winuxcmd 的 `awk.exe`**",
+  "class": "keep-minimal",
+  "evidence": "Reproduced both directions: nested `D:/Git/usr/bin/bash.exe -c` inherits a PATH whose first entries are winuxcmd/usr/{local/,}bin -> awk breaks (X:/ syntax error); `bash.exe -lc` resolves /usr/bin/awk -> OK",
+  "mechanism": "只有 Git Bash 解析到 winuxcmd 的 awk.exe 时才会崩。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-25",
+  "section": "4",
+  "lines": "L416-L418",
+  "quote": "所以判据是**解析到哪个 awk**：2026-12-12 22:22 复测 `ctx_execute` 的 `command -v awk` 就是",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ctx_execute `command -v awk` -> /usr/bin/awk; PATH first segment /mingw64/bin:/usr/bin; `awk '/x/{print \"OK\"}'` x3 -> OK/OK/OK. Measurement (no script on disk emits it)",
+  "mechanism": "判据 = command -v awk 指向哪个 awk。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-26",
+  "section": "4",
+  "lines": "L418-L419",
+  "quote": "三种修法都验证过：改用 `/usr/bin/awk`、",
+  "class": "keep-minimal",
+  "evidence": "All three reproduced in ctx_execute: /usr/bin/awk -> OK; MSYS2_ARG_CONV_EXCL='*' with winuxcmd awk -> OK; `bash -lc 'command -v awk; ...'` -> /usr/bin/awk + OK",
+  "mechanism": "/usr/bin/awk、MSYS2_ARG_CONV_EXCL='*'、bash -lc 三种修法都有效。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-27",
+  "section": "4",
+  "lines": "L419-L421",
+  "quote": "反过来**在 `ops_bash` 里显式调 Git Bash 的 `bash.exe` 再跑 awk 才会崩**",
+  "class": "keep-minimal",
+  "evidence": "CONTRADICTED IN PART: `D:/Git/usr/bin/bash.exe -lc \"echo x | awk '/x/{print \\\"OK\\\"}'\"` -> OK (PATH resolves /usr/bin/awk); the same with `-c` -> X:/ syntax error. So it breaks only when the nested shell inherits the winuxcmd-prefixed PATH, not on every explicit bash.exe call",
+  "mechanism": "只有嵌套 bash 继承了 winuxcmd PATH 时 awk 才崩（-lc 不崩，-c 崩）。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-28",
+  "section": "4",
+  "lines": "L421-L422",
+  "quote": "`--flag=value` 那行归属无疑（四组对照：`ops_bash` 直跑未改写；`ctx_execute`",
+  "class": "keep-minimal",
+  "evidence": "Reproduced the two decisive arms: ops_bash direct -> --out=/etc/y unchanged; ctx_execute -> --out=D:/Git/etc/y; ops_bash -> nested bash.exe -lc -> --out=D:/Git/etc/y (rewrite returns)",
+  "mechanism": "--flag=value 只在 Git Bash 层被改写，niubash 层不改。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-29",
+  "section": "4",
+  "lines": "L422-L423",
+  "quote": "同一句命令两边结果可以不同，**不要拿 `ctx_execute` 的输出",
+  "class": "keep-minimal",
+  "evidence": "Demonstrated by my own runs: identical python -c argv call yields winuxcmd\\etc\\passwd under ops_bash and D:/Git/etc/passwd under ctx_execute",
+  "mechanism": "ctx_execute 的输出不能当 ops_bash 的事实。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-3",
+  "section": "4",
+  "lines": "L390",
+  "quote": "（bili 管历史、ctx 管输出）见 §3B。",
+  "class": "delete-dup",
+  "evidence": "Same file §3B L373-L377 already carries the full two-layer table (billion-context vs context-mode, '管什么' row) and reports/context-tool-layers.md:12 restates it",
+  "mechanism": "dup of §3B table at AGENTS.md L373-L377",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-30",
+  "section": "4",
+  "lines": "L425-L427",
+  "quote": "Trigger——命中任意一条就**先砍量**",
+  "class": "delete-dup",
+  "evidence": "ctx MCP server instructions emit the same trigger verbatim: 'When a step counts, sums, filters or finds something in over about 20 lines of data (logs, test or build output, big JSON or CSV, long files, web pages), use ctx_execute and print only the answer' (grep -c in AppData/Roaming/npm/node_modules/context-mode/server.mjs = 1)",
+  "mechanism": "dup of ctx server instructions (>20 lines threshold)",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-31",
+  "section": "4",
+  "lines": "L425",
+  "quote": "（`| wc -l`、`| head`、`Select-Object -First N`）",
+  "class": "delete-dup",
+  "evidence": "ops_bash tool description (prompt.js renderBashGuidance + the resident ops_bash description) already says: 'Bound long output at the source (| Select-Object -First N, or redirect to a file and read a slice) instead of printing it and trimming afterwards.'",
+  "mechanism": "dup of the ops_bash tool description's bound-at-source sentence",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-32",
+  "section": "4",
+  "lines": "L427-L428",
+  "quote": "拒绝整读——用\n`file=` 只打印真正需要的切片。",
+  "class": "delete-dup",
+  "evidence": "server.mjs instructions: \"A large tool result is indexed and cut to its best-matching parts; ctx_search finds the rest. A large file's Read is denied: use offset and limit, or ctx_execute with file set.\" (grep -c 'A large file's Read is denied' = 1)",
+  "mechanism": "dup of ctx server instructions + ctx_execute `file` param description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-33",
+  "section": "4",
+  "lines": "L432",
+  "quote": "| count/sum/filter/find in >20 lines，且只读 | `ctx_execute`，只打印答案 | 把原始输出整段倒出来 |",
+  "class": "delete-dup",
+  "evidence": "Same sentence in server.mjs: 'When a step counts, sums, filters or finds something in over about 20 lines of data ... use ctx_execute and print only the answer, not a raw Bash or Read result.'",
+  "mechanism": "dup of ctx server instructions",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-34",
+  "section": "4",
+  "lines": "L433",
+  "quote": "| 同样的统计，但要写文件/要审批/workspace 外 | `ops_bash` 或 `pwsh`（先 `\\| wc -l`、`\\| head`） | `ctx_execute` |",
+  "class": "delete-dup",
+  "evidence": "Duplicate of AGENTS.md L384 and L446-L448 in the same file; the approval half is the resident ops_bash description sentence 'The host session sandbox remains authoritative; a denial or rejected approval must not be bypassed by switching shells.'",
+  "mechanism": "dup of L384 / L446-L448 + ops_bash description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-35",
+  "section": "4",
+  "lines": "L434",
+  "quote": "| 几条命令 + 几个问题一次问完 | `ctx_batch` | 一连串分开的调用 |",
+  "class": "delete-dup",
+  "evidence": "ctx_batch description: 'Runs several shell commands, then answers several search queries over their combined output, in one call. Use it to collect facts from more than one command at once' (server.mjs)",
+  "mechanism": "dup of the ctx_batch tool description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-36",
+  "section": "4",
+  "lines": "L435",
+  "quote": "| 找回被大结果切掉的片段 | `ctx_search` | 重跑命令 |",
+  "class": "delete-dup",
+  "evidence": "server.mjs: 'A large tool result is indexed and cut to its best-matching parts; ctx_search finds the rest.' plus ctx_search description 'Searches content stored with ctx_index and earlier sandbox output'",
+  "mechanism": "dup of ctx_search description + server instructions",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-37",
+  "section": "4",
+  "lines": "L436",
+  "quote": "| 反复查阅的参考资料 | `ctx_index` 一次，之后 `ctx_search` | 每轮重读文件 |",
+  "class": "delete-dup",
+  "evidence": "ctx_index description: 'Use it for documentation or large files you will query more than once, then use ctx_search instead of reading the content again.' (server.mjs)",
+  "mechanism": "dup of the ctx_index tool description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-38",
+  "section": "4",
+  "lines": "L437",
+  "quote": "| 跨轮携带决策/状态 | `ctx_resume` | 从零重推 |",
+  "class": "delete-dup",
+  "evidence": "ctx_resume description: 'Returns a summary of up to 2 KB for this session: the last task and user request, files changed, open errors, and search terms for ctx_search.' (server.mjs)",
+  "mechanism": "dup of the ctx_resume tool description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-39",
+  "section": "4",
+  "lines": "L438",
+  "quote": "| 证明省了多少 | `ctx_stats` | 相信 README |",
+  "class": "delete-dup",
+  "evidence": "ctx_stats description: 'Reports the bytes context-mode kept out of the chat: a text report (bars, per tool, per agent) and a Markdown table.' (server.mjs)",
+  "mechanism": "dup of the ctx_stats tool description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-4",
+  "section": "4",
+  "lines": "L390",
+  "quote": "三条执行通道选错的代价不是慢，而是把命令送出了 DSH 的策略范围",
+  "class": "keep-minimal",
+  "evidence": "No tool description states the consequence of picking the wrong channel; judgement/priority claim",
+  "mechanism": "选错通道 = 命令脱离 DSH 策略范围，不只是慢。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-40",
+  "section": "4",
+  "lines": "L439",
+  "quote": "| 自检安装 | `ctx_doctor` | 猜为什么工具不在 |",
+  "class": "delete-dup",
+  "evidence": "ctx_doctor description: 'Checks this context-mode install and reports a table with one row per check... Use it when the user asks whether context-mode works, or after a context-mode error.' (server.mjs)",
+  "mechanism": "dup of the ctx_doctor tool description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-41",
+  "section": "4",
+  "lines": "L440",
+  "quote": "| 删除已索引数据 | `ctx_purge`（破坏性，先问） | — |",
+  "class": "delete-dup",
+  "evidence": "ctx_purge description: 'Deletes stored data: one session, one indexed source, or everything stored for this project. This cannot be undone. Use it only when the user asks to forget or reset data.'",
+  "mechanism": "dup of the ctx_purge tool description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-42",
+  "section": "4",
+  "lines": "L442",
+  "quote": "**Print the answer, not the evidence.** 打一行的脚本胜过打 300 行的 grep。",
+  "class": "delete-dup",
+  "evidence": "server.mjs: 'use ctx_execute and print only the answer, not a raw Bash or Read result' and ctx_execute description 'Write code that prints only the answer, not the raw data.'",
+  "mechanism": "dup of ctx server instructions / ctx_execute description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-43",
+  "section": "4",
+  "lines": "L442-L443",
+  "quote": "输出可能大就设 `intent`：\n  匹配段落回来、全文留在本地索引里供 `ctx_search`。",
+  "class": "delete-dup",
+  "evidence": "ctx_execute `intent` param description (server.mjs): 'Set `intent` when output may be large: the matching sections come back and the full output is indexed for ctx_search.'",
+  "mechanism": "dup of the ctx_execute `intent` parameter description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-44",
+  "section": "4",
+  "lines": "L443-L444",
+  "quote": "语言按任务选：`shell` 管道一行、`python` 解析/算术、",
+  "class": "keep-minimal",
+  "evidence": "Tool description only lists available runtimes ('shell, powershell, javascript, typescript, python, or another runtime on PATH'); the per-task mapping is judgement",
+  "mechanism": "按任务选语言：shell 管道、python 解析、javascript 处理 JSON。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-45",
+  "section": "4",
+  "lines": "L445-L446",
+  "quote": "`ctx_execute` 自带子进程，**不在** DSH 权限预设与文件",
+  "class": "keep-minimal",
+  "evidence": "unverified in this session (policy=danger-full-access, so no denial is produced either way). Note the ctx_execute description says 'sandboxed subprocess in the project directory', which describes its own sandbox, not DSH's presets",
+  "mechanism": "ctx_execute 不受 DSH 权限预设与文件 sandbox 管辖。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-46",
+  "section": "4",
+  "lines": "L446-L448",
+  "quote": "只接受「只读或幂等、且在 workspace 内」的计算；破坏性/需审批/workspace 外 → `ops_bash`、",
+  "class": "delete-dup",
+  "evidence": "Duplicate of AGENTS.md L384 in the same file, of L398-L399 earlier in this section, and of reports/context-tool-layers.md:54 ('破坏性操作 / 要写文件 / 要审批 / workspace 之外 → ops_bash 或 pwsh，永不 ctx_execute')",
+  "mechanism": "dup of L384 / L398-L399 / context-tool-layers.md:54",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-47",
+  "section": "4",
+  "lines": "L447-L448",
+  "quote": "`bash` 不是独立挂载的工具，但 `ops_bash` 本身就是 bash（niubash，见 §5）",
+  "class": "keep-minimal",
+  "evidence": "Corrects a specific misreading recorded in this workspace ('bash 没挂载' -> 'only ctx_execute'); the premise is verified (`$0`=niu, BASH 5.3.20 in ops_bash), but no tool text states the inference rule",
+  "mechanism": "ops_bash 就是 bash；bash 未挂载不等于只能走 ctx_execute。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-48",
+  "section": "4",
+  "lines": "L449-L450",
+  "quote": "**`Read` 拒绝非 UTF-8 字节**（`invalid UTF-8 text` 是错误不是截断，`ctx_execute(file=…)` 同样撞墙）：",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ops_inspect_local_file reports/@WanaDecryptor@.exe.lnk -> 'error: ERR_INVALID_ENCODING / File is not valid UTF-8'. DISCREPANCY on the remedy: `iconv` is NOT on PATH in ops_bash ('niu: line 1: iconv: command not found', rc=1) though it exists in ctx_execute (/usr/bin/iconv, libiconv 1.19); the python decode path works",
+  "mechanism": "Read 拒非 UTF-8；在 ctx_execute 里 iconv 或用 python 以 replace 解码。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-49",
+  "section": "4",
+  "lines": "L451-L452",
+  "quote": "**`.asar` 是一个文件不是目录**：`cd` 报 `Not a directory`，`rg -a` 在 NUL 串附近什么也不返回",
+  "class": "keep-minimal",
+  "evidence": "Reproduced the cd half: `cd .../resources/app.asar` -> 'Not a directory'. The rg half did NOT reproduce: `rg -a -c flutter app.asar` -> 3 and `rg -a -c onProgress` -> 115 (matched), so `rg -a` does find strings in the asar",
+  "mechanism": ".asar 是文件；cd 报 Not a directory，按字节偏移读。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-5",
+  "section": "4",
+  "lines": "L394",
+  "quote": "| `ops_bash` | dsh-ops → niubash（`niu.exe`，BASH 5.3.20） | 宿主 sandbox / approvals / 后台 job |",
+  "class": "delete-dup",
+  "evidence": "ops_bash: `echo $BASH_VERSION` -> 5.3.20(1)-release, `$0` -> niu, `niu --version` -> 'Niubash 1.5.0 / rubash git 29bbf52481c3 / winuxcmd WinuxCmd 1.2.1'. Sandbox/approvals/job wording is emitted by the dsh-ops tool description itself (profiles/desktop/node_modules/dsh-ops/lib/shells/prompt.js:26,30-31).",
+  "mechanism": "engine+version come from `niu --version`/`$BASH_VERSION`; sandbox|approvals|job from dsh-ops prompt.js",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-50",
+  "section": "4",
+  "lines": "L452-L453",
+  "quote": "「grep 没找到」什么都不能证明。按字节偏移读（`re.finditer` 后",
+  "class": "keep-minimal",
+  "evidence": "Pattern is sound and the accompanying int requirement is real: slicing with a float raises 'TypeError: slice indices must be integers or None or have an __index__ method' (verified with D:/python.exe)",
+  "mechanism": "在 asar 里按 finditer 的偏移取 data[n-450:n+450] 并清 NUL。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-51",
+  "section": "4",
+  "lines": "L453",
+  "quote": "偏移必须是 int（否则 `int() argument must be a string, a bytes-like object or a number`）",
+  "class": "delete-dup",
+  "evidence": "The quoted text is the interpreter's own message; D:/python.exe `int((1,2))` -> \"TypeError: int() argument must be a string, a bytes-like object or a real number, not 'tuple'\" (Python prints it)",
+  "mechanism": "python 自己会打印该 TypeError，不必抄进文档",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-52",
+  "section": "4",
+  "lines": "L454-L455",
+  "quote": "若 `ctx_*` 全缺：MCP server 没起——确认",
+  "class": "keep-minimal",
+  "evidence": "Diagnostic ordering/judgement; no tool text emits this triage rule",
+  "mechanism": "ctx_* 全缺先查 MCP server 是否起来。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-53",
+  "section": "4",
+  "lines": "L455-L456",
+  "quote": "`plugins/context-mode-mcp/cordis.patch.yml` 里的解释器是 Node ≥ 24.15。",
+  "class": "delete-dup",
+  "evidence": "The requirement is emitted by the server itself: server.mjs has `var NODE_MIN = \"24.15.0\"` and 'Context Mode needs Node 24.15.0 or newer'. Verified on disk: cordis.patch.yml:7 points at 'C:\\Program Files\\nodejs\\node.exe', which is v24.18.0; cli.mjs exists (490255 B)",
+  "mechanism": "server.mjs NODE_MIN 会自己报版本要求",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-54",
+  "section": "4",
+  "lines": "L457-L459",
+  "quote": "`--agent codex` 是必需而非装饰：没有 agent id 服务器对每次调用都回 `Error: Project source --agent is",
+  "class": "delete-dup",
+  "evidence": "The message is a code template in server.mjs: 'Project source ${kind} is missing. Fix: run ctx_doctor.' The --agent value flows into that `${kind}` (ctx_execute was launched with --agent codex per plugins/context-mode-mcp/cordis.patch.yml:11-12)",
+  "mechanism": "server.mjs 的 'Project source ${kind} is missing' 模板自己会报",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-55",
+  "section": "4",
+  "lines": "L458-L459",
+  "quote": "hook 那一半从未安装也未被使用——只有",
+  "class": "keep-minimal",
+  "evidence": "Consistent with disk: the active profile (profiles/desktop/cordis.patch.yml) has no context-mode hook entry (grep 'context-mode' hits only 'hooksDenyBypass: true'); absence is weak evidence, so treat the 'never installed' claim as unverified-in-detail",
+  "mechanism": "只用 context-mode 的 MCP 工具，hook 那半没装。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-6",
+  "section": "4",
+  "lines": "L394",
+  "quote": "**workspace 内一切 shell 活，默认走这里**（§5）",
+  "class": "keep-minimal",
+  "evidence": "Routing preference; the tool descriptions describe capability, not which channel to prefer per task",
+  "mechanism": "workspace 内 shell 活默认走 ops_bash。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-7",
+  "section": "4",
+  "lines": "L395",
+  "quote": "| `pwsh` | PowerShell 7.6.6 | 同上 | Windows 原生语义：cmdlet、注册表、服务、COM |",
+  "class": "delete-dup",
+  "evidence": "ops_bash: `pwsh -NoProfile -NonInteractive -Command $PSVersionTable.PSVersion` -> 7.6.6 (self-reported). 'Windows-native semantics only (cmdlets, registry, services, COM)' is verbatim in the resident ops_bash tool description (reproduced from profiles/desktop/node_modules/dsh-ops/lib/shells/prompt.js).",
+  "mechanism": "version from pwsh itself; the 'Windows-native only' rule is already in the ops_bash tool description",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-8",
+  "section": "4",
+  "lines": "L396",
+  "quote": "| `ctx_execute` | **Git Bash 5.3.15**（`/usr/bin/bash`），自带子进程 |",
+  "class": "delete-dup",
+  "evidence": "ctx_execute run: `$0` -> /usr/bin/bash, `BASH_VERSION` -> 5.3.15(2)-release, MSYSTEM=MINGW64 (the shell reports its own identity)",
+  "mechanism": "`echo $0; echo $BASH_VERSION` inside ctx_execute already answers this",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "4-9",
+  "section": "4",
+  "lines": "L396",
+  "quote": "**无**——不受 DSH 权限预设与文件 sandbox 约束",
+  "class": "keep-minimal",
+  "evidence": "Partially checkable: ctx_execute's schema has no sandbox_permissions argument and it ran with cwd /c/Users/20484/.dsh/profiles/desktop (outside the workspace). The 'outside DSH presets' half is NOT falsifiable in this session (policy = danger-full-access, so nothing would deny) -> unverified",
+  "mechanism": "ctx_execute 不受 DSH 权限预设/文件 sandbox 约束。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-1",
+  "section": "5",
+  "lines": "L461",
+  "quote": "## 5. Shell habits: `ops_bash` first, `pwsh` only for Windows-native",
+  "class": "keep-minimal",
+  "evidence": "Heading only, no assertion beyond the policy restated below",
+  "mechanism": "Keep: shell 习惯小节标题",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-10",
+  "section": "5",
+  "lines": "L477-L478",
+  "quote": "`pwsh` 只留给真正的 Windows 原生语义",
+  "class": "delete-dup",
+  "evidence": "Resident ops_bash tool description already ends with: 'Keep pwsh for Windows-native semantics only (cmdlets, registry, services, COM)' — same sentence, and it is also the L395 table row",
+  "mechanism": "dup of the ops_bash tool description and of L395",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-11",
+  "section": "5",
+  "lines": "L480-L481",
+  "quote": "**默认 `ops_bash`**：workspace 内的 shell 活（git / node / python / xerj / jadx / jeb /",
+  "class": "delete-dup",
+  "evidence": "Same routing instruction as the §4 table row at L394 ('workspace 内一切 shell 活，默认走这里')",
+  "mechanism": "dup of L394",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-12",
+  "section": "5",
+  "lines": "L481-L483",
+  "quote": "管道 / 循环 / heredoc）都在这里直接写。它的 POSIX 语义比 Git Bash 严格更好：\n  36/39 探针通过，且**不会**改写 `--flag=value` 的值",
+  "class": "keep-minimal",
+  "evidence": "36/39 is not machine-emitted: reports/shell-engine-comparison.md:22 states it, but the harness it cites (reports/shell-compat-probe.sh) does not exist on disk. The --flag=value half I reproduced directly (ops_bash keeps '--out=/etc/y' verbatim)",
+  "mechanism": "niubash 36/39 探针通过且不改写 --flag=value。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-13",
+  "section": "5",
+  "lines": "L484-L485",
+  "quote": "**那是跨工具链的 exec 差异，不是 shell 差异**，",
+  "class": "keep-minimal",
+  "evidence": "Interpretive correction preventing a wrong generalisation; the underlying facts are reproduced in §4 (MSYS2_ARG_CONV_EXCL control flips the outcome)",
+  "mechanism": "awk 差异是跨工具链 exec 差异，不是 shell 差异。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-14",
+  "section": "5",
+  "lines": "L487-L489",
+  "quote": "`python -c ... /etc/passwd --out=/etc/y --path=/a/b` →",
+  "class": "keep-minimal",
+  "evidence": "Reproduced exactly both arms: ops_bash -> [winuxcmd\\etc\\passwd, '--out=/etc/y', '--path=/a/b']; ctx_execute -> ['D:/Git/etc/passwd', '--out=D:/Git/etc/y', '--path=A:/b']",
+  "mechanism": "同一条命令两边 argv 对照。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-15",
+  "section": "5",
+  "lines": "L491-L492",
+  "quote": "即：**位置操作数两边都被映射到各自的虚拟根**（只是根不同），而**只有 Git Bash 还会改写",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: position operands map to winuxcmd\\etc\\passwd (niubash) vs D:/Git/etc/passwd (Git Bash); only Git Bash rewrote --out=/etc/y. Mechanism control: MSYS2_ARG_CONV_EXCL='*' restores the literal",
+  "mechanism": "位置操作数两边都映射；只有 Git Bash 改写 --flag=value。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-16",
+  "section": "5",
+  "lines": "L493-L495",
+  "quote": "niubash 的 `/usr`、`/etc`、`/opt`、`/var` 是**它自己的**虚拟根",
+  "class": "keep-minimal",
+  "evidence": "Verified: ops_bash `ls -d /usr /etc /opt /var` all exist; `md5sum /usr/bin/awk` = 64b80a634a91871d3d9077ae834e887a = winuxcmd/usr/bin/awk.exe under ~/.dsh/dsh-ops/shells/niubash-prepared/e3765d43.../; `/c` and `/d` list real drives",
+  "mechanism": "/usr /etc /opt /var 是 niubash 虚拟根；真实盘符用 /c、/d。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-17",
+  "section": "5",
+  "lines": "L497-L498",
+  "quote": "niubash（`ops_bash`）：`ls -d /proc` → `No such file or directory`；",
+  "class": "keep-minimal",
+  "evidence": "Reproduced verbatim: `ls -d /proc` -> \"ls: cannot access '/proc': No such file or directory\"; `cat /proc/self/cmdline` -> \"niu: line 1: cat: /proc/self/cmdline: No such file or directory\"; `stat /proc/self/cmdline` -> cannot statx",
+  "mechanism": "niubash 里 /proc 不存在。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-18",
+  "section": "5",
+  "lines": "L499",
+  "quote": "但 `test -e /proc/self/cmdline` 返回**真**——假阳性。",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: `test -e /proc/self/cmdline && echo TRUE` -> TRUE while ls/cat/stat all fail -> genuine false positive in niubash",
+  "mechanism": "test -e 在 niubash 里对 /proc 会假阳性。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-19",
+  "section": "5",
+  "lines": "L499-L501",
+  "quote": "`ls -d /proc` 成功、`wc -l < /proc/self/status` → 17，**而原生 `python` 的",
+  "class": "keep-minimal",
+  "evidence": "Reproduced exactly: ctx_execute `ls -d /proc` -> /proc; `wc -l < /proc/self/status` -> 17; native `D:/python.exe -c os.path.isdir('/proc')` -> False",
+  "mechanism": "Git Bash 的 /proc 只对 MSYS 程序可见。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-2",
+  "section": "5",
+  "lines": "L463",
+  "quote": "实测 2026-12-12（从 `ops_bash` 内部计时，n=8×3 轮，**报范围不报点值**）。",
+  "class": "keep-minimal",
+  "evidence": "Provenance only. Searched for a harness: tmp/bench_*.py are all MCP/orchestrator overhead (bench_overhead.py imports stack_mcp), reports/*bench*.{py,sh,ps1} for shells do not exist -> measurement not machine-emitted",
+  "mechanism": "标注测量来源与报范围而非点值。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-20",
+  "section": "5",
+  "lines": "L502-L504",
+  "quote": "两处都是同一条规律（虚拟根只对本工具链生效），**别交叉引用结论**。",
+  "class": "keep-minimal",
+  "evidence": "Rule inferred from the two reproduced /proc results; no tool text emits it",
+  "mechanism": "虚拟根只对本工具链生效，别交叉引用。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-21",
+  "section": "5",
+  "lines": "L505-L507",
+  "quote": "**`jq` 在 `ops_bash` 里不在 PATH**（`command -v jq` → 空），`bash -lc` 才把 `D:\\jq`",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ops_bash `command -v jq` -> empty rc=1; `bash -lc 'command -v jq'` -> /d/jq/jq.exe; `command -v rg` -> .../niubash-prepared/e3765d43.../winuxcmd/usr/bin/rg.exe",
+  "mechanism": "jq 不在 niubash PATH；需要时用绝对路径或 bash -lc。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-22",
+  "section": "5",
+  "lines": "L508-L509",
+  "quote": "**`LC_CTYPE` 仍未设置**（实测 `lc=unset`），所以 `${#中文}` = **6**（按字节）、",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: ops_bash `LC_CTYPE` unset; `v=中文; ${#v}` -> 6; `${v:0:1}` -> mojibake byte. The mechanism is in dsh-ops: constants.js:72-77 ENV_OVERRIDES pins LC_MESSAGES but not LC_CTYPE, and constants.js:102-106 only forwards ambient LC_ALL",
+  "mechanism": "LC_CTYPE 未设，CJK 长度按字节。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-23",
+  "section": "5",
+  "lines": "L510-L511",
+  "quote": "在**启动 DSH 的环境**里设 `LC_CTYPE=C.UTF-8`（不是 `LC_ALL=C`），一行即可。",
+  "class": "keep-minimal",
+  "evidence": "Verified both arms: `LC_CTYPE=C.UTF-8 bash -c 'v=中文; echo \"${#v} [${v:0:1}]\"'` -> '2 [中]'; control without it -> '6 [mojibake]'",
+  "mechanism": "设 LC_CTYPE=C.UTF-8 即可修复 CJK 长度。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-24",
+  "section": "5",
+  "lines": "L512",
+  "quote": "任何 CJK 长度/截断计算都不要用 `${#v}` / `${v:0:n}`，用 python。",
+  "class": "keep-minimal",
+  "evidence": "Derived rule from the reproduced byte-vs-char behaviour; judgement about which tool to use",
+  "mechanism": "CJK 长度/截断用 python，不用 ${#v}。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-25",
+  "section": "5",
+  "lines": "L513-L515",
+  "quote": "**别在 `ops_bash` 里再套一层 Git Bash**：显式调用 `bash.exe` 会把 Git Bash 那套",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: nested `D:/Git/usr/bin/bash.exe -lc` re-introduced the rewrite ('--out=D:/Git/etc/y', '--path=A:/b', D:/Git/etc/passwd) and cost 208-233 ms vs 79-90 ms direct",
+  "mechanism": "别在 ops_bash 里套 Git Bash：argv 改写回来还多付启动。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-26",
+  "section": "5",
+  "lines": "L516-L518",
+  "quote": "Python printing Chinese through a pipe mojibakes — identically under both shells —",
+  "class": "keep-minimal",
+  "evidence": "HALF-CONTRADICTED: in ops_bash the pipe gives mojibake ('���Ĳ���') and PYTHONIOENCODING=utf-8 fixes it (-> 中文测试), but the SAME bare command in ctx_execute printed 中文测试 correctly without the env var — so it is not identical across both shells",
+  "mechanism": "非 ASCII 输出要显式编码：设 PYTHONIOENCODING=utf-8 或写文件。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-27",
+  "section": "5",
+  "lines": "L519-L520",
+  "quote": "`UnicodeEncodeError: 'gbk' codec can't encode character` kills the call.",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: `D:/python.exe -c \"print('\\u01c6')\"` -> \"UnicodeEncodeError: 'gbk' codec can't encode character '\\u01c6' in position 0: illegal multibyte sequence\", rc=1 (fatal, not mojibake)",
+  "mechanism": "GBK 编不出的字符会直接抛 UnicodeEncodeError 终止调用。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-28",
+  "section": "5",
+  "lines": "L521-L522",
+  "quote": "`sys.stdout.reconfigure(encoding='utf-8')`，或干脆写文件再读。",
+  "class": "keep-minimal",
+  "evidence": "reconfigure arm verified ('中文ok'). The 'write a file then read it' arm needs care: python is native, so python's '/tmp/u8.txt' is NOT niubash's /tmp (which maps to %LOCALAPPDATA%\\Temp) — my write+cat lost the file",
+  "mechanism": "用 sys.stdout.reconfigure(encoding='utf-8') 或写文件（注意 /tmp 不是同一路径）。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-29",
+  "section": "5",
+  "lines": "L523",
+  "quote": "**Exit codes**: `ops_bash` 传播正确（未知命令 127、`false`→1、`sh -c 'exit 42'`→42）；",
+  "class": "keep-minimal",
+  "evidence": "Reproduced all three in ops_bash: unknown command -> 127, `false` -> 1, `sh -c 'exit 42'` -> 42",
+  "mechanism": "ops_bash 退出码透传正确。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-3",
+  "section": "5",
+  "lines": "L464-L465",
+  "quote": "**`ops_bash` 已经不是 Git Bash**：它的引擎是 dsh-ops 的 niubash（`niu.exe`，BASH 5.3.20，",
+  "class": "delete-dup",
+  "evidence": "Self-reported: ops_bash `$BASH_VERSION` -> 5.3.20(1)-release, `$0` -> niu, `niu --version` -> 'Niubash 1.5.0 - bash-compatible shell for Windows...; rubash git 29bbf52481c3; winuxcmd WinuxCmd 1.2.1'",
+  "mechanism": "`niu --version` / `$BASH_VERSION` 已经回答引擎是什么",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-30",
+  "section": "5",
+  "lines": "L524",
+  "quote": "`pwsh` 里缺失命令塌缩成 1，所以 pwsh 下的\"exit code 1\"不能当作程序跑过的证据。",
+  "class": "keep-minimal",
+  "evidence": "Reproduced: `pwsh -NoProfile -NonInteractive -Command nosuchcommandxyz` -> rc=1 (and 'exit 1' -> 1), i.e. a missing command is indistinguishable from a real exit 1 at the status level",
+  "mechanism": "pwsh 下缺失命令也是 1，不能当程序跑过的证据。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-31",
+  "section": "5",
+  "lines": "L525-L527",
+  "quote": "**Do not compare counts across shells.** Same tree: `find . -name \"*.md\" -type f` =",
+  "class": "keep-minimal",
+  "evidence": "measurement not machine-emitted (the declared harness reports/shell-interop-bench.ps1 and its log reports/shell-bench.txt are both absent). The numbers are stale but the phenomenon reproduces on my re-run: -name=26337, -iname=26339, Get-ChildItem=26340 (three different counts, same tree)",
+  "mechanism": "跨 shell 不比计数：先把谓词对齐。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-32",
+  "section": "5",
+  "lines": "L528-L530",
+  "quote": "工作区 guard 的 `SHELL_TOOLS` 只登记了 `['bash', 'pwsh']`",
+  "class": "keep-minimal",
+  "evidence": "Verified at v3/out/plugin/index.js:129: `const SHELL_TOOLS = new Set(['bash', 'pwsh'])`; also used at lines 151/396/438. Derivable from the file, but the inference drawn from it is not",
+  "mechanism": "SHELL_TOOLS 只有 bash/pwsh，不含 ops_bash。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-33",
+  "section": "5",
+  "lines": "L530-L532",
+  "quote": "它的 sandbox / approvals / job 管控在 dsh-ops 驱动层",
+  "class": "keep-minimal",
+  "evidence": "Reproduced in my own ops_bash output: '[cwd: resolvedFrom=...; cwdSource=...]' and '[EXIT_CODE; effects: unknown; retry: after-input-change]' — exactly the fields named here, plus dsh-ops/lib/shells/prompt.js:26,30-31 describing sandbox/approvals/jobs",
+  "mechanism": "协议在 dsh-ops 驱动层，不在工作区 guard 里。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-34",
+  "section": "5",
+  "lines": "L532",
+  "quote": "真正的越界风险在 `ctx_execute`（§4）。",
+  "class": "delete-dup",
+  "evidence": "Same claim stated in §4 at L445-L448 and already emitted by AGENTS.md L384 / L446-L448; plus the context-tool-layers.md:54 restatement",
+  "mechanism": "dup of §4 L445-L448",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-35",
+  "section": "5",
+  "lines": "L533-L536",
+  "quote": "**旧基准脚本已不可用**：`reports/shell-interop-bench.ps1`、",
+  "class": "keep-minimal",
+  "evidence": "The conclusion holds but the stated reason does not reproduce: all three named scripts are simply ABSENT (`ls` -> 'No such file or directory', which is why `pwsh -File` fails), and a recursive search found 0 files matching *.WNCRY under reports/ or tmp/ — only the plain-text probes _wncry_probe_*.txt exist",
+  "mechanism": "三个旧基准脚本都不在了，别引用其路径。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-36",
+  "section": "5",
+  "lines": "L536-L537",
+  "quote": "的探针方法重写，不要引用不存在的路径。",
+  "class": "keep-minimal",
+  "evidence": "Target report exists: reports/shell-engine-comparison.md (215 lines, §2.1-2.2 carry the probe method); the scripts it cites are absent, so 'rewrite from the report' is the only reproducible route",
+  "mechanism": "照 shell-engine-comparison.md 的探针方法重写。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-4",
+  "section": "5",
+  "lines": "L465",
+  "quote": "所以下面这条整体结论与 2026-11-20 那版相反",
+  "class": "keep-minimal",
+  "evidence": "Historical note that prevents citing the superseded timing conclusion; no machine source",
+  "mechanism": "本条结论取代 2026-11-20 版。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-5",
+  "section": "5",
+  "lines": "L469",
+  "quote": "| `git` **直接**在 `ops_bash` 里跑 | **32–93 ms** |",
+  "class": "keep-minimal",
+  "evidence": "measurement not machine-emitted (no harness on disk). My own 3-run re-measure in ops_bash: 79 / 85 / 90 ms — same order; the text's range sits slightly lower",
+  "mechanism": "直接跑 git 是三条路径里最省的。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-6",
+  "section": "5",
+  "lines": "L470",
+  "quote": "| 同一条命令再套一层 `bash -lc` | 131–306 ms（≈4–5x） |",
+  "class": "keep-minimal",
+  "evidence": "measurement not machine-emitted. My re-measure (same command, `date +%s%N` around it): 208 / 221 / 233 ms vs direct 79 / 85 / 90 ms -> factor ~2.6x, not 4-5x; order of magnitude holds, the ratio does not",
+  "mechanism": "套一层 bash -lc 慢 2-5x。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-7",
+  "section": "5",
+  "lines": "L471",
+  "quote": "| 同一条命令改用 `pwsh -NoProfile -NonInteractive -Command` | 329–550 ms（≈10x） |",
+  "class": "keep-minimal",
+  "evidence": "measurement not machine-emitted. My re-measure: 430 / 444 / 471 ms vs direct 79-90 ms -> ~5x, not 10x; pwsh 7.6.6 confirmed via $PSVersionTable",
+  "mechanism": "换 pwsh 慢一个量级。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-8",
+  "section": "5",
+  "lines": "L473-L474",
+  "quote": "区间不是误差，是真实抖动（同一脚本连跑三轮：native `32/65/40`、`bash -lc` `134/131/213`、",
+  "class": "keep-minimal",
+  "evidence": "measurement not machine-emitted; my own runs also jitter (direct 79/85/90, bash -lc 208/221/233, pwsh 430/444/471), so the 'report ranges, not points' advice reproduces",
+  "mechanism": "报量级与比例，不抄绝对毫秒。",
+  "source_file": "class-3.json"
+ },
+ {
+  "id": "5-9",
+  "section": "5",
+  "lines": "L476",
+  "quote": "结论：**不要为了\"用 bash\"再嵌一层 bash，也不要为了跑 `git`/`node`/`python` 去换 pwsh。**",
+  "class": "keep-minimal",
+  "evidence": "Judgement backed by the (re-measured) cost ordering: direct < nested bash < pwsh in every run I did",
+  "mechanism": "别为了用 bash 再嵌 bash，别为跑 git/node/python 换 pwsh。",
+  "source_file": "class-3.json"
+ }
+]

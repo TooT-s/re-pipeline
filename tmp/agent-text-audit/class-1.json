@@ -1,0 +1,812 @@
+[
+  {
+    "id": "1-1",
+    "section": "1",
+    "lines": "L167",
+    "quote": "Code & documentation search: route it, never dump it",
+    "class": "keep-minimal",
+    "evidence": "AGENTS.md:167. No tool description or schema states a routing rule; the engines' own descriptions each advocate themselves, never which one to pick.",
+    "mechanism": "Rewrite: \"One engine per question; open the cited file:line instead of pasting bulk output.\""
+  },
+  {
+    "id": "1-2",
+    "section": "1",
+    "lines": "L169-L170",
+    "quote": "Two local engines are mounted.",
+    "class": "delete-dup",
+    "evidence": "The mounted-engine set is emitted by the tool catalog itself. In this DSH session the callable search surface is mcp__xerj__* only: no mcp__semble__* tool exists in my tool table. semble is registered only in ~/.claude.json:184-196 and ~/.dsh/overall-mcp/registry.json servers[22], and the plugin that would mount it (~/.dsh/profiles/desktop/cordis.patch.yml:3542-3543, `- id: overall-mcp` / `disabled: true`) is disabled. So this sentence is not just duplicated — it is currently wrong.",
+    "mechanism": "Emitted by the session tool catalog / MCP registration, not by prose."
+  },
+  {
+    "id": "1-3",
+    "section": "1",
+    "lines": "L169-L170",
+    "quote": "the router beats asking both (§1.1: the union costs 2× tokens for one extra hit).",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md:10 states exactly this: \"路由 14/17@5、中位 1.98k tokens、1 次调用；并集 15/17@5 但 7.5k tokens、2 次调用\"; §3.1 table gives 1 984 vs 7 538 median tokens. AGENTS.md:221 links that report.",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0 and §3.1, already linked at L221."
+  },
+  {
+    "id": "1-4",
+    "section": "1",
+    "lines": "L172-L174",
+    "quote": "**XERJ** (`xerj` MCP, `http://127.0.0.1:9200`) — ES-compatible index, definition-first lexical ranking, structured DSL",
+    "class": "delete-dup",
+    "evidence": "The xerj MCP tool descriptions emit all of this: xerj_search documents \"definition-first code search\" and the ES query-DSL path; xerj_status documents the node; node identity verified live via `curl http://127.0.0.1:9200/_cluster/health` -> {\"cluster_name\":\"xerj\",\"status\":\"green\"}, 114 shards.",
+    "mechanism": "Emitted by the xerj_search / xerj_def / xerj_status tool descriptions."
+  },
+  {
+    "id": "1-5",
+    "section": "1",
+    "lines": "L173-L174",
+    "quote": "Covers what is autoindexed (§2).",
+    "class": "delete-dup",
+    "evidence": "xerj_map's description covers autoindexed datasets and explicitly notes that an empty map does not establish that other data is absent; §2 of AGENTS.md (L316-330) holds the inventory. This sentence only points at §2.",
+    "mechanism": "Emitted by xerj_map's tool description + §2 itself."
+  },
+  {
+    "id": "1-6",
+    "section": "1",
+    "lines": "L175-L178",
+    "quote": "**semble** (`mcp__semble__search` / `mcp__semble__find_related`) — tree-sitter chunks + static code embeddings + BM25/RRF",
+    "class": "delete-dup",
+    "evidence": "Every element is the tool's own description text. Not callable here: no mcp__semble__* entry exists in my tool table; the binary exists at ~/AppData/Roaming/uv/tools/semble/Scripts/semble.exe and its own `--help` lists search / find-related / file-types, matching the claim.",
+    "mechanism": "Emitted by the semble MCP tool schemas (and `semble --help`)."
+  },
+  {
+    "id": "1-7",
+    "section": "1",
+    "lines": "L176-L177",
+    "quote": "Indexes any path on demand (~3 s for 280 files, cached per session)",
+    "class": "delete-dup",
+    "evidence": "unverified: semble is not mounted in this session (no mcp__semble__* tool), so I could not time it. The on-demand/caching behaviour is the tool's own documented contract, not workspace knowledge.",
+    "mechanism": "Emitted by the semble tool description; the timing figure has no on-disk source I could check."
+  },
+  {
+    "id": "1-8",
+    "section": "1",
+    "lines": "L182",
+    "quote": "| \"Which code implements X\", plain words, unfamiliar tree | `mcp__semble__search` (`query` + `repo`) | grep across the tree |",
+    "class": "delete-dup",
+    "evidence": "Same routing verdict as reports/semble-vs-xerj-bench.md:7 (\"自然语言意图 ... **semble**\", hit@1 3/8). The `query` + `repo` parameters are the tool's input schema.",
+    "mechanism": "Emitted by the bench report §0 routing table + semble's input schema."
+  },
+  {
+    "id": "1-9",
+    "section": "1",
+    "lines": "L183",
+    "quote": "| What does symbol `foo` look like (go-to-definition) | `xerj_def` | `grep \"foo\"` |",
+    "class": "delete-dup",
+    "evidence": "xerj_def's description is \"Find a symbol's definition ... like `xerj def --json`\"; reports/semble-vs-xerj-bench.md:8 gives the same winner (xerj def 3/3 rank1).",
+    "mechanism": "Emitted by the xerj_def tool description."
+  },
+  {
+    "id": "1-10",
+    "section": "1",
+    "lines": "L184",
+    "quote": "| Other implementations / callers / tests of a known anchor | `mcp__semble__find_related` (`file_path`+`line`) | manual reading |",
+    "class": "delete-dup",
+    "evidence": "`file_path` + `line` are the tool's input schema fields; the use case is the tool's stated purpose (\"Find code similar to a specific location\" per `semble --help`).",
+    "mechanism": "Emitted by the semble find_related schema."
+  },
+  {
+    "id": "1-11",
+    "section": "1",
+    "lines": "L185",
+    "quote": "| Value/name match, or a tree XERJ has not indexed | `xerj_search` (plain query, `index: *-docs`) | grep |",
+    "class": "delete-dup",
+    "evidence": "xerj_search's description documents both the plain-string definition-first mode and the `prefix`/`index` arguments; `*-docs` is an index pattern the tool resolves.",
+    "mechanism": "Emitted by the xerj_search tool description."
+  },
+  {
+    "id": "1-12",
+    "section": "1",
+    "lines": "L186",
+    "quote": "| Many IDs/questions at once | `xerj_batch_search` | looped greps |",
+    "class": "delete-dup",
+    "evidence": "xerj_batch_search's description opens \"Search 1..50 IDs or questions in one call, in input order\".",
+    "mechanism": "Emitted by the xerj_batch_search tool description."
+  },
+  {
+    "id": "1-13",
+    "section": "1",
+    "lines": "L187",
+    "quote": "| Structured filter (field=value, date range) | `xerj_search` with `query_dsl` | grep + manual filtering |",
+    "class": "delete-dup",
+    "evidence": "`query_dsl` is a named argument of xerj_search, whose description says to pass an ES query-DSL clause for structured queries.",
+    "mechanism": "Emitted by the xerj_search tool description / schema."
+  },
+  {
+    "id": "1-14",
+    "section": "1",
+    "lines": "L188",
+    "quote": "| What fields exist in an index | `xerj_map` | guessing column names |",
+    "class": "delete-dup",
+    "evidence": "xerj_map's description is literally \"Per-index FIELD MAP ... call it BEFORE writing query DSL, so you stop guessing field names\".",
+    "mechanism": "Emitted by the xerj_map tool description."
+  },
+  {
+    "id": "1-15",
+    "section": "1",
+    "lines": "L189",
+    "quote": "| Memory across sessions | `xerj_memory_store` / `xerj_memory_recall` | re-reading everything |",
+    "class": "delete-dup",
+    "evidence": "Both tools' descriptions state the durable-across-sessions purpose (\"Store a durable agent memory in a namespace\" / \"Recall the most relevant memories from a namespace\").",
+    "mechanism": "Emitted by the xerj_memory_store / xerj_memory_recall tool descriptions."
+  },
+  {
+    "id": "1-16",
+    "section": "1",
+    "lines": "L190",
+    "quote": "| Exact literal / regex, or the file is already open | `grep` tool, then `read` | another search engine |",
+    "class": "keep-minimal",
+    "evidence": "reports/semble-vs-xerj-bench.md:9 covers the regex half (\"字面量 / regex / 刚改的未索引代码 | grep\"), but the \"file is already open\" half is a judgement no report or tool description states.",
+    "mechanism": "Rewrite: \"Exact literal/regex, or a file you already have open: grep tool, then read — no index needed.\""
+  },
+  {
+    "id": "1-17",
+    "section": "1",
+    "lines": "L191",
+    "quote": "More than ~20 lines of output",
+    "class": "delete-dup",
+    "evidence": "AGENTS.md §4 carries the identical trigger in its \"Trigger——命中任意一条就先砍量\" paragraph and its Need/Use table (\"count/sum/filter/find in >20 lines\"), and §4's own table is the fuller copy of this row.",
+    "mechanism": "Emitted by §4 (L~455-470) of the same document, plus the ctx_execute tool description."
+  },
+  {
+    "id": "1-18",
+    "section": "1",
+    "lines": "L195-L197",
+    "quote": "**One engine, then read.** Both return `file:line`; open the file and read that region.",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md:175-178 concludes \"路由优先\" and the §0 table's \"组合 | **路由 > 并集**\". The file:line contract is in both tools' descriptions (xerj_search documents `match_line`).",
+    "mechanism": "Emitted by the bench report conclusion + both tool descriptions."
+  },
+  {
+    "id": "1-19",
+    "section": "1",
+    "lines": "L196-L197",
+    "quote": "Do not re-run the same query on the other engine \"to be safe\" — that is the union strategy",
+    "class": "delete-dup",
+    "evidence": "Same source: reports/semble-vs-xerj-bench.md:10 and 178 (并集 15/17@5 但 7.5k tokens, 2 次调用).",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0."
+  },
+  {
+    "id": "1-20",
+    "section": "1",
+    "lines": "L198-L199",
+    "quote": "**semble is the first call for unfamiliar code**; `xerj_def` is the first call when the symbol name is already known",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md:7-8 is the same two-row routing verdict with its measurements (hit@1 3/8 for semble on semantic; xerj def 3/3 rank1).",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0."
+  },
+  {
+    "id": "1-21",
+    "section": "1",
+    "lines": "L200-L202",
+    "quote": "**grep is still correct** for an exact literal/regex, a file you already have open, or code changed since the last index",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md:9: \"字面量 / regex / 刚改的未索引代码 | grep | 唯一不需要索引、永远最新、可表达任意正则\".",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0."
+  },
+  {
+    "id": "1-22",
+    "section": "1",
+    "lines": "L203-L205",
+    "quote": "XERJ hits carry `path:match_line` — cite as `file:line`. semble returns `file_path` + `start_line`/`end_line`",
+    "class": "delete-dup",
+    "evidence": "These are the response contracts in the tool definitions themselves: xerj_search's description specifies `match_line` / `match_lines` / `start_line`; the semble schema exposes `file_path`, `start_line`, `end_line`.",
+    "mechanism": "Emitted by the xerj_search and semble tool descriptions."
+  },
+  {
+    "id": "1-23",
+    "section": "1",
+    "lines": "L206-L208",
+    "quote": "Index names follow the autoindex prefix: pass an `index` pattern (`*-docs`, `plugs-*`); the default `ax-*` matches nothing here.",
+    "class": "delete-dup",
+    "evidence": "Ran `~/.xerj/bin/xerj.exe search --help`: line 9 emits `--prefix <P> one index prefix to search (default \"ax\" — what `xerj autoindex` writes)`. The \"matches nothing here\" half is checkable and true: `curl 'http://127.0.0.1:9200/_cat/indices?h=index' | grep -c '^ax-'` -> 0.",
+    "mechanism": "Emitted by `xerj search --help` (the --prefix default) and by xerj_search's own prefix description."
+  },
+  {
+    "id": "1-24",
+    "section": "1",
+    "lines": "L207-L208",
+    "quote": "An `index_stale` hint means re-run `xerj autoindex <folder>` before concluding something is missing.",
+    "class": "delete-dup",
+    "evidence": "`xerj search --help` (lines 25-29) already documents this verbatim in effect: \"the command prints the last index time and a reindex command\"; the xerj_search/xerj_def tool descriptions carry an `index_stale` hint clause.",
+    "mechanism": "Emitted by `xerj search --help` and the xerj_search / xerj_def tool descriptions."
+  },
+  {
+    "id": "1-25",
+    "section": "1",
+    "lines": "L214",
+    "quote": "| semble | 12/17 | 14/17 | 16/17 | 1 984 |",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md §3.1 row `| **全部 (17)** | semble | 12 | **14** | 16 | **1 984** | 1.6 s |` — identical numbers.",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1 (linked at L221)."
+  },
+  {
+    "id": "1-26",
+    "section": "1",
+    "lines": "L215",
+    "quote": "| `xerj_search` | 9/17 | 14/17 | 15/17 | 5 733 |",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md §3.1: `| | xerj | 9 | **14** | 15 | 5 733 | **0.59 s** |` — identical.",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1."
+  },
+  {
+    "id": "1-27",
+    "section": "1",
+    "lines": "L216",
+    "quote": "| 两者并集 | 12/17 | 15/17 | 16/17 | 7 538 |",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md §3.1: `| | union（两次调用） | 12 | **15** | 16 | 7 538 | ~2.2 s |` — identical.",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1."
+  },
+  {
+    "id": "1-28",
+    "section": "1",
+    "lines": "L217",
+    "quote": "| grep + read | 12/17 | — | — | 32 518 |",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md §3.1: `| | grep+read | 12/17 找到 | — | — | 32 518 | 5 轮 / ~0.1 s |` — identical.",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §3.1."
+  },
+  {
+    "id": "1-29",
+    "section": "1",
+    "lines": "L219",
+    "quote": "结论：**自然语言 → semble**（rank1 3/8 vs 0/8，token 只要 1/4）；**已知符号 → `xerj_def`**（9/9 rank1）。",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md:7 gives \"hit@1 3/8、hit@5 5/8\" for semble on the semantic subset and §3.1 gives xerj 0 on that same subset; §3.1 symbol group gives xerj 9/9.",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0 + §3.1."
+  },
+  {
+    "id": "1-30",
+    "section": "1",
+    "lines": "L220",
+    "quote": "并集只多 1 个命中却要 2 倍 token，**别两个引擎都问**。",
+    "class": "delete-dup",
+    "evidence": "reports/semble-vs-xerj-bench.md:10 states this as the §0 conclusion (路由 14/17@5 / 1.98k tokens / 1 次调用 vs 并集 15/17@5 / 7.5k tokens / 2 次调用).",
+    "mechanism": "Emitted by reports/semble-vs-xerj-bench.md §0."
+  },
+  {
+    "id": "1-31",
+    "section": "1",
+    "lines": "L221",
+    "quote": "完整报告：[reports/semble-vs-xerj-bench.md](reports/semble-vs-xerj-bench.md)。",
+    "class": "keep-minimal",
+    "evidence": "File exists: `reports/semble-vs-xerj-bench.md` (288 lines, verified with wc -l). A pointer, not a rule.",
+    "mechanism": "Keep as-is (or drop once the table above is deleted with it). No machine emits a doc cross-reference."
+  },
+  {
+    "id": "1A-1",
+    "section": "1A",
+    "lines": "L223",
+    "quote": "GitHub: always `ops/gh-batch.py`, never the built-in plugins",
+    "class": "keep-minimal",
+    "evidence": "ops/gh-batch.py exists (1061 lines). The 'never the built-in plugins' half is a policy choice no tool states; the fact behind it is item 1A-3.",
+    "mechanism": "Rewrite: \"GitHub work goes through `ops/gh-batch.py`; the built-in plugins are gone (see below).\""
+  },
+  {
+    "id": "1A-2",
+    "section": "1A",
+    "lines": "L225",
+    "quote": "**This is not a preference, it is the only route.**",
+    "class": "keep-minimal",
+    "evidence": "Rhetorical framing; the mechanically true content is in the next sentence (1A-3). Nothing on disk emits this sentence.",
+    "mechanism": "Rewrite: \"There is no alternative route: the plugin/platform that used to answer is gone.\""
+  },
+  {
+    "id": "1A-3",
+    "section": "1A",
+    "lines": "L225-L228",
+    "quote": "`dsh-github-repo-search` is disabled and `dsh-free-search`'s `github` platform is removed from the profile",
+    "class": "enforce",
+    "evidence": "Verified on disk: (a) `ls ~/.dsh/profiles/desktop/node_modules/dsh-github-repo-search` -> \"No such file or directory\" (the package is not even installed); (b) `grep -n -i 'github-repo-search|platform_search' ~/.dsh/profiles/desktop/cordis.patch.yml` -> no match; (c) the free-search block at cordis.patch.yml:1953-1968 lists platforms v2ex/bilibili/reddit/hn/stackoverflow/wikipedia/npm/youtube/vimeo/juejin/douban/qiita/x — no `github`. So platform_search(platform=\"github\") cannot resolve.",
+    "mechanism": "Enforced by the plugin config: the `github` platform is absent from `web-search-free.config.platforms` (cordis.patch.yml:1953) and dsh-github-repo-search is not installed. No gate pins this; it would silently regress if someone re-adds the platform."
+  },
+  {
+    "id": "1A-4",
+    "section": "1A",
+    "lines": "L228-L229",
+    "quote": "Do not re-enable either one to \"just look something up\".",
+    "class": "keep-minimal",
+    "evidence": "An instruction with no mechanical guard; the state it protects is verified in 1A-3 but nothing stops a future edit from re-adding the platform.",
+    "mechanism": "Rewrite: \"Do not re-add the `github` platform or dsh-github-repo-search.\""
+  },
+  {
+    "id": "1A-5",
+    "section": "1A",
+    "lines": "L233",
+    "quote": "| Search repos (any size, past the 1000 cap) | `python ops/gh-batch.py crawl \"<query>\" --index-dir tmp/gh-idx` |",
+    "class": "delete-dup",
+    "evidence": "`gh-batch.py --help` emits `{search,crawl,index,clone,fetch,query,plan,rate,token}` and `--index-dir INDEX_DIR` (\"增量索引目录（默认 tmp/gh-index）\"). The 1000 cap is ops/gh_batch_lib.py:50 `SEARCH_RESULT_CAP = 1000` with the docstring at :22 and :47-48.",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-6",
+    "section": "1A",
+    "lines": "L234",
+    "quote": "| One page, when 100 results are genuinely enough | `python ops/gh-batch.py search \"<query>\" --per-page 100` |",
+    "class": "delete-dup",
+    "evidence": "`--per-page` is a declared flag in `gh-batch.py --help`; `search` is an emitted verb.",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-7",
+    "section": "1A",
+    "lines": "L235",
+    "quote": "| Look at a query string before spending requests | `python ops/gh-batch.py plan \"<query>\" --pages 3` |",
+    "class": "delete-dup",
+    "evidence": "`plan` and `--pages` are emitted verbs/flags; ops/gh-batch.py cmd_plan contains no fetch_page/open_request call (grep of the function body), so the zero-network claim also holds.",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-8",
+    "section": "1A",
+    "lines": "L236",
+    "quote": "| Repo metadata + README | `python ops/gh-batch.py fetch owner/name` |",
+    "class": "delete-dup",
+    "evidence": "`fetch` is an emitted verb; positional help says \"fetch/clone: owner/name[@ref]\".",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-9",
+    "section": "1A",
+    "lines": "L237",
+    "quote": "| Pull source (git, auto codeload fallback) | `python ops/gh-batch.py clone owner/name[@ref] --dest tmp/repos` |",
+    "class": "delete-dup",
+    "evidence": "`clone` and `--dest` are emitted; `--no-archive-fallback` (\"clone: git 失败时不降级到 codeload tar.gz\") documents the fallback as the default.",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-10",
+    "section": "1A",
+    "lines": "L238",
+    "quote": "| Many repos at once | `python ops/gh-batch.py clone \"a/one,b/two c/three@v1.2.0\" --archive-only` |",
+    "class": "delete-dup",
+    "evidence": "`--help` positional text: \"clone 可用逗号/空白分隔多个\"; `--archive-only` help: \"跳过 git，直接用 codeload tar.gz\".",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-11",
+    "section": "1A",
+    "lines": "L239",
+    "quote": "| Code / issues / commits | same verbs with `--kind code` / `issues` / `commits` |",
+    "class": "delete-dup",
+    "evidence": "`--kind` help: \"search/crawl 的搜索类型: repos/code/issues/commits/users\".",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-12",
+    "section": "1A",
+    "lines": "L240",
+    "quote": "| Quota state | `python ops/gh-batch.py rate` |",
+    "class": "delete-dup",
+    "evidence": "`rate` is an emitted verb; ops/gh-batch.py cmd_rate is covered by a gate section (tmp/gate_gh_batch.py:2097 `section(\"cmd_rate verdict\")`).",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-13",
+    "section": "1A",
+    "lines": "L241",
+    "quote": "| Where the token comes from (never prints it) | `python ops/gh-batch.py token --envelope` |",
+    "class": "delete-dup",
+    "evidence": "`token` is an emitted verb; the no-secret behaviour is code: ops/gh-batch.py:927-946 builds the payload from `L.token_fingerprint(token)` (lib:38 \"凭据只记指纹，前 4 位 + sha256 前 12 位\").",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-14",
+    "section": "1A",
+    "lines": "L242",
+    "quote": "| Extend / stat / list an existing index | `python ops/gh-batch.py index --index-dir tmp/gh-idx` |",
+    "class": "delete-dup",
+    "evidence": "ops/gh-batch.py cmd_index: with no `--rows-from` it loads `_index_path(...)` or `DEFAULT_INDEX` (:82) and returns action=\"stat\" with rows/by_kind/top — the stat behaviour is in the code.",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-15",
+    "section": "1A",
+    "lines": "L243",
+    "quote": "| Merge a JSONL you already have into an index | `python ops/gh-batch.py index --rows-from rows.jsonl --index-dir tmp/gh-idx` |",
+    "class": "delete-dup",
+    "evidence": "cmd_index's first branch: `if args.rows_from:` -> `_merge_into_index(...)` -> action=\"merge\".",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-16",
+    "section": "1A",
+    "lines": "L244",
+    "quote": "| See the exact query string a crawl would send | `python ops/gh-batch.py query \"<query>\" --pages 3` |",
+    "class": "delete-dup",
+    "evidence": "`query` is an emitted verb; its body contains no fetch_page/open_request (grep of cmd_query).",
+    "mechanism": "Emitted by `python ops/gh-batch.py --help` (verb list + flag help) and by the cmd_* implementations."
+  },
+  {
+    "id": "1A-17",
+    "section": "1A",
+    "lines": "L246-L247",
+    "quote": "`index` 一个动词三种入参：`--rows-from` 并入文件、`--index-dir` 增量更新、",
+    "class": "delete-dup",
+    "evidence": "The three modes are the three branches of ops/gh-batch.py cmd_index (rows_from -> merge; load_json(path) -> stat; else DEFAULT_INDEX at :82), and `--rows-from` / `--index-dir` help text states the same.",
+    "mechanism": "Emitted by cmd_index's control flow + `--help`."
+  },
+  {
+    "id": "1A-18",
+    "section": "1A",
+    "lines": "L247-L248",
+    "quote": "无入参则读 `DEFAULT_INDEX` 做统计。`rate` 看配额，`token` 只看**来源与指纹**， 两者都不打印密钥。",
+    "class": "delete-dup",
+    "evidence": "ops/gh-batch.py:927-946 (cmd_token) returns fingerprint/trail only; lib:38 documents the fingerprint rule. gate_gh_mcp asserts it at tmp/gate_gh_mcp.py (\"rate ... 不吐 token，只给 fingerprint.prefix\") — that assertion printed PASS in the run below.",
+    "mechanism": "Emitted by cmd_token's payload construction + the gate assertion."
+  },
+  {
+    "id": "1A-19",
+    "section": "1A",
+    "lines": "L250",
+    "quote": "### 1A.0 MCP 入口（`mcp__gh__*`，6 个工具）",
+    "class": "delete-dup",
+    "evidence": "The count and names are emitted by ops/gh-mcp.py's list_tools: exactly 6 `types.Tool(name=...)` entries = gh_search, gh_crawl, gh_clone, gh_fetch, gh_plan, gh_rate (regex count = 6). Caveat: none of them is callable in this DSH session (no mcp__gh__* in my tool table), so the heading overstates availability.",
+    "mechanism": "Emitted by `tools/list` of ops/gh-mcp.py; the availability half is emitted by the MCP mount, which is currently absent."
+  },
+  {
+    "id": "1A-20",
+    "section": "1A",
+    "lines": "L252-L253",
+    "quote": "同一个内核还有第二种调用形态：`ops/gh-mcp.py` 把它包成 stdio MCP server，注册在",
+    "class": "delete-dup",
+    "evidence": "ops/gh-mcp.py docstring lines 10-13 state exactly this (\"把 MCP 参数翻成 `gh-batch.py` 的 argv ... 启一个子进程\"), and the registration is on disk at ~/.claude.json:197-203 (\"gh\": {\"type\":\"stdio\",\"command\":\"D:\\\\python.exe\", \"args\": [...ops/gh-mcp.py]}), mirrored in ~/.dsh/overall-mcp/registry.json servers[24].",
+    "mechanism": "Emitted by ops/gh-mcp.py's own module docstring + the mcpServers.gh config entry."
+  },
+  {
+    "id": "1A-21",
+    "section": "1A",
+    "lines": "L253",
+    "quote": "`overall_mcp_scan` 实时发现，无需重启 DSH",
+    "class": "delete-dup",
+    "evidence": "The scanning behaviour is the overall-mcp plugin's own contract (registry at ~/.dsh/overall-mcp/registry.json, 25 servers, `scanned` key present). But the claim does not currently hold: `- id: overall-mcp` / `disabled: true` at cordis.patch.yml:3542-3543, so nothing registers these tools into DSH right now.",
+    "mechanism": "Emitted by the overall-mcp plugin's registry scan (currently disabled, so the sentence is stale)."
+  },
+  {
+    "id": "1A-22",
+    "section": "1A",
+    "lines": "L254",
+    "quote": "**必须用 `D:\\python.exe`** —— 系统 python 没有 `mcp` 包（实测 `ModuleNotFoundError`），",
+    "class": "enforce",
+    "evidence": "Reproduced both halves: `python -c \"import mcp\"` -> `ModuleNotFoundError: No module named 'mcp'`; `D:/python.exe -c \"import mcp\"` -> `mcp OK`. The interpreter is already pinned in the config: ~/.claude.json:199 `\"command\": \"D:\\\\python.exe\"`.",
+    "mechanism": "Enforced by the interpreter's own import graph (the mcp package exists only under D:/python.exe) and by the pinned command in ~/.claude.json."
+  },
+  {
+    "id": "1A-23",
+    "section": "1A",
+    "lines": "L255",
+    "quote": "而 `gh-batch.py` 本身纯 stdlib，两个解释器都能跑。",
+    "class": "keep-minimal",
+    "evidence": "AST scan of ops/gh-batch.py imports: the only non-stdlib names are `_utf8`, `gh_batch_lib`, `recli` — all three are sibling files in ops/ (ops/_utf8.py 3547 B, ops/recli.py 62480 B, ops/gh_batch_lib.py 1805 lines). So \"pure stdlib\" is true modulo local modules, and nothing emits this fact.",
+    "mechanism": "Rewrite: \"gh-batch.py imports only stdlib plus local `ops/` modules, so either interpreter runs it.\""
+  },
+  {
+    "id": "1A-24",
+    "section": "1A",
+    "lines": "L259",
+    "quote": "| `gh_plan` | `plan` | 纯本地估算窗口/请求数，零网络。最安全，先探路。 |",
+    "class": "delete-dup",
+    "evidence": "gh_plan's own description in ops/gh-mcp.py list_tools; the zero-network claim is code-verifiable (cmd_plan has no fetch_page/open_request).",
+    "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list)."
+  },
+  {
+    "id": "1A-25",
+    "section": "1A",
+    "lines": "L260",
+    "quote": "| `gh_search` | `search` | 要结构化返回（rows 已归一、默认截断自曝）时 |",
+    "class": "delete-dup",
+    "evidence": "gh_search's description (\"要更多请用 gh_crawl 返回 rows、verdict、stop_reason\") plus the `_cap` truncation self-report at ops/gh-mcp.py:131-137.",
+    "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list)."
+  },
+  {
+    "id": "1A-26",
+    "section": "1A",
+    "lines": "L261",
+    "quote": "| `gh_crawl` | `crawl` | 同上；**但要先算时间**（见下） |",
+    "class": "delete-dup",
+    "evidence": "gh_crawl's description already warns to check stop_reason/time before a long crawl.",
+    "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list)."
+  },
+  {
+    "id": "1A-27",
+    "section": "1A",
+    "lines": "L262",
+    "quote": "| `gh_clone` | `clone` | 要 `status/via/files/caveats` 逐仓库结果时 |",
+    "class": "delete-dup",
+    "evidence": "These four field names are the rows gh_clone returns (ops/gh-mcp.py `_shape(..., want_rows=True)` over the CLI's per-repo records), so the field list is schema output, not prose worth keeping.",
+    "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list)."
+  },
+  {
+    "id": "1A-28",
+    "section": "1A",
+    "lines": "L263",
+    "quote": "| `gh_fetch` | `fetch` | 要看 README 但不想落盘 |",
+    "class": "delete-dup",
+    "evidence": "gh_fetch's description states the no-writeback intent.",
+    "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list)."
+  },
+  {
+    "id": "1A-29",
+    "section": "1A",
+    "lines": "L264",
+    "quote": "| `gh_rate` | `rate` | 查配额。**别循环调**，看 `retry_after_ms` |",
+    "class": "delete-dup",
+    "evidence": "Verified verbatim in the tool description: \"GitHub 配额与 token 状态。**不要循环调用** —— 返回里的 retry_after_ms 是唯一诚实的等待依据\" (ops/gh-mcp.py, name=\"gh_rate\").",
+    "mechanism": "Emitted by ops/gh-mcp.py's types.Tool description for that tool (tools/list)."
+  },
+  {
+    "id": "1A-30",
+    "section": "1A",
+    "lines": "L266-L267",
+    "quote": "外壳只做参数翻译 + 结果归一化，一条判定逻辑都没搬（阈值/退避/窗口二分仍在",
+    "class": "delete-dup",
+    "evidence": "ops/gh-mcp.py docstring lines 10-13 say the same (item 1 of the four things: \"把 MCP 参数翻成 `gh-batch.py` 的 argv (不重算任何阈值、退避、窗口切分)\") and the tail line \"阈值、退避、窗口二分全部留在 `gh_batch_lib`\".",
+    "mechanism": "Emitted by ops/gh-mcp.py's module docstring."
+  },
+  {
+    "id": "1A-31",
+    "section": "1A",
+    "lines": "L267",
+    "quote": "所以 **`verdict` 与 `stop_reason` 是 CLI 的原判**，不是外壳算的：",
+    "class": "delete-dup",
+    "evidence": "Docstring section \"三条不许抹平的语义\" states \"`stop_reason` 必须原样透出 ... 外壳不许把它折叠成一个布尔\". Code: _shape copies `res.get(\"verdict\")` and `payload.get(\"stop_reason\")` unchanged (ops/gh-mcp.py:265-272).",
+    "mechanism": "Emitted by the docstring + `_shape`'s straight copy of both fields."
+  },
+  {
+    "id": "1A-32",
+    "section": "1A",
+    "lines": "L268-L269",
+    "quote": "真机验证 `gh_fetch` 不存在的仓库 → `verdict=partial exit=2`，因为 404 既可能是",
+    "class": "delete-dup",
+    "evidence": "The exit-code semantics it depends on are documented in the same file: `_EXIT_VERDICT = {0:\"pass\", 1:\"fail\", 2:\"unknown\", 3:\"usage\"}` (ops/gh-mcp.py:140) and ops/recli.py:24 (\"2 = partial/unknown\"). ops/gh_batch_lib.py classify_status maps 404 -> action \"notfound\" with a message naming the private-repo ambiguity.",
+    "mechanism": "Emitted by _EXIT_VERDICT / recli's documented exit contract + classify_status."
+  },
+  {
+    "id": "1A-33",
+    "section": "1A",
+    "lines": "L271-L273",
+    "quote": "**MCP 客户端的超时比 crawl 短。**",
+    "class": "keep-minimal",
+    "evidence": "unverified: I did not run a 131.4 s crawl over MCP, and `grep -rn \"131.4\\|2382\" reports/*.md` returns nothing — the figure has no citation on disk. The actionable half (use gh_plan's eta_seconds, then a background job) is checkable and true: plan's payload contains `eta_seconds` (measured 3.6 for `language:zig --min-stars 9000`).",
+    "mechanism": "Rewrite: \"MCP clients time out well under a minute; run any crawl whose `eta_seconds` exceeds ~60 s as a background CLI job.\" Cite a measurement or drop the 2382/25/131.4 s numbers."
+  },
+  {
+    "id": "1A-34",
+    "section": "1A",
+    "lines": "L275",
+    "quote": "小爬取（十几秒内，如 `language:zig --min-stars 9000` → 0.9 s / 5 条）走 MCP 没问题；",
+    "class": "keep-minimal",
+    "evidence": "The threshold judgement (what counts as 'small') is not emitted by any tool; the 0.9 s / 5 条 figure is unverified (it needs a live crawl, and gh mcp tools are not mounted here to try).",
+    "mechanism": "Rewrite: \"Crawls that finish in seconds are fine over MCP.\" Drop the unverified sample."
+  },
+  {
+    "id": "1A-35",
+    "section": "1A",
+    "lines": "L276-L277",
+    "quote": "- 大爬取先 `gh_plan` 看 `eta_seconds`，超过约 60 秒就用 **CLI + 后台 job**",
+    "class": "keep-minimal",
+    "evidence": "`eta_seconds` verified present in plan's payload (ran `gh-batch.py plan ... --envelope` -> payload keys include eta_seconds, interval_ms, requests_wanted, requests_affordable, budget). No tool emits the 60-second routing decision itself.",
+    "mechanism": "Rewrite: \"`gh_plan` prints `eta_seconds`; above ~60 s use the CLI as a background job (`run_in_background` + `job_output`), not the MCP tool.\""
+  },
+  {
+    "id": "1A-36",
+    "section": "1A",
+    "lines": "L279-L280",
+    "quote": "判据：`tmp/gate_gh_mcp.py`（PASS 35 / FAIL 0，不碰网络）与",
+    "class": "enforce",
+    "evidence": "Ran it: `D:/python.exe tmp/gate_gh_mcp.py` -> \"PASS 35   FAIL 0   SKIP 0\". Ran the mutants: `D:/python.exe tmp/mut/run_mutants_gh_mcp.py` -> \"KILLED 7   SURVIVED 0   SKIP 0\". Both numbers match the text exactly.",
+    "mechanism": "Enforced by tmp/gate_gh_mcp.py (35 assertions) + tmp/mut/run_mutants_gh_mcp.py (7 mutants, all killed); both are executable and green."
+  },
+  {
+    "id": "1A-37",
+    "section": "1A",
+    "lines": "L280-L284",
+    "quote": "存活，处置不同，别当成一回事：`false-becomes-flag` 是**等价变异**（去掉",
+    "class": "keep-minimal",
+    "evidence": "tmp/mut/run_mutants_gh_mcp.py (198 lines) now reports 0 survivors including `bool-branch-removed` and `drop-stderr`, so the resolved state matches the text. The reasoning itself (which survivor meant 'bad mutant' vs 'real gate gap') is a judgement no file records.",
+    "mechanism": "Rewrite: \"Two mutants first survived: the bool one was equivalent (retargeted); `drop-stderr` was a real gate gap (now covered).\" Keep the lesson, drop the run narrative."
+  },
+  {
+    "id": "1A-38",
+    "section": "1A",
+    "lines": "L286-L287",
+    "quote": "Always add `--envelope` when a script will read the result: it prints",
+    "class": "delete-dup",
+    "evidence": "`--envelope` is a declared flag in `gh-batch.py --help`. The shape it claims is wrong on the next line (see 1A-39/1A-40), and the contract is owned by ops/recli.py `evidence()`/`emit()`.",
+    "mechanism": "Emitted by `--help` + ops/recli.py's envelope construction."
+  },
+  {
+    "id": "1A-39",
+    "section": "1A",
+    "lines": "L287-L288",
+    "quote": "`{verdict, payload, envelope}` and `payload.stop_reason` distinguishes",
+    "class": "delete-dup",
+    "evidence": "Shape misstated, verified by running: `gh-batch.py plan \"...\" --pages 3 --envelope` returns top-level keys [evidence_id, created, host, subject, provider, operation, confidence, authority, caps, limitations, assertions, timing, verdict, payload] — `verdict` and `payload` are top-level, there is NO nested `envelope` key. The real contract is ops/recli.py:1165-1181 `emit()` wrapping `envelope()`.",
+    "mechanism": "Emitted by the CLI's actual JSON (and ops/recli.py envelope()); the prose version should be deleted, not corrected."
+  },
+  {
+    "id": "1A-40",
+    "section": "1A",
+    "lines": "L288-L289",
+    "quote": "`complete` from `quota` / `secondary_limit` / `transport` / `capped` — never report a crawl as complete without checking it.",
+    "class": "delete-dup",
+    "evidence": "`capped` is not an emitted value: `grep -c capped ops/gh-batch.py ops/gh_batch_lib.py` -> 0 and 0 (it appears only in ops/gh-mcp.py prose/comments). Real vocabulary from gh_batch_lib.py literal assignments: auth, budget, complete, floor, incomplete, no-stars, no-window-dimension, tie, transport, plus _TERMINAL_STOPS (quota, auth, transport, invalid, notfound, retry, fail, secondary_limit, upstream).",
+    "mechanism": "Emitted by the payload's `stop_reason` field itself (ops/gh_batch_lib.py:726) + _TERMINAL_STOPS:413-414."
+  },
+  {
+    "id": "1A-41",
+    "section": "1A",
+    "lines": "L288-L290",
+    "quote": "never report a crawl as complete without checking it.",
+    "class": "keep-minimal",
+    "evidence": "The discipline (don't equate 'rows arrived' with 'crawl finished') is not mechanically derivable from a schema — it is the reason stop_reason exists. Verified the mechanism exists (payload.stop_reason).",
+    "mechanism": "Rewrite: \"A crawl is complete only when `payload.stop_reason == \"complete\"`.\""
+  },
+  {
+    "id": "1A-42",
+    "section": "1A",
+    "lines": "L289-L290",
+    "quote": "Add `--print-rows` or `--out FILE` to see rows (otherwise only counts come back).",
+    "class": "delete-dup",
+    "evidence": "Both flags are in `--help` (`--print-rows`, `--out OUT  把行写成 JSONL`), and the behaviour is code: ops/gh-batch.py:173-184 pops `rows` and sets `payload[\"rows_omitted\"]` when `--print-rows` is absent.",
+    "mechanism": "Emitted by `--help` + the _small() implementation."
+  },
+  {
+    "id": "1A-43",
+    "section": "1A",
+    "lines": "L292-L293",
+    "quote": "Skill (read before a non-trivial run): `github-batch-search-crawl` in `~/.dsh/skills/github-batch-search-crawl/`.",
+    "class": "delete-dup",
+    "evidence": "The skill catalog in this session already lists `github-batch-search-crawl` with its full trigger description, and the directory exists (`ls -d ~/.dsh/skills/github-batch-search-crawl` -> found).",
+    "mechanism": "Emitted by the session's available-skills catalog."
+  },
+  {
+    "id": "1A-44",
+    "section": "1A",
+    "lines": "L295",
+    "quote": "### 1A.1 大陆网络：默认它随时会断",
+    "class": "keep-minimal",
+    "evidence": "reports/gh-network-in-mainland-china.md exists (36 lines). The heading itself is orientation for a purely empirical section.",
+    "mechanism": "Keep as-is; it is a section header, not a rule."
+  },
+  {
+    "id": "1A-45",
+    "section": "1A",
+    "lines": "L297",
+    "quote": "- **IP 级间歇封锁**：curl 与 urllib 同拒同恢复，不是 TLS 指纹问题",
+    "class": "keep-minimal",
+    "evidence": "unverified in this session (would require hitting GitHub during a blocked window). Backed by reports/gh-network-in-mainland-china.md, and no code can emit 'the network may be blocked now'.",
+    "mechanism": "Rewrite: \"Blocking is IP-level and intermittent: no client setting fixes it; wait for the window.\" Cite the report inline."
+  },
+  {
+    "id": "1A-46",
+    "section": "1A",
+    "lines": "L298",
+    "quote": "- **`git clone` 可用但不可靠**：批量一律 `--archive-only`（codeload tar.gz），失败快。",
+    "class": "delete-dup",
+    "evidence": "`gh-batch.py --help` already states it for `--archive-only`: \"clone: 跳过 git，直接用 codeload tar.gz（本机 git 协议被重置时的唯一可用路径）\".",
+    "mechanism": "Emitted by `--archive-only` help text."
+  },
+  {
+    "id": "1A-47",
+    "section": "1A",
+    "lines": "L299",
+    "quote": "- **大页会截断**：`per_page=100` 约 50% 概率 `IncompleteRead`；库会退化 100→50→25 并记 `degraded_to`。",
+    "class": "delete-dup",
+    "evidence": "The mechanism is code with named constants: ops/gh_batch_lib.py:491-494 (\"实测：per_page=100 的响应约 555 KB、约一半概率断\", MIN_DEGRADE_PER_PAGE = 25, MAX_DEGRADES = 2), the halving at :610-612, and the field at :618 `\"degraded_to\": eff_per_page`.",
+    "mechanism": "Emitted by gh_batch_lib's degradation branch + the `degraded_to` payload field."
+  },
+  {
+    "id": "1A-48",
+    "section": "1A",
+    "lines": "L300",
+    "quote": "`stop_reason: transport` 在 25 上 = 窗口真关了，等，不要重试。",
+    "class": "keep-minimal",
+    "evidence": "Interpretation guidance (what a transport stop at the floor means for action) — the mechanism exists (`transport` is a real stop_reason, lib:622; MIN_DEGRADE_PER_PAGE=25 at :493) but no code tells the reader to stop rather than retry.",
+    "mechanism": "Rewrite: \"`stop_reason=transport` at per_page=25 means the window closed — wait, do not retry.\""
+  },
+  {
+    "id": "1A-49",
+    "section": "1A",
+    "lines": "L301",
+    "quote": "- **别循环调 `rate`/`403`**：`payload.retry_after_ms` 是唯一诚实的等待依据。",
+    "class": "delete-dup",
+    "evidence": "The gh_rate tool description says it verbatim (\"**不要循环调用** —— 返回里的 retry_after_ms 是唯一诚实的等待依据\"), and the field is real: lib:727 `\"retry_after_ms\": pending_wait_ms`.",
+    "mechanism": "Emitted by the gh_rate tool description + the payload field."
+  },
+  {
+    "id": "1A-50",
+    "section": "1A",
+    "lines": "L303",
+    "quote": "### 1A.2 gh-batch 曾谎报的五件事",
+    "class": "keep-minimal",
+    "evidence": "reports/gh-batch-lie-fixes.md exists (99 lines) and gate sections F1-F5 exist in tmp/gate_gh_batch.py:1106/1194/1260/1277/1331/1343/1547. The heading is orientation for five enforce items.",
+    "mechanism": "Keep as-is; it is a section header."
+  },
+  {
+    "id": "1A-51",
+    "section": "1A",
+    "lines": "L305",
+    "quote": "每条都已修，且各有 gate 断言 + 变异体。",
+    "class": "enforce",
+    "evidence": "Ran `D:/python.exe tmp/gate_gh_batch.py` -> \"PASS 455   FAIL 0\"; ran `D:/python.exe tmp/mut/run_mutants2.py` -> \"杀死 17/17\". Gate sections map to the five items: F1 auth strip (:1106, :1194), F2/F3 incomplete_results (:1277), F4 --ref (:1331, :1744), F5 stop_reason single-source (:1343).",
+    "mechanism": "Enforced by tmp/gate_gh_batch.py sections F1-F5 + tmp/mut/run_mutants2.py; both run green."
+  },
+  {
+    "id": "1A-52",
+    "section": "1A",
+    "lines": "L305",
+    "quote": "**不要「简化」回去**：",
+    "class": "keep-minimal",
+    "evidence": "A warning against regression. The guard exists (the gate + mutants above), but 'do not simplify' is a judgement about intent, not a checkable predicate.",
+    "mechanism": "Rewrite: \"These five behaviours are pinned by gates; changing them means changing the gate first.\""
+  },
+  {
+    "id": "1A-53",
+    "section": "1A",
+    "lines": "L307",
+    "quote": "1. `Authorization` 在跨源重定向时剥离 —— 比 `(scheme, hostname, port)` **三元组**，只比 hostname 会漏 `:10395→:10396`。",
+    "class": "enforce",
+    "evidence": "Code: ops/gh_batch_lib.py:1039-1050 compares `(sp.scheme, (sp.hostname or \"\").lower(), port)` with the explicit comment \"比较 (scheme, host, port) 三元组，不是只比 hostname：探针实测暴露过这个 bug\". Gate: tmp/gate_gh_batch.py:1106 `section(\"F1 重定向跨宿主必须剥掉 Authorization\")` with the port case at :1125-1143.",
+    "mechanism": "Enforced by _CrossHostAuthStrip's triple comparison + gate section F1."
+  },
+  {
+    "id": "1A-54",
+    "section": "1A",
+    "lines": "L308",
+    "quote": "token 放 `headers[...]`，不放 `add_unredirected_header`",
+    "class": "enforce",
+    "evidence": "Code + rationale at ops/gh_batch_lib.py:1013-1026 (docstring: headers[\"Authorization\"] survives a 302; add_unredirected_header never copies, so a leak becomes a silent private-repo 404) and :1214-1216. Gate has a second lock specifically for the unredirected path: tmp/gate_gh_batch.py:1143-1154.",
+    "mechanism": "Enforced by the headers[...] construction plus gate section F1's second lock."
+  },
+  {
+    "id": "1A-55",
+    "section": "1A",
+    "lines": "L309",
+    "quote": "2. **唯一出网接缝 `open_request(req, timeout=)`**",
+    "class": "enforce",
+    "evidence": "ops/gh_batch_lib.py:1072 `def open_request(req, timeout=None):` is the single egress seam; gate asserts it stays the only one: tmp/gate_gh_batch.py:1181 `check(\"F1 open_request 是唯一出网口 ...\")` and :1196-1209 asserts Transport actually routes through the strip handler. The \"356 项检查\" figure is unverified — gate_gh_batch now reports 455 passing assertions.",
+    "mechanism": "Enforced by open_request() + gate assertions that it exists and is used by Transport."
+  },
+  {
+    "id": "1A-56",
+    "section": "1A",
+    "lines": "L310",
+    "quote": "3. `incomplete_results` 绝不静默丢 —— 折叠进 `stop_reason=\"incomplete\"`，且要在 payload 构建**之前**。",
+    "class": "enforce",
+    "evidence": "Code: ops/gh_batch_lib.py:1385 returns `\"incomplete\": bool(data.get(\"incomplete_results\"))`; ops/gh-batch.py:242-243 `if stop_reason == \"complete\" and incomplete: stop_reason = \"incomplete\"` — i.e. before the payload dict is assembled at :251. Gate: tmp/gate_gh_batch.py:1277 `section(\"F2/F3 incomplete_results 必须影响 stop_reason\")`.",
+    "mechanism": "Enforced by the ordering in cmd_crawl + gate section F2/F3."
+  },
+  {
+    "id": "1A-57",
+    "section": "1A",
+    "lines": "L311",
+    "quote": "4. `--ref` 被 `fetch`/`clone` 尊重，且写回 repo spec（git 路径与 codeload 回退取同一快照）。",
+    "class": "enforce",
+    "evidence": "Code: ops/gh-batch.py:572-576 `ref = (getattr(args, \"ref\", None) or sp.get(\"ref\") or None)` then `sp[\"ref\"] = ref` with the comment that without the write-back the codeload fallback would still pull the default branch; :805-807 documents the historical bug. Gate: tmp/gate_gh_batch.py:1331 `section(\"F4 --ref 必须真的生效（fetch 与 clone）\")` and :1744 end-to-end against a local git repo.",
+    "mechanism": "Enforced by the write-back to the repo spec + gate section F4 (including an end-to-end clone)."
+  },
+  {
+    "id": "1A-58",
+    "section": "1A",
+    "lines": "L312",
+    "quote": "5. `stop_reason` 只从结构化字段推导，**绝不从消息子串猜**",
+    "class": "enforce",
+    "evidence": "Code comments forbid it by name (ops/gh_batch_lib.py:422 and :453: \"绝不用 `\\\"限流\\\" in str(exc)` 猜，那个判据三个方向全错\"); gh-batch.py:216-218 takes `exc.stop_reason` (single source of truth). Gate: tmp/gate_gh_batch.py:1343 `section(\"F5 stop_reason 是单一真源（不靠消息子串猜）\")`.",
+    "mechanism": "Enforced by QuotaStop.stop_reason as the only input + gate section F5."
+  },
+  {
+    "id": "1A-59",
+    "section": "1A",
+    "lines": "L314",
+    "quote": "复现：`tmp/gate_gh_batch.py`（PASS 455 / FAIL 0）+ `tmp/mut/run_mutants2.py`（17/17 KILLED）。",
+    "class": "enforce",
+    "evidence": "Ran both: `D:/python.exe tmp/gate_gh_batch.py` -> \"PASS 455   FAIL 0\"; `D:/python.exe tmp/mut/run_mutants2.py` -> \"杀死 17/17\" (each mutant shows PASS 454 / FAIL 1 / KILLED).",
+    "mechanism": "Enforced by the two scripts named; both execute and print the stated numbers."
+  }
+]

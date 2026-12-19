@@ -130,3 +130,34 @@ __pycache__/
 *.pyc
 corpus/*.lock
 corpus/**/*.part
+
+# 2026-12-19：面向智能体文本的审计产物是**长期证据**，不是一次性脚本。
+# 分类结果（谁被判成重复/可强制/保留、依据是什么）、精简后的 AGENTS.md、以及精简报告，
+# 都是需要被后续会话引用的结论；丢掉它们等于把这次的判断重新做一遍。
+# 只放行这三个文件 + hidden/ 下的真值参考，不放行整个目录（里面有探针临时产物）。
+!/tmp/agent-text-audit/
+/tmp/agent-text-audit/*
+!/tmp/agent-text-audit/classification.json
+!/tmp/agent-text-audit/agents0-classification.json
+!/tmp/agent-text-audit/agents0-classification.md
+!/tmp/agent-text-audit/class-1.json
+!/tmp/agent-text-audit/class-1.md
+!/tmp/agent-text-audit/class-2.json
+!/tmp/agent-text-audit/class-2.md
+!/tmp/agent-text-audit/class-3.json
+!/tmp/agent-text-audit/class-3.md
+!/tmp/agent-text-audit/AGENTS.slim.md
+!/tmp/agent-text-audit/SLIM-REPORT.md
+!/tmp/agent-text-audit/PREREGISTRATION.md
+!/tmp/agent-text-audit/INVENTORY.md
+!/tmp/agent-text-audit/inventory.py
+!/tmp/agent-text-audit/build_inventory.py
+!/tmp/agent-text-audit/probe.py
+!/tmp/agent-text-audit/session_log.py
+!/tmp/agent-text-audit/leak_audit.py
+!/tmp/agent-text-audit/slim_agents.py
+!/tmp/agent-text-audit/rebuild_conditions.py
+!/tmp/agent-text-audit/hidden/
+/tmp/agent-text-audit/hidden/*
+!/tmp/agent-text-audit/hidden/gate_retry_budget.mjs
+!/tmp/agent-text-audit/hidden/retry-budget-defect.js
