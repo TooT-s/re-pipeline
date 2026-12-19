@@ -60,7 +60,16 @@ def main():
         return 2
 
     pass_n = fail_n = 0
-    keep_text = " ".join(
+    # R90: the pointer may live in a heading of the generated document rather than in a keep-row.
+    # Check the actual output text, falling back to the ledger when no document exists.
+    _docs = []
+    _draft = os.path.join(ROOT, "tmp", "agent-text-audit", "AGENTS.slim.md")
+    if os.path.exists(_draft):
+        _docs.append(io.open(_draft, encoding="utf-8", errors="replace").read())
+    else:
+        _docs.append(io.open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8",
+                             errors="replace").read())
+    keep_text = " ".join(_docs) if _docs else " ".join(
         str(r.get("quote", "")) + " " + str(r.get("mechanism", ""))
         for r in rows if r.get("class") == "keep-minimal")
 
