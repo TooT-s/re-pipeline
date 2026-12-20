@@ -133,11 +133,36 @@ MISSING: C:/Users/20484/Downloads/Programs/doubao_work_desktop_doutui_hw_dbwork_
 
 建议：把「逾期未执行」从提示变成阻断项，而不是删 gate。
 
-## 六、实验限度
+## 六、变异三向验证（7 条，覆盖 4 个后端 + 2 个聚合层）
 
-- 每条只跑 1 次基线（`mlil_truth` / `funcs_pdata_audit` / `triage_hard` 复测过）。
-- 未对这 24 条做变异注入 —— 上一轮 4 条已证明同类 gate 会变红，但本批未逐条验证。
-  因此「GREEN = 判据有效」这一条对未变异的 21 条只表示**它能跑通且不误报**，
-  不表示**它一定能抓到缺陷**。
-- `mlil_truth` 与 `funcs_pdata_audit` 首次测量曾被环境打断（记 RED/rc=3），
-  干净复测后均为 GREEN，本表已采用复测值。
+「跑通且不误报」不等于「能抓到缺陷」。对本批中 3 条代表性 gate 补做了
+注入 → 变红 → 恢复 的三向验证（另 4 条在上轮 [gate-roi-measured.md](gate-roi-measured.md) 已完成）：
+
+| gate | 被测对象 | 注入的缺陷 | 结果 |
+|---|---|---|---|
+| `caps_rest` | `ops/kuna-batch.py` strings | `ev.cap(total)` 单参 → returned 缺失 | **RED 7/4**：`K2 returned=None`、`K3 truncated=None` |
+| `dex_legal` | `ops/jadx-batch.py` `_dex_headers` | `legal = 112 + d_size`（漏 ID 表区） | **RED 14/4**：rA 从 1.000 掉到 0.67 / 0.79 / 0.85 |
+| `aggregator_collision` | `ops/cli_backends.py` `cli_call` 出口 | 聚合层把 `verdict=pass` 改写成 `fail` | **RED**：`A3 verdict 非信封值: agg='fail' env='pass'` |
+
+上轮已验的 4 条：`callees_caps`、`bn_readside_limit`、`xrefs_limit`、`limit_effective`。
+
+**7 条全部「改坏必红、恢复必绿」。** 覆盖的后端：BN、ghidra、ida、kuna、jadx；
+覆盖的层：驱动计数逻辑、聚合器传参、聚合器出口改写。
+
+未做变异验证的 17 条（16 GREEN + 1 RED）：
+`ghidra_readside_caps`、`funcs_pdata_audit`、`coverage_denominator`、`five_way_collision`、
+`caps_contract`、`caps_nonpaged`、`note_run_selfcheck`、`format_family_collision`、
+`proc_tree_selfcheck`、`mlil_truth`、`jadx_caps`、`yara_selfcheck`、`backend_collision`、
+`sturb_corpus_verdict`、`apk_collision`、`sturb_verdict_selfcheck`、`jeb_disasm`、
+`sturb_score`、`de4dot_selfcheck`。
+
+它们目前只有「能跑通、不误报」这一条证据，**不能据此断言它们一定能抓到缺陷**。
+
+## 七、实验限度
+
+- 基线每条只跑 1 次（`mlil_truth` / `funcs_pdata_audit` / `triage_hard` 复测过）。
+- 变异验证只覆盖 7/24，其余 17 条见上节。
+- `mlil_truth` 与 `funcs_pdata_audit` 首次测量曾被测量器本身打断（记 RED/rc=3），
+  干净复测后均为 GREEN，本表采用复测值。第一次 `mlil_truth` 仅 9.6s
+  （正常 83.7s），说明那次根本没跑完 —— 这是测量方法的问题，不是 gate 的问题。
+
