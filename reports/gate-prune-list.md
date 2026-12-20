@@ -133,36 +133,85 @@ MISSING: C:/Users/20484/Downloads/Programs/doubao_work_desktop_doutui_hw_dbwork_
 
 建议：把「逾期未执行」从提示变成阻断项，而不是删 gate。
 
-## 六、变异三向验证（7 条，覆盖 4 个后端 + 2 个聚合层）
+## 六、变异三向验证（11 条，覆盖 6 个后端 + 聚合器两层）
 
-「跑通且不误报」不等于「能抓到缺陷」。对本批中 3 条代表性 gate 补做了
-注入 → 变红 → 恢复 的三向验证（另 4 条在上轮 [gate-roi-measured.md](gate-roi-measured.md) 已完成）：
+「跑通且不误报」不等于「能抓到缺陷」。用 4 个隔离 git worktree 并行派 4 个 agent，
+各自只改一条互不重叠的驱动，做 注入 → 变红 → 恢复 三向验证。
+
+### 6.1 首轮验证的 7 条
 
 | gate | 被测对象 | 注入的缺陷 | 结果 |
 |---|---|---|---|
-| `caps_rest` | `ops/kuna-batch.py` strings | `ev.cap(total)` 单参 → returned 缺失 | **RED 7/4**：`K2 returned=None`、`K3 truncated=None` |
-| `dex_legal` | `ops/jadx-batch.py` `_dex_headers` | `legal = 112 + d_size`（漏 ID 表区） | **RED 14/4**：rA 从 1.000 掉到 0.67 / 0.79 / 0.85 |
-| `aggregator_collision` | `ops/cli_backends.py` `cli_call` 出口 | 聚合层把 `verdict=pass` 改写成 `fail` | **RED**：`A3 verdict 非信封值: agg='fail' env='pass'` |
+| `caps_rest` | `ops/kuna-batch.py` strings | `ev.cap(total)` 单参 → returned 缺失 | **RED 7/4**：`K2 returned=None` |
+| `dex_legal` | `ops/jadx-batch.py` `_dex_headers` | `legal = 112 + d_size`（漏 ID 表区） | **RED 14/4**：rA 1.000 → 0.67/0.79/0.85 |
+| `aggregator_collision` | `ops/cli_backends.py` `cli_call` 出口 | 聚合层把 `verdict=pass` 改写成 `fail` | **RED**：`A3 agg='fail' env='pass'` |
+| `callees_caps` | `ops/bn-batch.py` callees | `ev.cap(count, count)` | **RED**：`K1 caps.total==65 → 得 1` |
+| `bn_readside_limit` | `ops/bn-batch.py` relocs | `total = len(out)` | **RED 28 FAIL**：`relocs/L2 total=2 → 真实 1429` |
+| `xrefs_limit` | `ops/ghidra-batch.py` xrefs | `total = len(rows)` | **RED**：`R2 total=2 real=4` |
+| `limit_effective` | `ops/cli_backends.py` `BACKEND_FLAGS` | 移除 `--limit` 传递 | **RED 15 FAIL**，全在 `cli-ida` 一侧 |
 
-上轮已验的 4 条：`callees_caps`、`bn_readside_limit`、`xrefs_limit`、`limit_effective`。
+### 6.2 并行第二轮的 4 条
 
-**7 条全部「改坏必红、恢复必绿」。** 覆盖的后端：BN、ghidra、ida、kuna、jadx；
-覆盖的层：驱动计数逻辑、聚合器传参、聚合器出口改写。
+| gate | 被测对象 | 注入的缺陷 | 基线 | 变异体 | 抓到它的断言 |
+|---|---|---|---|---|---|
+| `ghidra_readside_caps` | `ops/ghidra-batch.py` | `ev.truncated(False)` 钉死 truncated | PASS 30/0 (1023s) | **RED**（C3 全红，C1/C2 保持绿） | `classes/namespaces/strings C3a limit=1 truncated` |
+| `mlil_truth` | `ops/bn-batch.py` mlil | `block_count = len(rows) if lim` | PASS 10/0 (85s) | **RED 6 FAIL** | `M2 --limit 1 时 block_count 仍是 358 → 得 1` |
+| `jadx_caps` | `ops/jadx-batch.py` search | `ev.cap(matched)` 丢 returned | PASS 21/0 (100s) | **RED 1 FAIL** | `H2 search 截断时 truncated 为 True → 得 None` |
+| `jeb_disasm` | `ops/jeb-batch.py` `assert_disasm` | J5 渲染降级记成 pass | PASS 14/0 (28s) | **RED 1 FAIL** | `J5 渲染降级 -> unknown → 实际 pass` |
 
-未做变异验证的 17 条（16 GREEN + 1 RED）：
-`ghidra_readside_caps`、`funcs_pdata_audit`、`coverage_denominator`、`five_way_collision`、
-`caps_contract`、`caps_nonpaged`、`note_run_selfcheck`、`format_family_collision`、
-`proc_tree_selfcheck`、`mlil_truth`、`jadx_caps`、`yara_selfcheck`、`backend_collision`、
-`sturb_corpus_verdict`、`apk_collision`、`sturb_verdict_selfcheck`、`jeb_disasm`、
-`sturb_score`、`de4dot_selfcheck`。
+**隔离性验证**：每条变异都精确落在它声称要抓的那一条判据上，其余判据保持绿。
+`ghidra_readside_caps` 最清楚 —— C1（caps 已登记）与 C2（total==真值）在变异体下仍 PASS，
+只有 C3（truncated）变红；`jadx_caps` 同理只红 H2，S1–S4/A1–A4/C1–C3/P1–P3 全绿。
 
-它们目前只有「能跑通、不误报」这一条证据，**不能据此断言它们一定能抓到缺陷**。
+**未完成的一格（已补齐）**：`ghidra_readside_caps` 的「恢复必绿」在 agent 侧未复跑（它按指令没跑长任务）。
+lead 在主工作区用**与 `.mt-a` 恢复态逐字节相同**的文件（sha256 `ae1acdaa…56e`，`cmp` IDENTICAL）
+补跑，得 **rc=0，PASS 30/0，1982s**。三向验证现已完整。
 
-## 七、实验限度
+> 补跑比 agent 的基线（1023s）慢近一倍（1982s），且 `datatypes` 段最慢。
+> 这条 gate 的耗时波动区间约 1000–2000s，台账记的 1575s 落在这个区间内 —— 属合理。
 
-- 基线每条只跑 1 次（`mlil_truth` / `funcs_pdata_audit` / `triage_hard` 复测过）。
-- 变异验证只覆盖 7/24，其余 17 条见上节。
+
+## 七、并行验证暴露的系统性问题：worktree 不含 gitignore 的运行时依赖
+
+4 个 agent 里有 3 个报告了同一件事：新建 worktree 只含**版本化文件**，
+而 `.gitignore` 排除了它们运行所需的一切：
+
+| 缺失项 | 被哪条 gitignore 排除 | 影响 |
+|---|---|---|
+| `ops/jebdriver/`（JebProbe.py / JebRunner.class） | `/ops/*` | `jeb_disasm` 直接 SKIP/rc=2 |
+| `ops/jadxdriver/`（JadxProbe.class） | `/ops/*` | `jadx_caps` exit 2 |
+| `corpus/native/arm64-v8a/*.so` | `/corpus/*` | `mlil_truth` 拿不到函数表，rc=3 |
+| `corpus/android/*.apk` | `/corpus/*` | `jadx_caps` / `jeb_disasm` 缺样本 |
+| `corpus/windows/putty.exe` | `/corpus/*` | `ghidra_readside_caps` truth=0 全线假红 |
+| `tmp/jd_small/`（22MB / 3403 java） | `/tmp/*` | `jadx_caps` exit 2 |
+
+4 个 agent 都从主工作区**只读复制**补齐后基线才正常。这不是 agent 的错，是
+**gate 的可复现性假设不成立**：这些 gate 只能在「已经存在这些派生物的机器上」运行，
+换一台干净 clone 的机器会全线假红。
+
+这条比任何单条 gate 的存废都重要 —— 它意味着 `--full` 在干净环境里跑出来的红不可信。
+
+## 八、`ghidra_readside_caps` 的 flake（agent 报告，未复现）
+
+`mt-ghidra` 报告：首次装好 fixture 后基线得 **27/3**，3 条 FAIL 全在 `namespaces`
+（`caps={}`、`n=None`）；单独复现同一调用返回正常（`caps={"returned":1,"total":117,"truncated":true}`），
+复跑得 30/0。判定为偶发。
+
+**这条未复现，我只记录不改**。可能原因有二：驱动在 `namespaces` 上有瞬时失败，或
+gate 对该动词没有重试。若要定性，需按 AGENTS.md 的纪律做测量（连跑 N 次统计红率），
+不能凭单次观测下结论。
+
+## 九、实验限度
+
+- 基线每条只跑 1 次（`mlil_truth` / `funcs_pdata_audit` / `triage_hard` / `ghidra_readside_caps` 有再次观测）。
+- 变异验证覆盖 **11/24**。其余 13 条（`funcs_pdata_audit`、`coverage_denominator`、
+  `five_way_collision`、`caps_contract`、`caps_nonpaged`、`note_run_selfcheck`、
+  `format_family_collision`、`proc_tree_selfcheck`、`yara_selfcheck`、`backend_collision`、
+  `sturb_corpus_verdict`、`apk_collision`、`sturb_verdict_selfcheck`、`sturb_score`、
+  `de4dot_selfcheck`）只有「能跑通、不误报」这一条证据，**不能断言它们一定能抓到缺陷**。
 - `mlil_truth` 与 `funcs_pdata_audit` 首次测量曾被测量器本身打断（记 RED/rc=3），
-  干净复测后均为 GREEN，本表采用复测值。第一次 `mlil_truth` 仅 9.6s
-  （正常 83.7s），说明那次根本没跑完 —— 这是测量方法的问题，不是 gate 的问题。
+  干净复测后均为 GREEN，本表采用复测值。
+- `ghidra_readside_caps` 的变异体是 rc=124（跑满 1800s 被 kill），FAIL=6 是**已完成 5 个动词**的
+  真实计数，`datatypes` 段未跑到 —— 不是全量计数。
+
 
