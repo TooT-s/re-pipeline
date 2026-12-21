@@ -165,6 +165,13 @@ def main():
     fail_n += (not t3_fires)
 
     print(f"GATE {'PASS' if fail_n == 0 else 'FAIL'}  pass={pass_n} fail={fail_n} skip=0")
+    if fail_n:
+        # The gate refuses to rewrite these (user-installed, often from a
+        # marketplace), so point at the worklist instead of leaving the
+        # reader with a red verdict and no next step.
+        print("  可执行清单：D:/python.exe ops/skill_description_report.py")
+        print("    → reports/skill-description-worklist.md"
+              "（A 触发词不可见 / B 仅超长 / C 无触发词 / D 建议改写）")
     return 0 if fail_n == 0 else 1
 
 
