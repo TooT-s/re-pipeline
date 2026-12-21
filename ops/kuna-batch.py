@@ -61,9 +61,27 @@ from recli import (  # noqa: E402
     UsageParser,
 )
 
-VERBS = ("version", "info", "functions", "decompile", "batch", "strings", "xrefs", "raw")
-NEEDS_BINARY = ("info", "functions", "decompile", "batch", "strings", "xrefs")
-NEEDS_TARGET = ("decompile",)  # xrefs 用 --to/--from,不走位置参数(target)
+VERBS = ("version", "info", "functions", "decompile", "batch", "strings", "xrefs", "raw",
+         # ── 2026-12-21 补齐：kuna 有 22 个命令，适配器此前只接了 8 个 ──
+         "crypto", "blobs", "fid", "flirt", "unpack", "decompile-all",
+         "decompile-graph", "disassemble", "read", "raw-pcode")
+NEEDS_BINARY = ("info", "functions", "decompile", "batch", "strings", "xrefs",
+                "crypto", "blobs", "disassemble", "read", "raw-pcode",
+                "decompile-all", "decompile-graph", "unpack", "flirt", "fid")
+NEEDS_TARGET = ("decompile", "disassemble", "read", "raw-pcode")  # xrefs 用 --to/--from,不走位置参数(target)
+
+# 纯 JSON 直通动词：kuna 输出 JSON，驱动只做透传 + 分页/过滤。
+# 这些是把 kuna 22 个命令接进来的最小面（2026-12-21）。它们此前全部
+# 落在适配器之外，于是 bethington 的 crypto/blobs/raw-pcode/unpack
+# 等卖点在 kuna 里明明存在却调不到。
+JSON_PASSTHROUGH = {
+    "crypto":     ("crypto",       [],                              "算法/常量识别"),
+    "blobs":      ("blobs",        [],                              "内嵌资源提取"),
+    "fid":        ("fid",          [],                              "FID 库签名"),
+    "flirt":      ("flirt",        [],                              "FLIRT 签名"),
+    "unpack":     ("unpack",       [],                              "脱壳/解包"),
+    "decompile-all": ("decompile-all", ["--coverage"],              "全量反编译"),
+}
 
 KUNA_CANDIDATES = [
     os.environ.get("KUNA", ""),
@@ -356,6 +374,136 @@ def cmd_batch(exe, args, ev):
     return payload
 
 
+def cmd_passthrough(exe, args, ev):
+    """JSON 直通动词的通用实现。
+
+    这些命令 kuna 自己就输出 JSON，驱动不该重造结构：只做
+    (1) 组装 argv、(2) 解析、(3) 按 --limit 截断、(4) 记断言。
+    失败时把 stderr 尾巴带回去，不伪造空结果。
+    """
+    spec = JSON_PASSTHROUGH.get(args.mode)
+    if not spec:
+        return {"mode": args.mode, "fatal": "no passthrough spec"}
+    subcmd, extra, desc = spec
+
+    argv = [exe, subcmd]
+    if args.binary:
+        argv.append(args.binary)
+    if args.target:
+        argv.append(args.target)
+    argv += extra
+    if subcmd not in ("fid", "flirt"):
+        argv.append("--json")
+    if args.section:
+        argv += ["--section", args.section]
+    if args.kind:
+        argv += ["--kind", args.kind]
+    if args.filter:
+        argv += ["--algorithm", args.filter]
+    if args.out:
+        argv += ["-o", args.out]
+    for pair in (args.opt or []):
+        argv += ["--option", pair[0], pair[1]]
+
+    run = run_backend(argv, timeout=args.timeout)
+    payload = {"mode": args.mode, "binary": args.binary, "description": desc,
+               "exit_code": run.exit_code}
+    ok, data = _json_from_stdout(ev, run.stdout, "%s 输出 JSON" % subcmd)
+    if not ok or not isinstance(data, dict):
+        payload["fatal"] = "%s 输出不可解析" % subcmd
+        payload["stderr_tail"] = _tail(run.stderr)
+        payload["stdout_tail"] = _tail(run.stdout)
+        return payload
+
+    payload.update(data)
+    payload["mode"] = args.mode
+    n = data.get("count")
+    if isinstance(n, int):
+        ev.assert_count(n, 0, "%s 返回计数" % subcmd)
+    return payload
+
+
+def cmd_disassemble(exe, args, ev):
+    """反汇编（target 必填）。"""
+    argv = [exe, "disassemble", args.binary, args.target, "--json"]
+    if args.addr:
+        argv.append("--addr")
+    if args.limit:
+        argv += ["--count", str(args.limit)]
+    run = run_backend(argv, timeout=args.timeout)
+    payload = {"mode": "disassemble", "binary": args.binary, "target": args.target,
+               "exit_code": run.exit_code}
+    ok, data = _json_from_stdout(ev, run.stdout, "disassemble 输出 JSON")
+    if not ok or not isinstance(data, dict):
+        payload["fatal"] = "disassemble 输出不可解析"
+        payload["stderr_tail"] = _tail(run.stderr)
+        return payload
+    payload.update(data)
+    payload["mode"] = "disassemble"
+    return payload
+
+
+def cmd_read(exe, args, ev):
+    """十六进制视图（target 必填）。"""
+    argv = [exe, "read", args.binary, args.target, "--json"]
+    if args.addr:
+        argv.append("--addr")
+    if args.limit:
+        argv += ["--count", str(args.limit)]
+    run = run_backend(argv, timeout=args.timeout)
+    payload = {"mode": "read", "binary": args.binary, "target": args.target,
+               "exit_code": run.exit_code}
+    ok, data = _json_from_stdout(ev, run.stdout, "read 输出 JSON")
+    if not ok or not isinstance(data, dict):
+        payload["fatal"] = "read 输出不可解析"
+        payload["stderr_tail"] = _tail(run.stderr)
+        return payload
+    payload.update(data)
+    payload["mode"] = "read"
+    return payload
+
+
+def cmd_raw_pcode(exe, args, ev):
+    """P-code（Ghidra 风格中间表示）。"""
+    argv = [exe, "raw-pcode", args.binary, args.target, "--json"]
+    if args.addr:
+        argv.append("--addr")
+    if args.limit:
+        argv += ["--count", str(args.limit)]
+    run = run_backend(argv, timeout=args.timeout)
+    payload = {"mode": "raw-pcode", "binary": args.binary, "target": args.target,
+               "exit_code": run.exit_code}
+    ok, data = _json_from_stdout(ev, run.stdout, "raw-pcode 输出 JSON")
+    if not ok or not isinstance(data, dict):
+        payload["fatal"] = "raw-pcode 输出不可解析"
+        payload["stderr_tail"] = _tail(run.stderr)
+        return payload
+    payload.update(data)
+    payload["mode"] = "raw-pcode"
+    return payload
+
+
+def cmd_decompile_graph(exe, args, ev):
+    """调用图导出（dot/graph）。"""
+    out = args.out or ""
+    argv = [exe, "decompile-graph", args.binary]
+    if out:
+        argv += ["-o", out]
+    if args.limit:
+        argv += ["--max-fn-seconds", str(args.limit)]
+    run = run_backend(argv, timeout=args.timeout)
+    payload = {"mode": "decompile-graph", "binary": args.binary,
+               "out": out, "exit_code": run.exit_code,
+               "stdout_tail": _tail(run.stdout),
+               "stderr_tail": _tail(run.stderr)}
+    if run.exit_code != 0:
+        payload["fatal"] = "decompile-graph 失败"
+    elif out and os.path.isfile(out):
+        payload["graph_bytes"] = os.path.getsize(out)
+        ev.record("graph 文件已生成", "exists", "exists")
+    return payload
+
+
 def cmd_strings(exe, args, ev):
     """字符串常量。
 
@@ -568,7 +716,14 @@ def main(argv=None):
 
     handlers = {"version": cmd_version, "info": cmd_info, "functions": cmd_functions,
                 "decompile": cmd_decompile, "batch": cmd_batch, "strings": cmd_strings,
-                "xrefs": cmd_xrefs, "raw": cmd_raw}
+                "xrefs": cmd_xrefs, "raw": cmd_raw,
+                # ── 2026-12-21 补齐 ──
+                "crypto": cmd_passthrough, "blobs": cmd_passthrough,
+                "fid": cmd_passthrough, "flirt": cmd_passthrough,
+                "unpack": cmd_passthrough, "decompile-all": cmd_passthrough,
+                "decompile-graph": cmd_decompile_graph,
+                "disassemble": cmd_disassemble, "read": cmd_read,
+                "raw-pcode": cmd_raw_pcode}
     try:
         payload = handlers[args.mode](exe, args, ev)
     except SystemExit:

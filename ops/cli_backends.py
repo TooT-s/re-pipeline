@@ -221,6 +221,16 @@ CLI_BACKENDS = {
     "cli-ghidra": {
         "driver": "ghidra-batch.py",
         "interpreter": None,   # pyghidra 只在 re-venv 里 -> reexec 自动换解释器
+        # ── 2026-12-21 停用 ──────────────────────────────────────────────
+        # 同一函数实测：pyghidra 冷启 140 s（换 kuna 核也只降到 138.8 s，
+        # 瓶颈在 JVM 启动而非反编译核），而 kuna CLI 0.4 s、zword 0.1 s。
+        # 职责已由 cli-kuna（18 verbs，含 crypto/blobs/raw-pcode/unpack）
+        # 和 mcp-ghidra-bethington（headless，209 端点）承接。
+        # 条目与驱动保留：tmp/gate_*.py 里有 10+ 条门禁依赖它做对照。
+        "disabled": True,
+        "disabled_reason": ("pyghidra 冷启 ~140 s/函数，被 kuna(0.4 s)+"
+                            "zword(0.1 s)+bethington headless 取代；"
+                            "`list --all` 可查，gate 仍可 call"),
         "note": "Ghidra headless via pyghidra 3.2.0; 32 verbs; "
                 "写动词都包在 startTransaction/endTransaction 里并做回读一致; "
                 "run 通过 ~/.claude.json 的 pyghidra-mcp 或 SDK",
@@ -407,10 +417,11 @@ CLI_BACKENDS = {
         "driver": "kuna-batch.py",
         "engines": ["kuna"],
         "timeout": 1800,
-        "note": ("kuna 1.1004 (Ghidra 反编译器的 Rust 分支); 8 verbs; 不要打开项目, "
-                 "SLEIGH 规格编进二进制 —— notepad.exe 单函数 0.30 s vs Ghidra 38.3 s; "
+        "note": ("kuna 1.1014 (Ghidra 反编译器的 Rust 分支); 20 verbs (2026-12-21 从 8 补齐); "
+                 "不要打开项目, SLEIGH 规格编进二进制 —— notepad.exe 单函数 0.30 s vs Ghidra 38.3 s; "
                  "help 走 stderr; 函数名不存在是 rc=1 + 合法 JSON(unknown,不是失败); "
-                 "strings 默认 --termination nul,否则 .text 机器码会混进字符串列表"),
+                 "strings 默认 --termination nul,否则 .text 机器码会混进字符串列表; "
+                 "crypto/blobs/unpack/raw-pcode/decompile-graph 是此前漏接的差异化能力"),
         "verbs": {
             # version 只问 kuna 自己,不需要目标文件
             "version":   {"needs_binary": False},
@@ -422,6 +433,17 @@ CLI_BACKENDS = {
             # xrefs 用 --to/--from,不占位置参数 target
             "xrefs":     {"needs_binary": True},
             "raw":       {"needs_binary": False},
+            # ── 2026-12-21 补齐：kuna 有 22 个命令,此前适配器只接了 8 个 ──
+            "crypto":         {"needs_binary": True},
+            "blobs":          {"needs_binary": True},
+            "unpack":         {"needs_binary": True},
+            "decompile-all":  {"needs_binary": True},
+            "decompile-graph": {"needs_binary": True},
+            "fid":            {"needs_binary": True},
+            "flirt":          {"needs_binary": True},
+            "disassemble":    {"needs_binary": True, "needs_target": True},
+            "read":           {"needs_binary": True, "needs_target": True},
+            "raw-pcode":      {"needs_binary": True, "needs_target": True},
         },
     },
     "cli-triage": {
@@ -1294,18 +1316,28 @@ if __name__ == "__main__":
 
     if arg == "list":
         # 默认给「后端 -> 动词」，`-v` 带上驱动名/超时/是否需 GUI。
+        # `disabled: True` 的后端不进可用面（2026-12-21：cli-ghidra 被
+        # bethington headless Ghidra + kuna + zword 取代 —— pyghidra 每次
+        # 冷启 140 s，同一函数 kuna 0.4 s / zword 0.1 s）。代码与 gate 依赖
+        # 仍在，所以保留条目而不是删除；要查它们用 `list --all`。
+        show_all = "--all" in argv
+        visible = {k: v for k, v in CLI_BACKENDS.items()
+                   if show_all or not v.get("disabled")}
         if "-v" in argv:
             out = {}
-            for k in CLI_BACKENDS:
-                b = CLI_BACKENDS[k]
+            for k in visible:
+                b = visible[k]
                 out[k] = {"driver": b["driver"],
                           "timeout": b.get("timeout"),
                           "note": b.get("note", ""),
                           "verbs": list(b["verbs"])}
+                if b.get("disabled"):
+                    out[k]["disabled"] = True
+                    out[k]["disabled_reason"] = b.get("disabled_reason", "")
             print(json.dumps(out, ensure_ascii=False, indent=2))
         else:
-            print(json.dumps({k: list(CLI_BACKENDS[k]["verbs"])
-                              for k in CLI_BACKENDS},
+            print(json.dumps({k: list(visible[k]["verbs"])
+                              for k in visible},
                              ensure_ascii=False, indent=2))
         sys.exit(0)
 
