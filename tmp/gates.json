@@ -1,11 +1,11 @@
 {
  "by_tier": {
-  "fast": 45,
+  "fast": 46,
   "medium": 23,
   "slow": 14,
   "unknown": 0
  },
- "count": 82,
+ "count": 83,
  "gates": {
   "aggregator_bytes": {
    "cost": 10.6,
@@ -491,6 +491,15 @@
    "desc": "变异自检：证明 gate_note_run 的四段判据真的会红。",
    "tier": "medium"
   },
+  "probe_guard": {
+   "cost": 0.7,
+   "deps": [
+    "ops/probe_guard.py",
+    "ops/test_probe_guard.py"
+   ],
+   "desc": "gate: every probe must prove itself before its numbers are used.",
+   "tier": "fast"
+  },
   "proc_tree": {
    "cost": 18.9,
    "deps": [
@@ -789,5 +798,5 @@
   "medium": "20~200s",
   "slow": ">200s"
  },
- "total_cost": 11938.9
+ "total_cost": 11939.6
 }

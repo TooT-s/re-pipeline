@@ -121,17 +121,20 @@ ghidra_hard heavy_timeout shell_apk triage_hard jeb_disasm
 # （否则一个真实缺口会把所有人的提交堵死），但 `--only` 点名可以跑，且台账里必须有记录 ——
 # 悄悄不登记，是这个缺口长期没人看见的原因。
 OPTIONAL_GATES = [
-    # 实测红：corpus/manifest.json 登记了 3 个分发包 ZIP（493 MB），磁盘与 git 里都不存在。
-    # 要么恢复文件，要么退役登记项，二者都不做，manifest 就是假的。
-    "corpus_integrity",
-    # 2026-12-19：技能目录的每条描述在 ~500 字符处被截断（实测 115 条被截、509-551 字符）。
-    # 47 个技能的「何时该加载」写在第 500 字符之后 —— 模型在目录里根本看不到。
-    # 它改的是用户已安装的技能（多数来自市场），所以只报告、不自动改写。
+    # 2026-12-21 复核后仅剩这一条仍是真红。
+    # skill_description: 296 个技能里 116 个描述超过 500 字符的目录截断点，
+    # 触发条件写在截断之后的技能在模型眼里「不知道何时该加载」。它改的是
+    # 用户已安装的技能（多数来自市场），所以只报告、不自动改写。
     "skill_description",
-    # 已知红：T3 种子文档与 P1 判据语义冲突（见 reports/t3-spec-vs-gate-conflict.md）。
-    # 修种子之前它不该阻断别人的提交，但必须可见、可按名跑。
-    "task_spec_vs_gate",
 ]
+
+# 2026-12-21 复核结果，留档以免下次又把已绿的当红的：
+#   corpus_integrity  → PASS 6/0，已转正进 ORDER
+#   task_spec_vs_gate → PASS 6/0，已转正进 ORDER
+# 复核方法：直接跑 gate 取**真实退出码**。第一次我用
+#   `gate.py 2>&1 | tail -6; echo rc=$?`
+# 取到的是 tail 的退出码（恒 0），于是把「GATE FAIL」误读成绿。取退出码时
+# 不能让管道在中间 —— 这正是本仓库 §0.4「判据必须有阳性对照」的同类错误。
 
 ORDER += [
     "cached_builduc",      # D:/python.exe；对照 20/20 一致
@@ -270,6 +273,36 @@ ORDER += ["auto_update", "auto_update_ui", "auto_update_newfeatures"]
 # 前者越过 fast 档的 20s 门限 → medium；后者 fast。**这一档是实测定的，
 # 不是按「看起来快」猜的** —— C5 会拿 cost 与 tier 对账，猜错就判红。
 ORDER += ["skill_source", "version_readers"]
+
+# 2026-12-21 补登：探针自身必须自证的通用门禁。
+#
+# 由来：packer-matrix 调研里出现过 6 次测量/解析错误，每次都产出了**看起来
+# 合理但含义错误**的数字 —— 读 `end` 而工具给 `size`（84 行全 real=0）、
+# 用 find_functions 而 Ghidra 只在 get_functions 里给 size、只数行数不验证
+# 行的含义（把误报率 50% 的工具排第一）。全都是静默失败。
+#
+# ops/probe_guard.py 把这些失败变成响的；本 gate 负责不让那个库腐烂：
+# A 自检三项历史 bug 必被抓、B 真实二进制上错字段被拒/对字段被收（阳性对照）、
+# C/D 两个变异体必须让自检从 3/3 掉到 2/3（证明判据有牙）、E 未变异必须绿。
+#
+# 实测耗时约 30s（含两次变异体重跑），故登记在 fast 档。
+ORDER += ["probe_guard"]
+
+# 2026-12-21 复核 OPTIONAL_GATES 的三条：实测两个已转绿，一个仍是真红。
+#
+# corpus_integrity  → 实跑 PASS 6/0（62 个文件 sha256 实算、138 个 .so 可追溯、
+#                     并有阴性/阳性对照）。当初登记为红是因为 3 个分发包 ZIP
+#                     只在 manifest 里、盘上没有；现在那三条已退役，缺口闭合。
+# task_spec_vs_gate → 实跑 PASS 6/0（T3 契约术语在判据头部与可见规格一致，
+#                     并带合成规格的正/负对照）。当初的种子文档冲突已和解。
+#
+# 这两条不再是"已知红"，按 §0.7 的规则必须先删再增 —— 所以从
+# OPTIONAL_GATES 移出，正式进 ORDER；否则它们既不在门控里、台账也要单独解释。
+#
+# skill_description 仍是真红（296 个技能里 116 个描述超 500 字符，触发条件被
+# 目录截断）。它改的是用户已安装的市场技能，只报告不改写，所以留在
+# OPTIONAL_GATES：可见、可按名跑，但不阻断别人提交。
+ORDER += ["corpus_integrity", "task_spec_vs_gate"]
 
 # ── 按需选择 ────────────────────────────────────────────────────────────────
 # 全量 63 条实测 **11651 秒（194 分钟）**，其中前 15 条占 89.1%，27 条 <=20s

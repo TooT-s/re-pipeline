@@ -36,6 +36,11 @@ MANUAL_COST = {
     "corpus_integrity": 1.2,   # 2026-12-19 实测 1.2s（--fast 1s；含阳性对照约 5s）
     "claim_discipline": 0.1,   # 2026-12-19 实测 100ms（纯读台账）
     "doc_references": 0.2,     # 2026-12-19 实测 200ms（读 AGENTS.md + stat 路径）
+    # 2026-12-21 实测三次 683/715/705ms（含 22 例对抗性套件 + 两次变异体重跑）。
+    # 它守护 ops/probe_guard.py：探针第一次读错字段就要红，而不是等 84 行跑完
+    # 才发现数字是错的。该套件上线当天就抓到 guard 自己的一个假阴性 ——
+    # fetch 返回 None 被记成 unknown，导致 ok=True。
+    "probe_guard": 0.7,
     "skill_description": 0.6,  # 2026-12-19 实测 600ms（解析 290 个 SKILL.md 的 frontmatter）
     "report_retraction": 0.1,  # 2026-12-19 实测 100ms（扫 40 份报告的前 1-2KB 与标题）
     "ledger_emitter": 0.3,     # 2026-12-19 实测 300ms（扫两个台账 623 条 + stat 路径）
@@ -66,6 +71,7 @@ MANUAL_COST = {
 # 静态抽不出 deps 的 gate，逐个补上它真正守护的东西。
 # 依据是自己的 docstring —— 不知道就留空，让 check 判红，不要瞎填。
 MANUAL_DEPS = {
+    "probe_guard": ["ops/probe_guard.py"],
     "apk_collision": ["ops/jeb-batch.py", "ops/jadx-batch.py"],
     "backend_collision": ["ops/cli_backends.py"],
     "cached_builduc": ["ops/uc-batch.py", "ops/uc_batch_lib.py"],
