@@ -607,7 +607,8 @@
   "skill_description": {
    "cost": 0.6,
    "deps": [
-    "AGENTS.md"
+    "AGENTS.md",
+    "ops/skill_description_report.py"
    ],
    "desc": "gate_skill_description.py — a skill's trigger must survive the catalog truncation.",
    "tier": "fast"
