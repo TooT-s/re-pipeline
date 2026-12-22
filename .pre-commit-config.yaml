@@ -65,7 +65,11 @@ repos:
   #     现在改为 `exit 0` + stdout 的
   #     `hookSpecificOutput.permissionDecision = "deny"`（两个字段都承重）。
   #   - 判据：`python scripts/pipeline_contract_test.py --only preshell`
-  #     必须 PASS 39/39（13 阳性含跳闸门开关 + 16 阴性放行 + 容错 + 非 shell
-#     工具 + 只读 AST + 协议 ASCII + mutants_all_caught 汇总 + 4 内联变异体）。
-  #     数字以实跑为准（2026-12-23 实测 25 项）：写死一个旧数字，下次改判据就又是一条谎报。
+  #     必须 PASS 39/39。分解（数字会变，以实跑为准）：13 阳性含跳闸门开关
+  #     + 15 阴性放行 + 4 内联变异体 + 6 单项（adapter / wired /
+  #     tolerates_bad_payload / ignores_edit_tools / readonly / reason_ascii_safe）
+  #     + 1 汇总（mutants_all_caught）= 39。
+  #     写死一个旧数字，下次改判据就又是一条谎报 —— 这一行本身就是那次谎报的现场：
+  #     它曾写「25 项」、曾写「16 阴性」，实跑是 39 项 / 15 阴性，
+  #     由 Spec 轴审查抓到并在此更正（2026-12-23）。
   #   - 2026-12-23 状态：**已生效**，活体实测 `Set-Content tmp/x.py` 被拒（见 AGENTS.md §6.2.1）。

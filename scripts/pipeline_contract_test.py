@@ -2080,6 +2080,38 @@ def check_inventory() -> None:
 CLAIM_RX = re.compile(r"(?<![A-Za-z0-9_.])([a-z_0-9]+)\.\*[`*\s]*(\d+)\s*/\s*(\d+)\b")
 
 
+def _doc_claim_verdict(claims, actual, degraded):
+    """纯函数：把「声明 vs 实际」的比对逻辑单独抽出来。
+
+    2026-12-23 修正（Spec 轴审查抓到的真缺陷）：原实现的阴性对照只断言
+    「正则能匹配 `s+1/t`」，与本函数所在的比对逻辑**零耦合** —— 把
+    `elif shown != actual[group]` 改成 `elif False:` 把整条判据关掉之后，
+    那个「变异体」照样 PASS。它自证的是正则，不是判据（§6.2.1.2 第 3 条）。
+    抽成纯函数后，阴性对照调用**同一个函数**，改坏比对逻辑会连带打红。
+
+    返回 (bad, unverifiable)：
+      bad           —— 确定的偏差，判 FAIL
+      unverifiable  —— 该组因缺依赖整组没跑起来，条数核对不了，判 SKIP 而非 FAIL
+                       （§6.2.1.5：不能在干净机器上误报）
+    """
+    bad: list[str] = []
+    unverifiable: list[str] = []
+    for group, shown, total, raw in claims:
+        if group not in actual or shown != actual.get(group):
+            got = actual.get(group)
+            if group in degraded:
+                # 整组 SKIP（如 semgrep 不在 PATH），本机没有可核对的条数。
+                unverifiable.append(
+                    f"{raw}：{group} 组整组 SKIP（缺依赖），实际产出 {got or 0} 条，条数不可核对")
+            elif got is None:
+                bad.append(f"{raw}：本机没有产生任何 {group}.* 判据")
+            else:
+                bad.append(f"{raw}：实际产出 {group}.* {got} 条")
+        elif shown != total:
+            bad.append(f"{raw}：分子分母自己就不等")
+    return bad, unverifiable
+
+
 def check_doc_counts() -> None:
     """文档声明的 `<组>.* N/N` 必须等于该组实际产出的判据条数。"""
     if not _FULL_RUN:
@@ -2090,9 +2122,18 @@ def check_doc_counts() -> None:
         return
 
     actual: dict[str, int] = {}
+    passed: dict[str, int] = {}
     for cid, _s, _d in _results:
         group = cid.split(".", 1)[0]
         actual[group] = actual.get(group, 0) + 1
+        if _s == "PASS":
+            passed[group] = passed.get(group, 0) + 1
+
+    # 整组 SKIP 的组：本机没装该依赖（semgrep/ocr/工具链），条数核对不了。
+    # 把它们从 FAIL 里摘出来判 SKIP，否则「干净机器上缺依赖」会被报成
+    # 「文档数字写错了」—— 两种病，不该同一个红。
+    degraded = {g for g, n in actual.items()
+                if passed.get(g, 0) == 0 and n > 0}
 
     doc = ROOT / "AGENTS.md"
     if not doc.exists():
@@ -2112,30 +2153,50 @@ def check_doc_counts() -> None:
                "AGENTS.md 里没有任何 `<组>.* N/N` 形式的计数声明（格式变了或文档被换掉）")
         return
 
-    bad = []
-    for group, shown, total, raw in claims:
-        if group not in actual:
-            bad.append(f"{raw}：本机没有产生任何 {group}.* 判据")
-        elif shown != actual[group]:
-            bad.append(f"{raw}：实际产出 {group}.* {actual[group]} 条")
-        elif shown != total:
-            bad.append(f"{raw}：分子分母自己就不等")
+    bad, unverifiable = _doc_claim_verdict(claims, actual, degraded)
 
-    if bad:
-        record("doc_counts.claims_match", "FAIL", "；".join(bad[:6]))
+    # 声明写 `N/N` 读起来是「N 条全过」。若该组实际有非 PASS 记录，
+    # 这个 N/N 就是**误导性声明** —— 计数对得上也不算数（Spec 轴审查第 2 条）。
+    misleading = []
+    for group, shown, total, raw in claims:
+        if group in degraded:
+            continue
+        ok = passed.get(group, 0)
+        if ok != shown:
+            misleading.append(f"{raw}：{group} 组实际只有 {ok} 条 PASS（声明读作「全部通过」）")
+
+    if bad or misleading:
+        # 证据不再截断到 6 条：截断会让后面的偏差静默消失，
+        # 而这正是本判据要消灭的「看不见的腐坏」。
+        record("doc_counts.claims_match", "FAIL",
+               "；".join((bad + misleading)[:12]))
+    elif unverifiable:
+        record("doc_counts.claims_match", "SKIP",
+               "以下声明因所在组缺依赖而无法核对：" + "；".join(unverifiable[:6]))
     else:
         record("doc_counts.claims_match", "PASS",
                f"{len(claims)} 处声明全部与实际产出相符（"
                + ", ".join(f"{g} {s}/{t}" for g, s, t, _ in claims) + "）")
 
-    # 阳性对照：把某组声明改错一位必须被抓到。没有这一条，上面的 PASS
-    # 可能只是「正则没匹配上」而不是「数对了」。
+    # 阴性对照：把某组声明改错一位，喂给**同一个** _doc_claim_verdict()，必须被抓到。
+    # 这是判据自己的「测谎」：若有人把 shown != actual[group] 改成 False，
+    # 下面的 bad 会变空 → 本行立刻变红，而不是继续报 PASS。
     if claims:
-        g, s, t, _ = claims[0]
-        probe_rx = CLAIM_RX.search(f"{g}.** {s + 1}/{t}")
-        caught = bool(probe_rx) and int(probe_rx.group(2)) != actual.get(g, -1)
-        record("doc_counts.mutant[off-by-one]", "PASS" if caught else "FAIL",
-               "改错一位的计划被抓到" if caught else "正则在错数字上没匹配，判据无判别力")
+        g = claims[0][0]
+        real_n = actual.get(g, 0)
+        # 两种改坏方式各测一次：数字改错、分子分母不等。
+        probes = [
+            [(g, real_n + 1, real_n + 1, f"{g}.* {real_n + 1}/{real_n + 1}")],
+            [(g, real_n, real_n + 1, f"{g}.* {real_n}/{real_n + 1}")],
+        ]
+        missed = []
+        for i, probe in enumerate(probes):
+            caught_bad, _ = _doc_claim_verdict(probe, actual, set())
+            if not caught_bad:
+                missed.append(("改错一位", "分子分母不等")[i])
+        record("doc_counts.mutant[off-by-one]", "PASS" if not missed else "FAIL",
+               "两种改坏方式都被同一个比对函数抓到"
+               if not missed else f"比对逻辑对以下变异无判别力: {', '.join(missed)}")
 
 
 CHECKS = {
