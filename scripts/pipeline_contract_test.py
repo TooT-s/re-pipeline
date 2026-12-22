@@ -426,6 +426,36 @@ def _harness_start_time() -> float | None:
     return min(times) if times else None
 
 
+PROFILE_EXISTENCE_CHECKED = True
+
+
+def judge_active_profile(declared: str, dsh_home: Path) -> tuple[str, str]:
+    """判定「声称的活跃 profile」是否与盘上事实一致。纯函数，便于变异体驱动。
+
+    为什么不能写 `declared == PROFILE`：PROFILE 就是由同一个环境变量推导出来的
+    （第 43 行），那是重言式，FAIL 分支永不可达 —— 摆设测试（§6.7-1）。
+    真正能证伪的是「声称 vs 盘上存在的事实」：声明一个不存在的 profile 名
+    也能 PASS，才是这条要拦的缺陷。
+    """
+    if not declared:
+        return ("SKIP",
+                f"DSH_PROFILE 未设置，按默认值推断——无法证明它就是本机真实"
+                f"活跃 profile，本判定只对默认值作数")
+    profile_dir = dsh_home / "profiles" / declared
+    if PROFILE_EXISTENCE_CHECKED:
+        if not profile_dir.is_dir():
+            return ("FAIL",
+                    f"DSH_PROFILE={declared!r} 声称活跃，但 {profile_dir} 不存在"
+                    f"——环境声称与盘上事实矛盾")
+        if not (profile_dir / "package.json").is_file():
+            return ("FAIL",
+                    f"DSH_PROFILE={declared!r} 指向 {profile_dir}，但它没有"
+                    f"package.json——不是可用的 profile 目录")
+    return ("PASS",
+            f"{declared}（来自 DSH_PROFILE，由 harness 进程注入；"
+            f"目录与 package.json 均在盘上）")
+
+
 # ── DSH 本体与技能加载 ────────────────────────────────────────────────
 def check_dsh() -> None:
     patch = DSH_HOME / "profiles" / PROFILE / "cordis.patch.yml"
@@ -433,6 +463,43 @@ def check_dsh() -> None:
         record("dsh.profile.config", "PASS", f"{patch}")
     else:
         record("dsh.profile.config", "FAIL", f"缺 {patch}")
+
+    # 活跃 profile 的**来源**必须可查（2026-12-23 发现）。
+    #
+    # 事故：任务书写「全程 web profile」，而本会话真实跑的是 desktop——
+    # DSH_PROFILE 由 harness 进程在启动时注入，注册表里没有这个变量
+    # （`[Environment]::GetEnvironmentVariable('DSH_PROFILE','User')` 为空）。
+    # 「用哪个 profile」是**运行时事实**，不是可配置项：光看任务书、或光看某个
+    # profile 目录里有没有插件，都会得出错误结论（superpowers 装在 desktop 的
+    # node_modules 下，而 web profile 的 package.json 依赖是空的）。
+    #
+    # 判据设计：**不能**写成 `declared == PROFILE`——PROFILE 就是由同一个环境
+    # 变量推导出来的（第 43 行），那是重言式，FAIL 分支永不可达，属摆设测试
+    # （§6.7-1）。真正能证伪的是「声称的 profile 与**盘上存在的事实**是否一致」：
+    # 该 profile 目录必须真实存在，且其 cordis.patch.yml 必须与 dsh.profile.config
+    # 判的是同一份文件。声明一个不存在的 profile 名也能 PASS，才是这条要拦的缺陷。
+    verdict, detail = judge_active_profile(os.environ.get("DSH_PROFILE", ""), DSH_HOME)
+    record("dsh.active_profile", verdict, detail)
+
+    # 内联变异体（只读，不碰磁盘）：把「目录是否存在」这一判据关掉。
+    #
+    # 判据方向（2026-12-23 实测，第一版写反了）：
+    #   **变异体「被抓」＝ 关掉检查后判决变了**（FAIL → PASS）。
+    #   判决没变（关掉还是 FAIL）才叫「变异体存活」，说明拦人的不是这条检查。
+    # 原实现写成 `"FAIL" if mv == "PASS"`，把「检查确实在拦」判成了「变异未生效」——
+    # 这正是 §6.2.1.2 第 3 条那一类错误：一个属性坏了、另一个属性还绿。
+    saved = globals().get("PROFILE_EXISTENCE_CHECKED", True)
+    globals()["PROFILE_EXISTENCE_CHECKED"] = False
+    try:
+        off_verdict, _ = judge_active_profile("no-such-profile-zzz", DSH_HOME)
+    finally:
+        globals()["PROFILE_EXISTENCE_CHECKED"] = saved
+    on_verdict, _ = judge_active_profile("no-such-profile-zzz", DSH_HOME)
+    record("dsh.mutant[profile-existence-off]",
+           "PASS" if off_verdict != on_verdict else "FAIL",
+           f"关掉存在性检查 {on_verdict} -> {off_verdict}，判决变化说明该检查真的在拦"
+           if off_verdict != on_verdict else
+           f"关掉存在性检查后仍判 {on_verdict}，拦人的不是这条检查（变异体存活）")
     # 技能根：项目级 .dsh/skills 必须存在且能被列举
     skills = ROOT / ".dsh" / "skills"
     dirs = [d for d in skills.iterdir() if (d / "SKILL.md").is_file()] if skills.is_dir() else []

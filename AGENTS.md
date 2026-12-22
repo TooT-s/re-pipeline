@@ -503,6 +503,40 @@ preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复�
 - 教训（比两条违规本身更重要）：**闸门的不覆盖清单必须和闸门本身一起被读**。
   只读「已生效」三个字，就会把边界外的行为当成边界内的。
 
+#### 6.2.1.13 活跃 profile 是运行时事实，不是任务书里的假设（2026-12-23 实测）
+
+任务书写「全程 **web** profile」，`dsh plugin --profile web add ...`。实测本会话
+真实跑的是 **desktop**：
+
+| 证据 | 值 |
+|---|---|
+| `$env:DSH_PROFILE`（harness 进程注入） | `desktop` |
+| `[Environment]::GetEnvironmentVariable('DSH_PROFILE','User')` | 空 |
+| `[Environment]::GetEnvironmentVariable('DSH_PROFILE','Machine')` | 空 |
+| `profiles/web/package.json` 的 `dependencies` | **空** |
+| `profiles/desktop/package.json` 的 `dependencies` | 40+ 项，含 `dsh-skill-superpowers = ^1.3.0` |
+| `profiles/web/cordis.patch.yml` 里 `superpowers` 命中数 | 0 |
+| `profiles/desktop/node_modules/dsh-skill-superpowers` | 存在，v1.3.0 |
+
+- 结论：`DSH_PROFILE` 由 harness **启动时注入**，注册表里没有这个变量。
+  「用哪个 profile」是**运行时事实**，不是可配置项——照任务书去装到 web，
+  装的是一个当前会话根本不会加载的 profile。
+- 影响范围：`superpowers`（层 0 底座）、`oh-my-dsh`（hooks 机制）都装在 desktop。
+  台账 `plugin-superpowers` 行已如实写成 `--profile desktop`。
+- 判据：`dsh.active_profile`（`judge_active_profile()`，纯函数便于变异驱动）。
+  **不能写成 `declared == PROFILE`**——`PROFILE` 就是由同一个环境变量推导出来的
+  （`pipeline_contract_test.py:43`），那是重言式，FAIL 分支永不可达，属摆设测试
+  （§6.7-1）。真正能证伪的是「声称 vs **盘上存在的事实**」：声明一个不存在的
+  profile 名也能 PASS，才是这条要拦的缺陷。
+- 三态实测（三臂）：`desktop` 真实存在 → **PASS**；`DSH_PROFILE=no-such-profile-zzz`
+  → **FAIL**（目录与 `package.json` 均不在盘上）；不设 → **SKIP**（不是 PASS）。
+- 内联变异体 `dsh.mutant[profile-existence-off]` 守着它。**判据方向在这里踩过一次**：
+  第一版写成 `"FAIL" if off_verdict == "PASS" else "PASS"`，把「关掉检查后
+  FAIL→PASS 说明检查真的在拦」判成了「变异未生效」。正确口径是
+  **变异体被抓 ＝ 关掉检查后判决变了**；判决没变才叫存活（§6.2.1.2 第 3 条同一形态）。
+- 一般规则：**任何「当前环境是什么」的事实（profile、DSH_HOME、工具路径），
+  都必须由判据从盘上/进程事实核实，不能从任务书或配置文件的意图推断。**
+
 ### 6.2.2 五条核心原则（本宪法其余条款都由它派生）
 
 1. **软约束绝不替代硬闸**；闸门只拦截、不放行。
