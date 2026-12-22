@@ -207,7 +207,7 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | 层 | 触发 | Python（本工作区主语言） | JS/TS（`plugins/`） |
 |---|---|---|---|
 | 1 编辑时 | 每次 Edit/Write/apply_patch 后由 hook 触发 | `python -m py_compile <f>` | `node --check <f>` |
-| 1 写入口 | 每次 `pwsh`/`bash` 调用前由 hook 触发 | `hook_pre_shell.py` 拦 shell 重定向/`Set-Content`/`Out-File`/`tee`/`.NET WriteAll*` 写代码文件（exit 2） | 同 |
+| 1 写入口 | 每次 `pwsh`/`bash` 调用前由 hook 触发 | `hook_pre_shell.py` 拦 shell 重定向/`Set-Content`/`Out-File`/`tee`/`.NET WriteAll*` 写代码文件（`exit 0` + stdout deny JSON，**不是 exit 2**，见 6.2.1.1） | 同 |
 | 1 批量（可选，慢） | 提交前手工 | `D:/python.exe -m compileall -q <dir>` | `node --check` 逐个 |
 | 2 提交前 | `git commit` | pre-commit：尾随空白/文件末尾换行/**私钥标记**/**合并冲突标记**/语法（`py_compile`） | 同 + `node --check`（`.js/.mjs/.cjs`） |
 | 2 规则 | `git commit` | `semgrep --config .semgrep.yml --error` | 同 |
@@ -225,18 +225,192 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 
 | 行 | 状态 | 证据 / 原因 |
 |---|---|---|
-| 1 编辑时（PostToolUse → `hook_post_edit.py`） | **已生效** | 坏 `.py` 经 `write` 写入被当场拦下并回喂 `SyntaxError`；契约测试 `hooks.*` 7/7 |
-| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已接线，待在活会话生效** | 判据层已验证：契约测试 `preshell.*` 13/13（5 类阳性 exit 2 + 4 类阴性 exit 0 + 坏负载放行 + 非 shell 工具不管）。**但 2026-12-23 01:02 活体实测 `Set-Content tmp/x.py` 仍然落盘成功**，原因是 `hooks.json` mtime 00:57:25 晚于 harness 启动 00:32:19 —— 桥接插件只在进程启动时读一次配置。**必须重启 harness 后重测才可改为「已生效」**；在那之前本条按未生效对待，`§6.7 第 4 条` 仍只能靠自觉 |
+| 1 编辑时（PostToolUse → `hook_post_edit.py`） | **已生效** | 三态出口实测：通过→零输出、失败→`decision:deny` 且回喂 `SyntaxError`、未验证→`additionalContext` 真到达（协议层实测 `ctx_len=153`）。判据 `hooks.*` **9/9**（含 `unverified_feedback_shape` 与变异体 `ctx->bare-reason`）。后缀覆盖：`CODE_EXTS` **43 个全部落在 {真检查, 未验证}**，`.ps1/.psm1` 已由 `[Parser]::ParseFile` 真检查（双侧对照），**10 个内联变异体**全被抓（实跑可见：`scripts/pipeline_contract_test.py` 输出里的 `*.mutant[*]` 行；另有 `tmp/_mut_decl.py` 的 7 个 case 属孤儿文件、无执行路径引用，不计入） |
+| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **25/25**（8 类阳性 deny + 6 类阴性放行 + 坏负载放行 + 非 shell 工具不管 + AST 只读 + 协议通道纯 ASCII + **4 个内联变异体全被抓**）。活体实测：`Set-Content tmp/live_block_test.py -Value ...` 被拒并回喂中文理由。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4** |
 | 1 批量 `compileall` | **未生效** | 全仓无自动化路径调用它；只在手术式手工跑 |
-| 2 提交前（pre-commit） | **已生效** | 未格式化文件被拦截，exit=1 |
-| 2 规则轴（semgrep） | **未生效** | 未安装（清单内允许，但当前未装）；`.semgrep.yml` 亦不存在 |
+| 2 提交前（pre-commit） | **已生效** | 未格式化文件被拦截，exit=1。判据已硬化为**只依赖退出码**（不再解析 `Failed` 文案，见 R-005/§6.7-6）：`pre-commit run pipeline-local-checks --files <脏>` 必须 exit=1、同一 hook 跑净文件必须 exit=0（阴性对照，挡住 hook id 拼错时的恒定 exit=1）、直接调 `precommit_checks.py` 双向断言、并读 `.pre-commit-config.yaml` 确认 hook 已声明。契约测试 `precommit.*` **10/10** |
+| 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed**。契约测试 `semgrep.*` **8/8**（含阳性植入、阴性对照、wrapper 三态、hook 仍被声明）。规则 5 条（禁 `ensure_ascii=False`、禁 `--no-verify`、禁外部输出解析、禁摆设测试、禁 hook 写文件），`paths.include` 限定 `scripts/**` + `.dsh/**`——存量 `ops/`/`tmp/` 的 374 条命中走 `/audit`，不在提交闸门上强求（在存量上误报一次，人就学会忽略闸门，§6.2.1.5） |
 | 3 PR（CI） | **未生效** | 无 `.github/`、无 remote、无 `tests/`。整行只作目标，不是现状 |
-| 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用；Standards 轴 `ocr` CLI 在但**无模型端点**，每次必 exit 1；行为轴 `100x` 未装 → UNREVIEWED |
-| 4 证明（bend） | **未生效** | 按需暂缓，见 6.3 |
-| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用；`ocr scan` 同缺端点；`mutmut` / `stryker` 未装 |
+| 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用；Standards 轴 `ocr` CLI 1.15.0 在但**无模型端点**（`OCR_LLM_URL/TOKEN/MODEL`、`ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL`、`~/.opencodereview/config.json` 三处实测全空），每次必 exit 1；行为轴 `100x` **已装 0.1.10**（14 技能已链到 `~/.agents/skills`），但 `judge` 未选型号 → 仍标 UNREVIEWED，需 `100x-setup` |
+| 4 证明（bend） | **未生效** | 按需暂缓，见 6.3；`bend-lang.com/install.sh` 实测为 SSL 握手失败（不是超时），本机装不上 |
+| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用（`seal` 可重新验证）；`ocr scan` 同缺端点；mutation 工具仍缺：清单指定 `cargo-mutants`(Rust)/`go-mutesting`(Go)/`stryker`(TS)，本工作区自有代码是 Python，三件套均不适用；Python 等价物 `mutmut` 未装 |
 
 - 这张表是唯一权威的「哪层真的在拦」记录。**不得**因为某行写在 6.2 表格里就默认它
   已生效；新增或降级任一行必须同步改这里并附可复现命令。
+
+#### 6.2.1.1 `exit 2` 陷阱（2026-12-23 实测，别再踩）
+
+**Claude Code 的 hook 约定是「exit 2 + stderr = 阻断」。在本宿主上这条不成立。**
+
+实测方法：往 `hook_pre_shell.py` 植入「读文件里的整数并原样 `return`」，逐步取值，
+再从会话日志 `hook/result` 事件读回实际记录：
+
+| 脚本真实 `return` | 日志 `exitCode` | `decision` | 实际效果 |
+|---|---|---|---|
+| 0 | 0 | `pass` | 放行 |
+| **2** | **1** | **`pass`** | **该拦却放行** |
+| **3** | **1** | **`pass`** | 同上 |
+
+- `stderrSummary` 里连植入的 `PROBE_EXIT=2` 都完整保留 → 脚本跑对了，**被改写的是退出码**。
+- 协议层本身没问题：`parseHookOutput(2, "", "", "PreToolUse")` → `decision="deny"`。
+  改写发生在 `ctx.shell`（DSH 的 shell 服务把非零退出统一压成 1），
+  而 `exit 1` 在 hook 协议里是「非阻断错误」→ 放行。
+- **正确写法**：`exit 0` + stdout 上的结构化 JSON，两个字段都承重：
+
+```json
+{"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": "<给人看的理由>"}}
+```
+
+  `hookEventName` 拼错一个字母 → 整块 `hookSpecificOutput` 被丢弃（`applyStructured`）；
+  `permissionDecision` 只认 `allow`/`deny`/`ask`（顶层 `decision` 只认 `approve`/`block`）。
+  两者都有内联变异体守着（`preshell.mutant[*]`），改错会变红。
+- 写 hook 的人如果是照 Claude Code 文档写的，**必须按上表改**，否则闸门静默失效。
+
+#### 6.2.1.2 判据自身的三个已知坑
+
+1. **`stderr + stdout` 合并会毁掉 deny 判定**：hook 的认识是「stdout 写 JSON、stderr 写理由」。
+   契约测试早期用 `run()`（把两者拼起来）取输出，导致正确 deny 全被判成放行，
+   8 条阳性对照全报假 FAIL。现在用 `run_hook()` 分开返回。
+2. **`rc != 0` ≠ 拦住了**：`pre-commit run` 里任何基础设施失败（断网 fetch、语言环境装不上、
+   `(no files to check)Skipped`）都是非零。判据必须点名「我们那条 hook 自己 Failed」，
+   并直接调检查器本体断言退出码。
+3. **判据本身也会「静默失效」**：新增的 `ensure_ascii=False` 变异体在旧判据
+   （只看 `_is_deny()`）下**存活**——deny 判定仍成立，只有编码退化。因此「被抓」的
+   条件必须是**完整契约** `_is_sound_deny()` = `_is_deny()` **且** stdout 纯 ASCII。
+   同一条道理适用于任何「一个属性坏了、另一个属性还绿」的判据。
+
+#### 6.2.1.3 端点/前置条件必须读输入侧，不读输出（2026-12-23 实测）
+
+判「某个工具是不是还没配置好」（该判 SKIP）时，**不许解析它的错误文案**：
+
+| 做法 | 后果 |
+|---|---|
+| `"api" in out` / `"key" in out` | 把 `api rate limit exceeded` / `api upstream 500` 等**真故障**判成 SKIP → 该轴静默失效 |
+| 新增 `_ocr_not_configured(out)` 只认「未配置」措辞 | 仍是按文案匹配，换版本/换语言即失效，且违反 §6.7 第 6 条 |
+| **读输入侧**（当前实现） | `_ocr_endpoint()` 查 `OCR_LLM_*` 环境变量 → `$OCR_HOME/config.json` → `ANTHROPIC_*`，要求 **URL+TOKEN+MODEL 三项同源齐备**；不碰 ocr 的任何输出 |
+
+- 方向判据（双向都要成立，2026-12-23 实测 9/9）：
+  半配置（只给 `llm.url`）→ 必须判 **SKIP**；三项齐备但端点连不上 → 必须判 **FAIL**。
+  后者尤其重要：把真故障压成 SKIP，等于让该轴闭嘴。
+- `ocr` 端点齐备的判定依据来自它自己的报错原文（作为规格记录，不是运行时解析）：
+  `one of OCR_LLM_URL/OCR_LLM_TOKEN/OCR_LLM_MODEL, ~/.opencodereview/config.json, or ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN/ANTHROPIC_MODEL must be set`。
+  配置文件格式实测为 `{"llm": {"url", "auth_token", "model"}}`，路径 `$OCR_HOME/config.json`，
+  `OCR_HOME` 缺省 `~/.opencodereview`。
+
+#### 6.2.1.4 协议通道必须纯 ASCII（2026-12-23 实测，影响所有 hook）
+
+`sys.stdout.write(json.dumps(..., ensure_ascii=True))` —— **必须是 `True`**。
+
+- 用 `ensure_ascii=False` 时中文按 UTF-8 字节写入 stdout，而宿主按系统代码页
+  （本机 GBK/936）解码 → 用户读到的拒绝理由是**乱码**，闸门「拦住了却说不出为什么」。
+- 判据：deny 时 stdout 的**每一个字节**都 `< 0x80`，且 `json.loads()` 后中文仍正确。
+  已有 `preshell.reason_ascii_safe` 与内联变异体 `preshell.mutant[ensure_ascii=False]` 守着。
+- 适用于任何往协议通道写中文的 hook（`hook_pre_shell.py` / `hook_post_edit.py` 等）。
+
+#### 6.2.1.5 判据不许在干净代码上误报（2026-12-23 实测）
+
+闸门的可信度是一次性的：**在干净代码上误报一次，人就学会忽略它**。三条实测教训：
+
+1. **不能用裸 `pattern-regex` 匹配 Python 源码**。`.semgrep.yml` 最初用正则禁
+   `ensure_ascii=False` / `--no-verify`，结果命中的是**解释这条规则的注释**和
+   「禁止 --no-verify」这句提示串——闸门在干净代码上报红。改用 AST 模式
+   （`pattern: json.dumps(..., ensure_ascii=False, ...)`）后假阳性归零。
+   正则只留给没有注释语义的配置文件（`.pre-commit-config.yaml` / `.github/**`）。
+2. **「恒定非零」比不检查更危险**。本机 `bash` 是损坏的 WSL 启动器，
+   对好文件和坏文件**都返回 1**。若拿它当 `.sh` 判据，每个正常脚本都被判错，
+   而真正的语法错也「同样通过」——判据完全没有判别力。判据必须有阴性对照
+   （好文件必须 0），这也是 `precommit.hook_allows_clean` 存在的理由。
+3. **规则要拦「有问题的形态」，不是「可疑的关键字」**。semgrep 规则
+   `pipeline-no-external-output-parsing` 最初禁所有 `re.search/match/findall/sub`，
+   会误伤解析本仓库 `pipeline-inventory.tsv` 与 `SKILL.md` frontmatter 的代码
+   ——那是**我们自己拥有的配置**，不是外部工具输出。现在加了 metavariable 约束：
+   只拦 `re.*($PAT, $OUT)` 且 `$OUT` ∈ {`out`,`stdout`,`stderr`,`output`,`text`,`detail`}。
+
+#### 6.2.1.6 台账本身就是证据，必须可执行（2026-12-23 实测）
+
+`.dsh/pipeline-inventory.tsv` 曾有 **12 行**写 `--only node` / `--only python` /
+`--only git` / `--only skills`，而 `CHECKS` 里从未有过这些组：
+
+- 按台账跑 → `未知检查组: node`，退出码 2。台账在声称一个**不存在的契约**，
+  即「以为有保护，其实没有」。
+- 根因不是笔误，是**没人检查台账**。`slash-commands` 行甚至写
+  `--only dsh`，而 dsh 组根本不看命令。
+- 修法：新增 `--only inventory` 组（`check_inventory()`），解析台账每一行的
+  `--only X` 并与 `CHECKS` 求差集；悬空引用即 FAIL。同时补了 `skills` 与
+  `commands` 两个真组，让那 12 行引用真的存在。
+- 一般规则：**任何「声称受某测试保护」的文本（台账、README、注释）都要有一条
+  判据去执行它**。否则它只是愿望。
+
+#### 6.2.1.7 三态优先级：失败 > 未验证 > 通过（2026-12-23 实测）
+
+`lang_check.py` 对「有代码扩展名但本仓库没有只读检查器」的后缀
+（`.rs/.ts/.go/.c/.java/.cs/.sh/.ps1/.bend` 等，见脚本内 `UNVERIFIED`）
+必须返回 **3**（未验证），不能返回 0：
+
+- 返回 0 ⇒ 适配器不回喂任何内容 ⇒ 「未生效」被吞掉 ⇒ 把「只查了一半」当成
+  「全查过了」。混合场景（1 个 `.py` 通过 + 1 个 `.rs` 未验证）返回 0 就是这样。
+- 优先级已用实测锁死：失败(1) > 未验证(3) > 通过(0)。四个判据守着
+  （`lang_check.unverified_is_3` / `mixed_good_plus_unverified_is_3` /
+  `failure_beats_unverified` / `clean_is_0`），两个变异体各打一个旧缺陷。
+- 注意 `mixed->0` 这个变异体**只在混合场景被抓**；只测单一后缀会让它存活。
+  判据要挑能暴露缺陷的那个场景，不是最容易写的那个。
+
+#### 6.2.1.8 检查器不得带副作用（2026-12-23 实测）
+
+`ledger.py check` 原来无条件 `write_rows()`，后果两条：
+
+1. 契约测试一跑就修改了 `verify/ledger.tsv` 这个被 git 跟踪的文件，
+   `check` 之后工作树就脏了；
+2. `status` 列被覆盖成「本次计算值」，上次验证结论不留痕。
+
+判据不依赖 `status` 列（每轮由 `code_hash` 重算），所以不写不影响判定力。
+现在默认只读，要落盘须显式 `ledger.py check --write`。
+**通用规则：闸门可以读、可以算、可以报，不许改被 git 跟踪的状态。**
+
+#### 6.2.1.9 验收脚本自身的三种假通过（2026-12-23 实测，自查清单）
+
+阶段 11 的验收脚本**第一版跑出 15/15 全 PASS**，其中 5 条其实是 SKIP。
+这是本次改造里最值得记录的一次事故：**验收器本身在说谎**。
+
+| # | 形态 | 为什么假 | 现在的强制 |
+|---|---|---|---|
+| 1 | `add(n, name, "SKIP", evidence)` —— 三态字符串被塞进 `ok` 位置 | `"SKIP"` 是真值，`PASS if ok else FAIL` 判成 PASS | `add()` 首行 `assert state in (PASS, FAIL, SKIP)`；三态是**显式字符串**，不是布尔 |
+| 2a | 子进程 `capture_output=True` 未指定编码，`UnicodeDecodeError: 'gbk' codec can't decode byte 0x84` | 输出去读成空串，`rc==0` 仍成立 → 判 PASS，证据栏还写「no 合计 line」——**判据没读到它声称读的东西** | 所有 `subprocess.run` 带 `encoding="utf-8", errors="replace"`；读不到证据（如缺「合计」行）直接判 **FAIL**，不是 PASS |
+| 2b | `denied = "deny" in stdout` | 理由文字里也含「deny」，恒真 | `is_deny()` 解析 JSON，只认 `hookSpecificOutput.permissionDecision == "deny"` |
+
+- 这三条与 §6.2.1.2 第 3 条同源：**判据会在「一个属性坏了、另一个属性还绿」时静默失效**。
+  验收器比被验收对象更值得怀疑，因为没人会去质疑它。
+- 自查方法：把每条 SKIP 的理由逐句读一遍，问「如果这条其实没生效，脚本会报什么？」
+  如果答「还是 PASS」，那条判据就是假的。
+- 现在的实现（`tmp/stage11_verify.py`）实测 **17 项：PASS 12 / FAIL 0 / SKIP 5**，
+  5 条 SKIP 全部带前置条件说明，且 `sys.exit(1)` 只由 FAIL 触发——SKIP 不算通过。
+
+#### 6.2.1.10 「未验证」必须走 `additionalContext`，不能只写 `reason`（2026-12-23 实测）
+
+`parseHookOutput` / `mergeHookOutputs`（`dsh-hook-protocol@0.3.0-rc.4/lib/index.js`）
+的**真实**行为，实测四种形状：
+
+| hook stdout | merge 后 decision | reason | additionalContext |
+|---|---|---|---|
+| `{"reason":"R"}` | `none` | **`null`（丢弃）** | `[]` |
+| `{"decision":"block","reason":"R"}` | `deny` | `R` | `[]` |
+| `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"C"}}` | `none` | `null` | **`["C"]`** |
+| `{"hookSpecificOutput":{"hookEventName":"PostToolUse","permissionDecision":"deny","permissionDecisionReason":"R"}}` | `deny` | `R` | `[]` |
+
+- 根因在 `index.js:278`：`reason` 只在 `rank(decision) ∈ {2,3}` 时被收集。
+  裸 `{"reason":...}` 的 rank 是 0 → 理由整条蒸发。`hook_post_edit.py` 的
+  rc==3 分支原来就是这个形状，等于**「未生效」这三个字从没到达过模型**。
+- 分工固定：
+  - **要拦截** → `decision: "block"`（或 `hookSpecificOutput.permissionDecision: "deny"`）；
+  - **只提醒/报未验证** → `hookSpecificOutput.additionalContext`。未验证不该拦截
+    （文件本身没语法错），所以只能走这条。
+- 判据：`hooks.unverified_feedback_shape` 用真实协议层断言
+  `hookEventName == "PostToolUse"` 且 `additionalContext` 非空；
+  变异体 `hooks.mutant[ctx->bare-reason]` 把它退化回裸 `reason` 必须被抓。
+- 这与 §6.2.1.1 是同一类错误的两半：**exit 2 静默放行**是「该拦没拦」，
+  **裸 reason 蒸发**是「说了没人听见」。两者都不报错，都只能靠实测发现。
 
 ### 6.2.2 五条核心原则（本宪法其余条款都由它派生）
 
@@ -293,7 +467,7 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 3. 跳闸门：`--no-verify`、删检查、放宽阈值、`|| true`、把错误压成 warning。
 4. 用 Bash 重定向（`>` / `>>` / `cat >` / `tee`）写代码文件来绕过 Edit/Write。
    代码文件只能经 Edit/Write/apply_patch 落盘，否则文件改动的版本护栏失效。
-   **强制点**：`PreToolUse` → `scripts/hook_pre_shell.py`（exit 2 拦截）。
+   **强制点**：`PreToolUse` → `scripts/hook_pre_shell.py`（`exit 0` + stdout `permissionDecision: deny`，**不是 exit 2**——见 6.2.1.1）。
    覆盖 `>` / `>>` / `Set-Content` / `Add-Content` / `Out-File` / `tee` /
    `Export-Csv` / `.NET [IO.File]::WriteAll*` 命中**代码扩展名**
    （`.py .js .ts .go .rs .c/.h .java .cs .sh .ps1 .bend` 等，见脚本内 `CODE_EXTS`）。

@@ -107,6 +107,7 @@ funcs_pdata_audit limit_effective mlil_truth xrefs_limit timeout_evidence
 sweep_json capa_rules_shape capa_selfcheck yara_rules
 de4dot_argv taplmatch bn_readside_limit ghidra_readside_caps jadx_caps
 decode envelope_semantics envelope_mutations dex_legal
+auto_update_probe_isolation
 coverage_denominator proc_tree note_run re_discover sturb_score sturb_verdict
 sturb_corpus_verdict sturb_golden sturb_equiv sturb_full
 ghidra_hard heavy_timeout shell_apk triage_hard jeb_disasm
@@ -121,10 +122,12 @@ ghidra_hard heavy_timeout shell_apk triage_hard jeb_disasm
 # （否则一个真实缺口会把所有人的提交堵死），但 `--only` 点名可以跑，且台账里必须有记录 ——
 # 悄悄不登记，是这个缺口长期没人看见的原因。
 OPTIONAL_GATES = [
-    # 2026-12-21 复核后仅剩这一条仍是真红。
-    # skill_description: 296 个技能里 116 个描述超过 500 字符的目录截断点，
-    # 触发条件写在截断之后的技能在模型眼里「不知道何时该加载」。它改的是
-    # 用户已安装的技能（多数来自市场），所以只报告、不自动改写。
+    # 2026-12-21 复核后仅剩这一条。它在**本机当前状态下已转绿**（290 个技能，0 条超
+    # 500 字符，0 条触发条件落在截断之后）。之所以仍留在这里而不是进 ORDER：它判的是
+    # ~/.agents/skills 与 ~/.dsh/skills 下的用户安装技能（多数来自市场），不在本仓库里，
+    # 任何人装一个新技能都可能把它变红，让别人的提交替市场的描述缺陷买单。
+    # 绿了也要留档，因为它守的是一个会静默复发的缺陷：描述超长只会让触发句看不见，
+    # 不会有任何报错。
     "skill_description",
 ]
 
@@ -299,9 +302,15 @@ ORDER += ["probe_guard"]
 # 这两条不再是"已知红"，按 §0.7 的规则必须先删再增 —— 所以从
 # OPTIONAL_GATES 移出，正式进 ORDER；否则它们既不在门控里、台账也要单独解释。
 #
-# skill_description 仍是真红（296 个技能里 116 个描述超 500 字符，触发条件被
-# 目录截断）。它改的是用户已安装的市场技能，只报告不改写，所以留在
-# OPTIONAL_GATES：可见、可按名跑，但不阻断别人提交。
+# skill_description 在 2026-12-21 曾转绿（当时 290 个技能，0 超长，0 隐藏触发；
+# 273 条描述被就地改写成触发句在前，正文逐字节保持不变，原件在 .tmp/skill-backup/）。
+# **2026-12-23 复核已转红**：装 100x-engineer-skill 后技能数 290 → 310，
+# 新增的 3 条描述超 500 字符（unslop-text 839 / 100x 700 / 100x-grind 550），
+# 实跑 `D:/python.exe tmp/gate_skill_description.py` → FAIL T1+T2。
+# 这 3 条都是 `~/.agents/skills/` 下指向 `node_modules\100x-engineer-skill\` 的软链，
+# 改本地软链无效（npm update 会覆盖），只能改上游或在这里标明豁免。
+# 它仍留在 OPTIONAL_GATES，理由是**判据对象不在本仓库**（它读用户安装的市场技能），
+# 不是因为它绿——现在它是红的，谁要跑全量必须先看到这行。
 ORDER += ["corpus_integrity", "task_spec_vs_gate"]
 
 # ── 按需选择 ────────────────────────────────────────────────────────────────

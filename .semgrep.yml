@@ -1,0 +1,134 @@
+# 层 2 规则轴 —— Semgrep 规则（AGENTS.md §6.2 表格「2 规则」行）
+#
+# 与 rules-ledger（verify/ledger.tsv）联动：台账里每采纳一条审查评论就固化为
+# 一条规则，落在这里。规则 ID 用注释标注，和 ledger 的 rule_id 对应。
+#
+# 现状：**已生效**（2026-12-23 实测）。semgrep 1.190.0 装在 Python 3.10
+# （与 D:/python.exe 的 3.13 互不相通），经 `.pre-commit-config.yaml` 的
+# `pipeline-semgrep` hook → `scripts/gate_semgrep.py` 接入层 2。
+# 判定只依赖退出码：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed**。
+# 手工跑（注意 PYTHONUTF8=1，否则 Python 3.10 + GBK locale 读本文件会 UnicodeDecodeError）：
+#   PYTHONUTF8=1 semgrep --config .semgrep.yml --error
+#
+# 规则构成（5 条 = 2 正则 + 3 AST）：语言只有 `generic` 或规则块里只有
+# `pattern-regex` 的用正则（`pipeline-no-gate-bypass-in-config` /
+# `pipeline-no-suppression-comment`，目标是无注释语义的配置文件）；
+# 其余 3 条用 AST（`pattern` / `pattern-either`）。**不要**把「禁摆设测试」之类的
+# 说法记在这里——本文件没有那条规则（§6.7-1 目前无自动化拦截，如实记录在 AGENTS.md）。
+#
+# 规则写法纪律（2026-12-23 实测踩过）：
+#   能用 AST 模式就用 AST（`pattern: json.dumps(...)`），**不要**用裸
+#   `pattern-regex` 去匹 Python 源码 —— 正则会在注释和字符串里命中，
+#   于是「解释这条规则的注释」把自己判红。闸门在干净代码上误报一次，
+#   人们就学会忽略它。只有配置类文件（YAML/JSON，没有注释语义）才用正则。
+rules:
+  # ── 闸门绕过与抑制注释：只查配置文件 ─────────────────────────────
+  # 这类写法只会出现在 CI / hook 配置里；Python 源码里出现是**文档**
+  # （例如 precommit_checks.py 的提示串），不该判红。
+  - id: pipeline-no-gate-bypass-in-config
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      AGENTS.md §6.7 第 3 条禁止跳闸门：--no-verify、|| true、把失败压成 warning。
+      若确属误报，请改判据，不要在配置里压制。
+    paths:
+      include:
+        - ".pre-commit-config.yaml"
+        - ".github/**"
+        - "package.json"
+    patterns:
+      - pattern-regex: '(?i)(--no-verify|\|\|\s*true\b)'
+
+  # 存量与新代码必须分开判定（2026-12-23 实测）：全仓 374 条命中全部落在
+  # ops/ 与 tmp/（2026-12 之前的逆向脚本，不是流水线代码）。若把本规则放全仓，
+  # 层 2 会在**存量**上报红，人第一件事就是学会忽略这条闸门。
+  # 因此 paths.include 只覆盖我们拥有的流水线代码（scripts/ + .dsh/）。
+  # 存量本身要清理时走 /audit，不在提交闸门上强求。
+  - id: pipeline-no-suppression-comment
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    message: >-
+      AGENTS.md §6.2「禁止降级」：不许用 noqa / type: ignore / eslint-disable
+      掩盖新问题。存量由 /audit 的 baseline 处理，新代码不许新增。
+    paths:
+      include:
+        - "scripts/**"
+        - ".dsh/**"
+    patterns:
+      - pattern-regex: '(?i)(#\s*noqa|#\s*type:\s*ignore|eslint-disable-next-line)'
+
+  # ── hook 只读（§6.7 第 5 条）：AST 判据 ─────────────────────────
+  - id: pipeline-hook-must-be-readonly
+    languages: [python]
+    severity: ERROR
+    message: >-
+      hook 脚本必须只读（AGENTS.md §6.7 第 5 条）：不许写文件、联网、安装。
+    paths:
+      include:
+        - "scripts/hook_pre_shell.py"
+        - "scripts/hook_post_edit.py"
+    patterns:
+      - pattern-either:
+          - pattern: open(..., "w", ...)
+          - pattern: open(..., "a", ...)
+          - pattern: $P.write_text(...)
+          - pattern: $P.write_bytes(...)
+          - pattern: $P.unlink(...)
+          - pattern: shutil.copy(...)
+          - pattern: shutil.copy2(...)
+          - pattern: shutil.rmtree(...)
+          - pattern: os.remove(...)
+          - pattern: os.rename(...)
+
+  # ── 不解析外部输出（§6.7 第 6 条 / R-005）：AST 判据 ───────────
+  # 只拦「把子进程输出当文本去正则匹配」这一种形态，**不**拦所有 re.*。
+  # 理由（2026-12-23 实际踩到）：contract test 需要解析 .dsh/pipeline-inventory.tsv
+  # 与 SKILL.md frontmatter —— 那是**我们自己拥有的配置**，不是外部工具的输出。
+  # 一刀切禁 re.* 会把干净代码判红；判据在干净代码上误报一次，人就学会忽略它。
+  # 真正要拦的是：re.*($PAT, out/stdout/stderr/...) —— 拿子进程结果做版式匹配。
+  - id: pipeline-no-external-output-parsing
+    languages: [python]
+    severity: ERROR
+    message: >-
+      自建脚本不得解析外部工具输出的版式（AGENTS.md §6.7 第 6 条 / R-005）。
+      只依赖退出码与固定入口。若你要解析的是本仓库自己的配置文件，请显式命名变量
+      （如 inv_line / fm_text），不要与子进程输出混名。
+    paths:
+      include:
+        - "scripts/pipeline_contract_test.py"
+        - "scripts/precommit_checks.py"
+        - "scripts/hook_pre_shell.py"
+        - "scripts/hook_post_edit.py"
+        - "scripts/lang_check.py"
+    patterns:
+      - pattern-either:
+          - pattern: re.search($PAT, $OUT, ...)
+          - pattern: re.match($PAT, $OUT, ...)
+          - pattern: re.findall($PAT, $OUT, ...)
+          - pattern: re.sub($PAT, ..., $OUT, ...)
+      - metavariable-pattern:
+          metavariable: $OUT
+          patterns:
+            - pattern-either:
+                - pattern: out
+                - pattern: stdout
+                - pattern: stderr
+                - pattern: output
+                - pattern: text
+                - pattern: detail
+
+  # ── 协议通道纯 ASCII（§6.2.1.4）：AST 判据 ─────────────────────
+  # 用 AST 而不是正则：注释里写 `ensure_ascii=False` 是在解释这条规则本身，
+  # 不该被判红（2026-12-23 实测过这个假阳性）。
+  - id: pipeline-hook-protocol-ascii
+    languages: [python]
+    severity: ERROR
+    message: >-
+      协议通道必须纯 ASCII（AGENTS.md §6.2.1.4）：写 stdout 的 JSON 的
+      ensure_ascii 必须是 True，否则中文按 UTF-8 写出、宿主按 GBK 解码成乱码。
+    paths:
+      include:
+        - "scripts/hook_pre_shell.py"
+        - "scripts/hook_post_edit.py"
+    patterns:
+      - pattern: json.dumps(..., ensure_ascii=False, ...)

@@ -17,7 +17,7 @@
 #   - ruff / ruff-format：不在允许安装清单内 → 未生效
 #   - mypy / pyright：不在清单内 → 未生效
 #   - tsc --noEmit：仓库无 tsc；且 node --check 对 .ts 会误报 → 未生效
-#   - semgrep：未安装（网络阻断）→ 层 2 规则轴未生效
+#   - semgrep：**已装（1.190.0），已接入本文件 pipeline-semgrep hook**（见下）
 
 repos:
   - repo: local
@@ -44,9 +44,27 @@ repos:
         language: system
         files: \.(js|mjs|cjs)$
 
+      # 层2 规则轴：semgrep（AGENTS.md §6.2 表格「2 规则」行）
+      # 走 scripts/gate_semgrep.py 而不是直调 semgrep，两个理由见该脚本 docstring：
+      #   ① Python 3.10 + GBK locale 读 UTF-8 规则文件会崩，需 PYTHONUTF8=1；
+      #   ② pre-commit 只传 staged 文件，不能整棵树扫（存量会误报）。
+      # 判据只看退出码：0=通过 / 1=拦截（含 semgrep 缺失，fail-closed）。
+      - id: pipeline-semgrep
+        name: 层2 规则轴 (semgrep)
+        entry: D:/python.exe scripts/gate_semgrep.py
+        language: system
+        pass_filenames: true
+        types: [file]
+
   # 说明：宪法 §6.7.4「禁止用 Bash 重定向写代码文件」**不在这里判**，但已不是软约束。
   #   - pre-commit 层面判不了：hook 只见内容，不见写入方式（这一点仍然成立）。
   #   - 强制点在层 1 的 PreToolUse：`scripts/hook_pre_shell.py`，配置在
-  #     `~/.dsh/hooks.json` 的 `PreToolUse` 组（matcher `pwsh|bash`），exit 2 拦截。
-  #   - 判据：`python scripts/pipeline_contract_test.py --only preshell` 必须 PASS 13/13。
-  #   - 2026-12-23 状态：已接线，但**待重启 harness 后在活会话生效**（见 AGENTS.md §6.2.1）。
+  #     `~/.dsh/hooks.json` 的 `PreToolUse` 组（matcher `pwsh|bash`）。
+  #   - **阻断方式不是 exit 2**：2026-12-23 01:34 实测，DSH 的 ctx.shell 会把脚本的
+  #     非零退出统一压成 1，而 exit 1 在 hook 协议里是「非阻断错误」→ 放行。
+  #     现在改为 `exit 0` + stdout 的
+  #     `hookSpecificOutput.permissionDecision = "deny"`（两个字段都承重）。
+  #   - 判据：`python scripts/pipeline_contract_test.py --only preshell`
+  #     必须 PASS 25/25（8 阳性 + 6 阴性 + 容错 + 非 shell 工具 + 只读 AST + 4 内联变异体）。
+  #     数字以实跑为准（2026-12-23 实测 25 项）：写死一个旧数字，下次改判据就又是一条谎报。
+  #   - 2026-12-23 状态：**已生效**，活体实测 `Set-Content tmp/x.py` 被拒（见 AGENTS.md §6.2.1）。
