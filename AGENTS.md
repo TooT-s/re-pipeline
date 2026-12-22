@@ -225,8 +225,8 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 
 | 行 | 状态 | 证据 / 原因 |
 |---|---|---|
-| 1 编辑时（PostToolUse → `hook_post_edit.py`） | **已生效** | 三态出口实测：通过→零输出、失败→`decision:deny` 且回喂 `SyntaxError`、未验证→`additionalContext` 真到达（协议层实测 `ctx_len=153`）。判据 `hooks.*` **9/9**（含 `unverified_feedback_shape` 与变异体 `ctx->bare-reason`）。后缀覆盖：`CODE_EXTS` **43 个全部落在 {真检查, 未验证}**，`.ps1/.psm1` 已由 `[Parser]::ParseFile` 真检查（双侧对照），**10 个内联变异体**全被抓（实跑可见：`scripts/pipeline_contract_test.py` 输出里的 `*.mutant[*]` 行；另有 `tmp/_mut_decl.py` 的 7 个 case 属孤儿文件、无执行路径引用，不计入） |
-| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **25/25**（8 类阳性 deny + 6 类阴性放行 + 坏负载放行 + 非 shell 工具不管 + AST 只读 + 协议通道纯 ASCII + **4 个内联变异体全被抓**）。活体实测：`Set-Content tmp/live_block_test.py -Value ...` 被拒并回喂中文理由。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4** |
+| 1 编辑时（PostToolUse → `hook_post_edit.py`） | **已生效** | 三态出口实测：通过→零输出、失败→`decision:deny` 且回喂 `SyntaxError`、未验证→`additionalContext` 真到达（协议层实测 `ctx_len=170`）。判据 `hooks.*` **12/12**（含 `unverified_feedback_shape`、`post_edit_ascii_safe`、`post_edit_readonly`、`config_loaded` 与 2 个变异体）。后缀覆盖：`CODE_EXTS` **43 个全部落在 {真检查, 未验证}**，`.ps1/.psm1` 已由 `[Parser]::ParseFile` 真检查（双侧对照），**10 个内联变异体**全被抓（实跑可见：`scripts/pipeline_contract_test.py` 输出里的 `*.mutant[*]` 行；另有 `tmp/_mut_decl.py` 的 7 个 case 属孤儿文件、无执行路径引用，不计入） |
+| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **39/39**（13 类阳性 deny 含跳闸门开关、16 类阴性放行、坏负载放行、非 shell 工具不管、AST 只读、协议通道纯 ASCII、`mutants_all_caught` 汇总、**4 个内联变异体全被抓**）。活体实测：`Set-Content tmp/live_block_test.py -Value ...` 被拒并回喂中文理由。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4；跳闸门开关在 04:02 补上，见 6.2.1.11** |
 | 1 批量 `compileall` | **未生效** | 全仓无自动化路径调用它；只在手术式手工跑 |
 | 2 提交前（pre-commit） | **已生效** | 未格式化文件被拦截，exit=1。判据已硬化为**只依赖退出码**（不再解析 `Failed` 文案，见 R-005/§6.7-6）：`pre-commit run pipeline-local-checks --files <脏>` 必须 exit=1、同一 hook 跑净文件必须 exit=0（阴性对照，挡住 hook id 拼错时的恒定 exit=1）、直接调 `precommit_checks.py` 双向断言、并读 `.pre-commit-config.yaml` 确认 hook 已声明。契约测试 `precommit.*` **10/10** |
 | 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed** / **参数或配置错误（传目录、路径不存在、缺规则文件）→2**。契约测试 `semgrep.*` **11/11**（含阳性植入、阴性对照、wrapper 四分支 0/1/2/2、hook 真声明行、`clean_own_code` 崩溃重试）。规则 5 条（逐条以 `.semgrep.yml` 为准）：`pipeline-no-gate-bypass-in-config`（禁 `--no-verify`/`|| true`，只查 CI 与 pre-commit 配置）、`pipeline-no-suppression-comment`（禁 `noqa`/`type: ignore`/`eslint-disable`）、`pipeline-hook-must-be-readonly`（hook 不写文件/不删）、`pipeline-no-external-output-parsing`（禁 `re.*($PAT, out/stdout/...)`）、`pipeline-hook-protocol-ascii`（禁 `ensure_ascii=False`）。**没有「禁摆设测试」这条**——§6.7-1 目前无任何自动化拦截，只能靠人工审查，如实记在此处而不是记在规则文件里。`paths.include` 限定 `scripts/**` + `.dsh/**`——存量 `ops/`/`tmp/` 的 424 条命中（`git grep -E 'ensure_ascii=False|--no-verify' -- ops tmp` 实测 424 行 / 261 文件）走 `/audit`，不在提交闸门上强求（在存量上误报一次，人就学会忽略闸门，§6.2.1.5） |
@@ -412,7 +412,28 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 - 这与 §6.2.1.1 是同一类错误的两半：**exit 2 静默放行**是「该拦没拦」，
   **裸 reason 蒸发**是「说了没人听见」。两者都不报错，都只能靠实测发现。
 
-#### 6.2.1.11 改造者自己的两次违规（2026-12-23 实测，留档不删）
+#### 6.2.1.11 文档里的计数声明必须由判据核对（2026-12-23 实测）
+
+台账和本文件里写着「判据 `hooks.*` 12/12」这类数字。它是**手抄的副本**，
+与 §6.2.1.6 的 `--only X` 悬空引用同一类：有人加了一条判据、忘了改文档，
+或者改了文档、数错一个，都不会报错。
+
+实测有多假（2026-12-23 04:48）：本文件的台账表当时写着 hooks 组 12 项里的 9 项、
+preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复写，否则本段自己会被判红），
+实际产出是 12 和 39 —— 差 3 和 14，而当时**全量契约测试 130 项 FAIL=0**。
+也就是说契约测试全绿，它给自己背书的数字却是错的。
+
+- 判据：`doc_counts.claims_match`（`scripts/pipeline_contract_test.py`）。正则抓出
+  `AGENTS.md` 里所有 `<组>.* N/N`，与本次运行该组实际 `record()` 的条数逐一比对，
+  不等即 FAIL 并列出偏差。
+- 只在**全量**运行时生效（`doc_counts.full_run_only` 在 `--only X` 下判 SKIP）：
+  子集运行时其它组的正常产出为 0，拿来核对会造假 FAIL（§6.2.1.5）。
+- 两条配套：一条声明都没有 → **FAIL 而非 SKIP**（格式变了或文档被换掉，判据等于失效）；
+  另有内联变异体 `doc_counts.mutant[off-by-one]` 确认「改错一位」会被抓到。
+- 一般规则（与 §6.2.1.6 同源）：**任何写在文档里、本可由机器核对的事实，
+  都要有一条判据去执行它**。否则它只是一句愿望，而且是会过期的那一种。
+
+#### 6.2.1.12 改造者自己的两次违规（2026-12-23 实测，留档不删）
 
 本宪法是在一次改造里写成的。写它的人（本 agent）在写完之后**自己违反了两次**。
 留在这里不是忏悔，是因为这两次各自暴露了一条真实缺口：一次是「规则只写在文档里」，

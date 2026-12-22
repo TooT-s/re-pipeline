@@ -68,6 +68,9 @@ LC_MUST_CHECK = {
 }
 
 _results: list[tuple[str, str, str]] = []   # (check_id, state, detail)
+# 是否跑的是全量。doc_counts 只在全量时有意义：`--only hooks` 时其它组根本没产出，
+# 拿「本机没有产生任何 preshell.* 判据」去判 FAIL 是假阳性。
+_FULL_RUN = False
 
 
 def record(check_id: str, state: str, detail: str = "") -> None:
@@ -133,6 +136,36 @@ def cmd_works(exe: str, version_flag: str = "--version", timeout: int = 60) -> b
     """这条命令真的能跑吗？只信实测退出码，不信 which() 的布尔结论。"""
     rc, _ = run([exe, version_flag], timeout=timeout)
     return rc != 127
+
+
+def crash_like(rc: int) -> bool:
+    """这个退出码像不像进程异常终止，而不是「程序正常跑完并给出了判决」。
+
+    只在崩溃时允许重试 —— 绝不能给 exit 1（真命中规则）第二次机会，
+    否则等于把闸门放行两次。Windows 异常终止的常见形态是负值，
+    或 0xFFFFFFFF(-1) 被 subprocess 解释成无符号。
+    """
+    return rc < 0 or rc in (0xFFFFFFFF, 0xFFFFFFFE, 0x80000003, 0xC0000005)
+
+
+def run_retrying_crash(cmd: list[str], timeout: int = 180,
+                       env_extra: dict[str, str] | None = None,
+                       attempts: int = 2) -> tuple[int, str, list[str]]:
+    """跑一条命令，仅当崩溃时重试。返回 (末次退出码, 末次输出, 每次尝试的证据串)。
+
+    为什么需要：本机 semgrep.exe 会间歇性返回 0xFFFFFFFF（异常终止），而同一命令
+    手工连跑数次都是 0。不重试则判据 flaky —— 间歇性假红会训练人忽略闸门
+    （§6.2.1.5）。重试范围必须窄到「崩溃形态」，见 crash_like()。
+    """
+    log: list[str] = []
+    rc, out = 0, ""
+    for i in range(1, attempts + 1):
+        rc, out = run(cmd, timeout=timeout, env_extra=env_extra)
+        first = out.strip().splitlines()[0][:80] if out.strip() else ""
+        log.append(f"#{i} exit={rc}" + (f" «{first}»" if first else ""))
+        if not crash_like(rc):
+            break
+    return rc, out, log
 
 
 def code_exts_from_preshell() -> set[str]:
@@ -526,7 +559,7 @@ def check_hooks() -> None:
 
         # ── 反馈形状与编码（2026-12-23 从 check_lang_check 迁入）───────────
         # 审查轴指出：这两条判据原本长在 check_lang_check() 里，所以
-        # `--only hooks` 跑不到它们 —— 而台账正是用「hooks.* 9/9」给层 1 背书。
+        # `--only hooks` 跑不到它们 —— 而台账正是用「hooks.* 12/12」给层 1 背书。
         # 按名字跑「层 1 编辑时」这一层时，最关键的 unverified_feedback_shape
         # 根本不在场。判据必须能被它声称覆盖的那一组点名调用。
         _check_hook_feedback_shape(adapter, tmp)
@@ -567,7 +600,7 @@ def _check_hook_feedback_shape(adapter: Path, tmp: Path) -> None:
 
     2026-12-23 从 check_lang_check() 迁入。原因：判据必须能被它声称覆盖的
     那一组点名调用 —— `--only hooks` 之前跑不到这两条，而台账正是拿
-    「hooks.* 9/9」给层 1 背书的。
+    「hooks.* 12/12」给层 1 背书的。
 
     实测依据（AGENTS.md §6.2.1.10，dsh-hook-protocol 0.3.0-rc.4 index.js:278）：
       只给 {"reason": ...}                     → decision=none, reason=null  ← 蒸发
@@ -1678,8 +1711,11 @@ def check_semgrep() -> None:
         record("semgrep.cli", "SKIP", "semgrep 不在 PATH（层 2 规则轴未生效）")
         return
     cfg = ROOT / ".semgrep.yml"
-    rc, out = run(["semgrep", "--version"], timeout=120)
-    record("semgrep.cli", "PASS" if rc == 0 else "FAIL", out.strip()[:60])
+    # 与 rules_parse / clean_own_code 共用崩溃重试：同一次运行里三者都撞到过
+    # 0xFFFFFFFF，手工复跑即 0（§6.2.1.5，判据不许 flaky）。
+    rc, out, _log = run_retrying_crash(["semgrep", "--version"], timeout=120)
+    record("semgrep.cli", "PASS" if rc == 0 else "FAIL",
+           " / ".join(_log) or out.strip()[:60])
     if not cfg.is_file():
         record("semgrep.rules", "FAIL", "缺 .semgrep.yml（层 2 规则轴无规则）")
         return
@@ -1689,36 +1725,20 @@ def check_semgrep() -> None:
     env_utf8 = {"PYTHONUTF8": "1"}
 
     # ── 阳性：规则文件能被解析（--validate，不依赖仓库内容）────────
-    rc_v, out_v = run(["semgrep", "--validate", "--config", str(cfg)],
-                      timeout=180, env_extra=env_utf8)
+    # 与本组其它 semgrep 调用共用同一套崩溃重试：实测这条也会返回 0xFFFFFFFF，
+    # 而手工复跑即 0（判据 flaky 比没有判据更糟，§6.2.1.5）。
+    rc_v, out_v, log_v = run_retrying_crash(
+        ["semgrep", "--validate", "--config", str(cfg)],
+        timeout=180, env_extra=env_utf8)
     record("semgrep.rules_parse", "PASS" if rc_v == 0 else "FAIL",
-           (out_v.strip().splitlines()[0][:90] if out_v.strip() else f"exit={rc_v}"))
+           " / ".join(log_v))
 
     # ── 阴性对照：我们自己的流水线代码必须干净 ────────────────────
-    # 为什么带一次**仅限崩溃**的重试（2026-12-23 实测踩到）：
-    # 本机 semgrep.exe 在一次 `--only semgrep` 里返回 0xFFFFFFFF（异常终止），
-    # 而同一命令（含绝对路径/wrapper 解析/PYTHONUTF8）手工连跑三次都是 0。
-    # 判据于是 flaky —— 间歇性假的闸门比没有闸门更糟，它会训练人忽略它
-    # （§6.2.1.5）。但重试**绝不能**用于 exit 1（真的命中规则），否则等于
-    # 给真实违规两次机会。所以只在「退出码不像正常退出」时重试。
-    # 旧实现还有个毛病：`rc_n, _ = run(...)` 把输出丢了，出问题连证据都没有。
-    # 现在把两次尝试的退出码与首行输出都写进证据。
-    def _crash_like(rc: int) -> bool:
-        # Windows 下异常终止常见形态：负值，或 0xFFFFFFFF(-1) 被解释成无符号。
-        return rc < 0 or rc in (0xFFFFFFFF, 0xFFFFFFFE, 0x80000003, 0xC0000005)
-
-    attempts: list[str] = []
-    rc_n = 0
-    for attempt in (1, 2):
-        rc_n, out_n = run(["semgrep", "--config", str(cfg), "--error", "--quiet",
-                           "--metrics", "off", str(ROOT / "scripts")],
-                          timeout=600, env_extra=env_utf8)
-        first = out_n.strip().splitlines()[0][:80] if out_n.strip() else ""
-        attempts.append(f"#{attempt} exit={rc_n}" + (f" «{first}»" if first else ""))
-        if not _crash_like(rc_n):
-            break
-        if attempt == 1:
-            continue        # 只在崩溃时给第二次机会；exit 1 走不到这里
+    # 重试语义见 run_retrying_crash()：只在崩溃形态下重试，exit 1 绝不重试。
+    rc_n, _out_n, attempts = run_retrying_crash(
+        ["semgrep", "--config", str(cfg), "--error", "--quiet",
+         "--metrics", "off", str(ROOT / "scripts")],
+        timeout=600, env_extra=env_utf8)
     record("semgrep.clean_own_code", "PASS" if rc_n == 0 else "FAIL",
            f"scripts/ {' / '.join(attempts)}"
            f"（非 0 = 存量或新代码在干净代码上误报；崩溃重试只给基础设施故障一次机会）")
@@ -2032,6 +2052,79 @@ def check_inventory() -> None:
            + (f"；不可执行: {unexecutable[:6]}" if unexecutable else "；全部可执行或显式标 manual："))
 
 
+# 文档里写着「判据 hooks.* 12/12」这种数。它是**手抄的副本**，与 gate 数量声明同一类：
+# 有人加了一条判据、忘了改文档，或改了文档、数错一个，都不会报错。
+#
+# 实测（2026-12-23 04:48）：AGENTS.md 的台账写着 hooks 9/9、preshell 25/25，
+# 而实际产出是 12 和 39 —— 差 3 和 14，且当时**全量契约测试 130 项 FAIL=0**。
+# 也就是说契约测试全绿，它给自己背书的数字却是错的。
+#
+# 这与 §6.2.1.6「声称受某测试保护的文本都要有一条判据去执行它」是同一条规则。
+# 判据放在 CHECKS 里而不是新建 tmp/gate_*.py：加 gate 的边际成本由所有人承担（§0.7），
+# 而这条只在跑契约测试时才有意义，不存在「应由别的入口调用」的场景。
+# 实际写法带 markdown：`hooks.*` **12/12**  —— 组名与数字之间隔着反引号、空格、星号，
+# 所以不能只写 `\.\*\*`，否则一条都匹配不上，判据会在「没东西可核对」时静默放行。
+CLAIM_RX = re.compile(r"(?<![A-Za-z0-9_.])([a-z_0-9]+)\.\*[`*\s]*(\d+)\s*/\s*(\d+)\b")
+
+
+def check_doc_counts() -> None:
+    """文档声明的 `<组>.* N/N` 必须等于该组实际产出的判据条数。"""
+    if not _FULL_RUN:
+        # `--only X` 只跑一组，其余组的正常产出为 0 —— 拿它去核对这些组的声明
+        # 会造出假 FAIL（正是 §6.2.1.5「不能在干净代码上误报」那条）。
+        record("doc_counts.full_run_only", "SKIP",
+               "只在全量运行时核对（--only 子集下缺的组会被误判成 0）")
+        return
+
+    actual: dict[str, int] = {}
+    for cid, _s, _d in _results:
+        group = cid.split(".", 1)[0]
+        actual[group] = actual.get(group, 0) + 1
+
+    doc = ROOT / "AGENTS.md"
+    if not doc.exists():
+        record("doc_counts.present", "SKIP", f"找不到 {doc.name}")
+        return
+    text = doc.read_text(encoding="utf-8", errors="replace")
+
+    claims = []
+    for m in CLAIM_RX.finditer(text):
+        group, shown, total = m.group(1), int(m.group(2)), int(m.group(3))
+        claims.append((group, shown, total, m.group(0).strip()))
+
+    if not claims:
+        # 一条声明都没有，说明格式变了或文档被换掉 —— 那是 FAIL 而不是 SKIP：
+        # 这条判据的价值全在「有东西可核对」，没东西可核对就等于它自己失效。
+        record("doc_counts.claims_found", "FAIL",
+               "AGENTS.md 里没有任何 `<组>.* N/N` 形式的计数声明（格式变了或文档被换掉）")
+        return
+
+    bad = []
+    for group, shown, total, raw in claims:
+        if group not in actual:
+            bad.append(f"{raw}：本机没有产生任何 {group}.* 判据")
+        elif shown != actual[group]:
+            bad.append(f"{raw}：实际产出 {group}.* {actual[group]} 条")
+        elif shown != total:
+            bad.append(f"{raw}：分子分母自己就不等")
+
+    if bad:
+        record("doc_counts.claims_match", "FAIL", "；".join(bad[:6]))
+    else:
+        record("doc_counts.claims_match", "PASS",
+               f"{len(claims)} 处声明全部与实际产出相符（"
+               + ", ".join(f"{g} {s}/{t}" for g, s, t, _ in claims) + "）")
+
+    # 阳性对照：把某组声明改错一位必须被抓到。没有这一条，上面的 PASS
+    # 可能只是「正则没匹配上」而不是「数对了」。
+    if claims:
+        g, s, t, _ = claims[0]
+        probe_rx = CLAIM_RX.search(f"{g}.** {s + 1}/{t}")
+        caught = bool(probe_rx) and int(probe_rx.group(2)) != actual.get(g, -1)
+        record("doc_counts.mutant[off-by-one]", "PASS" if caught else "FAIL",
+               "改错一位的计划被抓到" if caught else "正则在错数字上没匹配，判据无判别力")
+
+
 CHECKS = {
     "dsh": check_dsh,
     "superpowers": check_superpowers,
@@ -2052,6 +2145,7 @@ CHECKS = {
     "mutation": check_mutation,
     "semgrep": check_semgrep,
     "100x": check_100x,
+    "doc_counts": check_doc_counts,
 }
 
 
@@ -2071,6 +2165,14 @@ def main(argv: list[str]) -> int:
     if unknown:
         print(f"未知检查组: {', '.join(unknown)}", file=sys.stderr)
         return 2
+
+    # doc_counts 核对的是「其它组实际产出了几条」，所以它必须排在最后。
+    # CHECKS 的插入顺序已经是 doc_counts 在末尾，但 --only 或将来重排都可能破坏它，
+    # 所以显式移到最后，不依赖字典顺序这个隐含约定。
+    if "doc_counts" in names:
+        names = [n for n in names if n != "doc_counts"] + ["doc_counts"]
+    global _FULL_RUN
+    _FULL_RUN = set(names) == set(CHECKS)
 
     print(f"契约测试 · {len(names)} 组  root={ROOT}\n")
     for n in names:
