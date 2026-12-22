@@ -1395,6 +1395,19 @@ def check_ocr() -> None:
             # 已配端点却跑失败 —— 这是真故障，不许压成 SKIP
             record("ocr.review_runs", "FAIL",
                    f"端点={endpoint} 但 review exit={rc} :: {out[:220]}")
+
+        # ── scan --preview：不需要模型，却能验证完整调用链 ─────────────
+        # 2026-12-23 补。原来 ocr 组只有 `--version` + `review` 两条，端点缺失时
+        # review 判 SKIP，于是「ocr 到底还能不能用」这个问题整组只靠 --version 回答
+        # ——那只看得到二进制存在，看不到它能不能解析参数、能不能读 git 工作树、
+        # 能不能算出扫描范围。`scan --preview` 实测无端点也 exit=0 并输出真实计划
+        # （`Preview: 8 file(s) changed | +1608 -0` + 逐文件清单），正好补上这一段。
+        # 判定仍只读退出码（§6.7-6），证据里只取首行做人类可读摘要，不做匹配。
+        rc_p, out_p = run([exe, "scan", "--preview", "--path", "a.py"],
+                          cwd=repo, timeout=180)
+        first_p = out_p.strip().splitlines()[0][:100] if out_p.strip() else ""
+        record("ocr.scan_preview", "PASS" if rc_p == 0 else "FAIL",
+               f"exit={rc_p}" + (f" «{first_p}»" if first_p else "（无输出）"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
