@@ -1,0 +1,8 @@
+rule_id	rule	files	code_hash	level	status	last_verified
+R-001	层1闸门只看退出码，不解析外部工具输出格式	scripts/lang_check.py	2d4eeb6dde03bb51ef2b30c872b40e7f9a679ddc749b9f18aa610c8793cd70fb	bounded(单文件构造用例)	current	2026-12-22 23:33
+R-002	层2提交前闸门拒绝尾随空白/缺末尾换行	scripts/precommit_checks.py	3b0b6483a7831497c9a40b40491f6c779716e11676a522c5a55ad868f25a7fd0	bounded(构造坏文件与干净文件各一)	current	2026-12-23 01:08
+R-003	hook 适配器只读:不写文件/不联网/不安装,协议不可读时必须放行而非卡死会话	scripts/hook_post_edit.py	bea8f7de033c6dd191aceebbbfd5adf8c7140e1559438b4c4ce3526ba7e1f867	bounded(5 组构造载荷)	current	2026-12-22 23:33
+R-004	规则台账以内容哈希判定 stale,代码一改即失效	scripts/ledger.py	b36346b74029eef8d52025766030204b5d11898f6d57e58476ffb3b40940dea1	bounded(单规则生命周期)	current	2026-12-22 23:33
+R-005	契约测试只依赖退出码,不解析外部工具输出版式;FAIL=0 才算兼容,SKIP 必须列成未生效	scripts/pipeline_contract_test.py	c3ab55ec4daf9c6304ea53a20f539a75c28907ba230dc9a3a3fe0b2b03379387	bounded(13 组双对照+2 个变异体)	current	2026-12-23 01:01
+R-006	快照必须可在改动后检出并字节级还原;恢复前先存 pre-restore 副本	scripts/pipeline_snapshot.py	821ca9553d736830342ebce1bf850e5ca56e9adb3025e9d78e68ad70b197f15d	bounded(22 文件全量比对+单文件改动演练)	current	2026-12-22 23:41
+R-007	pre-shell 闸门拦截 shell 重定向与写文件 cmdlet 写代码文件;适配器只读不 spawn 子进程,坏负载必须放行	scripts/hook_pre_shell.py	bc4d7831921cdaf70ed48ba97f4d9ebdec755a7cffdfae0598c3b26d5cfd87b3	bounded(positives 5 类 + negatives 4 类 + 坏负载容错)	current	2026-12-23 01:01

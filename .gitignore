@@ -187,3 +187,65 @@ corpus/**/*.part
 !/tmp/agent-text-audit/tasks/
 !/tmp/agent-text-audit/tasks/*
 !/tmp/agent-text-audit/clear_stale_scores.py
+
+# ── 六层质量流水线本体（2026-12-22）──────────────────────────────────────────
+# 这些是 AGENTS.md §6 引用的**可执行配置**：技能（/pipeline-verify、/triage-review、
+# /audit、/upgrade-check、/rules-ledger、/bend-laws、/grill-me、/code-review）、
+# 闸门脚本、规则台账、版本台账。不入库 = 干净克隆里 AGENTS.md 指向一堆不存在的路径，
+# 和 §1A 那批「deps 名义上存在」是同一个坑（见上方 /plugins/ 段的历史）。
+#
+# 同样遵守白名单的三段式：先放行目录 → 再排除内容 → 再逐类放行。
+# 顶层 `*` 会连目录本身一起排除，所以 `!/.dsh/skills/x/SKILL.md` 单写是无效的。
+!/.dsh/
+/.dsh/*
+# 版本台账（阶段 10）与将来可能出现的其它顶层 tsv 台账。
+!/.dsh/*.tsv
+# 技能：DSH 只扫一层（`<name>/SKILL.md`），所以放行深度到三层足够。
+!/.dsh/skills/
+/.dsh/skills/*
+!/.dsh/skills/*/
+/.dsh/skills/*/*
+/.dsh/skills/*/*/*
+!/.dsh/skills/*/SKILL.md
+# 技能可以带 references/ 与 assets/（DSH 支持 bundle 资源），一并纳入；
+# scripts/ 单独放行下面那批可执行后缀。
+!/.dsh/skills/*/references/
+/.dsh/skills/*/references/*
+!/.dsh/skills/*/references/*.md
+!/.dsh/skills/*/assets/
+/.dsh/skills/*/assets/*
+!/.dsh/skills/*/assets/*.md
+# pipeline-snapshots/ 里的**副本**不入库：git 自己就是那个副本，
+# 存两遍且每次升级新增一堆与 diff 无关的噪音。
+# 但 changelog.md 是**升级日志**（一行一次升级，不是副本），
+# 而 §6.2.2 原则 5 要求流水线演进史可追溯 → 单独放行这一个文件。
+/.dsh/pipeline-snapshots/
+!/.dsh/pipeline-snapshots/
+/.dsh/pipeline-snapshots/*
+!/.dsh/pipeline-snapshots/changelog.md
+# slash 命令（阶段 8）：`/.dsh/*` 会把 commands/ 整个目录排除掉，不单独放行
+# 就是「本地有、干净克隆没有」——和下面 /plugins/ 那个坑同型。2026-12-23 补。
+!/.dsh/commands/
+/.dsh/commands/*
+!/.dsh/commands/*.md
+
+# 层 2 闸门定义本身必须入库：干净克隆里没有它，`pre-commit install` 装出来的
+# hook 就跑一个不存在的配置 —— 和「deps 名义上存在」同一个坑。
+# ★ 判「是否真能入库」用 `git add --dry-run <path>`，不要用 `git check-ignore -v`：
+#   check-ignore 对 negation 规则会报出「IGNORED <- !/xxx」这种自相矛盾的行，
+#   拿它当判据会得出「已放行」的错误结论（本文件里所有 negation 都这样）。
+!/.pre-commit-config.yaml
+
+# 闸门脚本：入口本体（.py 直跑 / .sh 走 bash / .ps1 走 Windows 原生）。
+!/scripts/
+/scripts/*
+!/scripts/*.py
+!/scripts/*.sh
+!/scripts/*.ps1
+!/scripts/*.md
+
+# 规则台账：tsv 是数据，md 是给人看的说明。
+!/verify/
+/verify/*
+!/verify/*.tsv
+!/verify/*.md

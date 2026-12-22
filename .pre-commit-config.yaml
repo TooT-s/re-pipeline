@@ -1,0 +1,52 @@
+# 层 2 提交前闸门（AGENTS.md §6.2）
+#
+# 用法：
+#   pre-commit run --files <files>
+#   pre-commit run --all-files
+#   git commit            # 已 install 到 .git/hooks/pre-commit
+#
+# 判据只看退出码；本配置不解析任何 hook 的输出格式（AGENTS.md §6.7 第 6 条）。
+#
+# 为什么全部是 local hook、没有 remote repo：
+#   2026-12-22 实测 `pre-commit run` 需要 `git fetch https://github.com/pre-commit/pre-commit-hooks`
+#   → `Recv failure: Connection was reset`（exit=3）。本机对 github.com 是 IP 级间歇阻断
+#   （AGENTS.md §1A 已记录同一现象）。因此层 2 改为零网络依赖的本地实现，
+#   否则「提交闸门」会在网络断时变成不可用，等于没有闸门。
+#
+# 未启用项（如实记录，勿当已通过）：
+#   - ruff / ruff-format：不在允许安装清单内 → 未生效
+#   - mypy / pyright：不在清单内 → 未生效
+#   - tsc --noEmit：仓库无 tsc；且 node --check 对 .ts 会误报 → 未生效
+#   - semgrep：未安装（网络阻断）→ 层 2 规则轴未生效
+
+repos:
+  - repo: local
+    hooks:
+      # 尾随空白 / 文件末尾换行 / 私钥 / 合并冲突标记 —— 只读检查，不 --fix
+      - id: pipeline-local-checks
+        name: 层2 本地检查（尾随空白/末尾换行/私钥/冲突标记）
+        entry: D:/python.exe scripts/precommit_checks.py
+        language: system
+        # 不走 types 过滤：脚本自己按后缀跳过二进制
+        pass_filenames: true
+
+      # Python 语法闸门：用解释器本身，不依赖未安装的 linter
+      - id: py-compile
+        name: python 语法 (py_compile)
+        entry: D:/python.exe -m py_compile
+        language: system
+        types: [python]
+
+      # JS 语法闸门：node --check（仓库内 .js/.mjs 实测可用，0/1 退出码可靠）
+      - id: node-syntax
+        name: js 语法 (node --check)
+        entry: node --check
+        language: system
+        files: \.(js|mjs|cjs)$
+
+  # 说明：宪法 §6.7.4「禁止用 Bash 重定向写代码文件」**不在这里判**，但已不是软约束。
+  #   - pre-commit 层面判不了：hook 只见内容，不见写入方式（这一点仍然成立）。
+  #   - 强制点在层 1 的 PreToolUse：`scripts/hook_pre_shell.py`，配置在
+  #     `~/.dsh/hooks.json` 的 `PreToolUse` 组（matcher `pwsh|bash`），exit 2 拦截。
+  #   - 判据：`python scripts/pipeline_contract_test.py --only preshell` 必须 PASS 13/13。
+  #   - 2026-12-23 状态：已接线，但**待重启 harness 后在活会话生效**（见 AGENTS.md §6.2.1）。

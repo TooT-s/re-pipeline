@@ -76,11 +76,11 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 - 每次全量 = 3.3 小时换不来更多信息。
 | 命令 | 跑什么 | 耗时 |
 |---|---|---|
-| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 46 条 | **约 2 分钟** |
+| `D:/python.exe tmp/run_all_gates.py` | **默认**：fast 档 47 条（`skill_description` 属 OPTIONAL，默认不跑，实跑 46） | **约 2 分钟** |
 | `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
 | `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |
 | `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 23 条 | 约 26 分钟 |
-| `D:/python.exe tmp/run_all_gates.py --full` | 全量 83 条 | **约 199 分钟** |
+| `D:/python.exe tmp/run_all_gates.py --full` | 全量 84 条 | **约 199 分钟** |
 
 ## 1. Code & documentation search: route it, never dump it
 
@@ -183,3 +183,124 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 - 报量级与比例，不抄绝对毫秒。
 - 别为了用 bash 再嵌 bash，别为跑 git/node/python 换 pwsh。
 
+## 6. 质量流水线宪法（六层）
+
+> 本节是**规则引用层**，不是方法论正文。方法论在 superpowers（`~/.agents/skills/`，
+> 16 个技能已常驻），本节只规定「什么时候必须走哪一层、哪条命令算过」。
+> 违反任何一条，本次改动即未完成，与测试是否通过无关。
+
+### 6.1 工作方式
+
+- 任何创造性工作（新功能、改行为、写组件、做计划）先走 `brainstorming`，不跳过。
+- 功能级任务（多文件、有验收标准）走 `/100x` 或 `writing-plans` + `executing-plans`；
+  日常小改不必，用 `lite` 心智。
+- 编码前先 `/grill-me`（需求拷问）；需求已在对话里被拷问过的不重复。
+- 报 bug / 测试失败 / 意外行为，先走 `systematic-debugging`，禁止直接猜修复。
+- 声称「完成」前走 `verification-before-completion`。
+
+### 6.2 硬闸清单（禁止绕过、禁止降级、禁止 `--no-verify`）
+
+「禁止降级」= 不许把闸门换成更弱的等价物：不许删检查项、不许放宽阈值、不许
+`|| true`、不许 `# noqa` / `# type: ignore` / `eslint-disable` 掩盖新问题、
+不许把失败测试标 skip 算通过。
+
+| 层 | 触发 | Python（本工作区主语言） | JS/TS（`plugins/`） |
+|---|---|---|---|
+| 1 编辑时 | 每次 Edit/Write/apply_patch 后由 hook 触发 | `python -m py_compile <f>` | `node --check <f>` |
+| 1 写入口 | 每次 `pwsh`/`bash` 调用前由 hook 触发 | `hook_pre_shell.py` 拦 shell 重定向/`Set-Content`/`Out-File`/`tee`/`.NET WriteAll*` 写代码文件（exit 2） | 同 |
+| 1 批量（可选，慢） | 提交前手工 | `D:/python.exe -m compileall -q <dir>` | `node --check` 逐个 |
+| 2 提交前 | `git commit` | pre-commit：尾随空白/文件末尾换行/**私钥标记**/**合并冲突标记**/语法（`py_compile`） | 同 + `node --check`（`.js/.mjs/.cjs`） |
+| 2 规则 | `git commit` | `semgrep --config .semgrep.yml --error` | 同 |
+| 3 PR | 推 PR | CI：构建 + `pytest` + `ocr review`（Standards 轴） | 同 |
+| 3 本地 | `/review` | 三轴：OCR（Standards）/ 100x judge（行为）/ Spec 轴（强模型） | 同 |
+| 4 证明 | 改 `*.bend` | `bend PROOF.bend`（仅新关键模块，见 6.3） | — |
+| 5 周期 | `/audit` | `ocr scan` + `mutmut run` + ledger stale 检查 | stryker（若启用） |
+
+- 本工作区**没有** ruff / mypy / tsc，它们不在允许安装清单内。层 1 用语言自带的
+  编译/语法检查（`py_compile`、`node --check`）。用 `ruff`/`mypy`/`tsc` 当闸门
+  在装上之前一律记为**未生效**，不得当成已通过。
+- 唯一合法跳过方式：在报告里写明「闸门 X 未生效 + 原因」，并让依赖它的层标未生效。
+
+#### 6.2.1 闸门生效状态台账（2026-12-23 实测，改状态必须附证据）
+
+| 行 | 状态 | 证据 / 原因 |
+|---|---|---|
+| 1 编辑时（PostToolUse → `hook_post_edit.py`） | **已生效** | 坏 `.py` 经 `write` 写入被当场拦下并回喂 `SyntaxError`；契约测试 `hooks.*` 7/7 |
+| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已接线，待在活会话生效** | 判据层已验证：契约测试 `preshell.*` 13/13（5 类阳性 exit 2 + 4 类阴性 exit 0 + 坏负载放行 + 非 shell 工具不管）。**但 2026-12-23 01:02 活体实测 `Set-Content tmp/x.py` 仍然落盘成功**，原因是 `hooks.json` mtime 00:57:25 晚于 harness 启动 00:32:19 —— 桥接插件只在进程启动时读一次配置。**必须重启 harness 后重测才可改为「已生效」**；在那之前本条按未生效对待，`§6.7 第 4 条` 仍只能靠自觉 |
+| 1 批量 `compileall` | **未生效** | 全仓无自动化路径调用它；只在手术式手工跑 |
+| 2 提交前（pre-commit） | **已生效** | 未格式化文件被拦截，exit=1 |
+| 2 规则轴（semgrep） | **未生效** | 未安装（清单内允许，但当前未装）；`.semgrep.yml` 亦不存在 |
+| 3 PR（CI） | **未生效** | 无 `.github/`、无 remote、无 `tests/`。整行只作目标，不是现状 |
+| 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用；Standards 轴 `ocr` CLI 在但**无模型端点**，每次必 exit 1；行为轴 `100x` 未装 → UNREVIEWED |
+| 4 证明（bend） | **未生效** | 按需暂缓，见 6.3 |
+| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用；`ocr scan` 同缺端点；`mutmut` / `stryker` 未装 |
+
+- 这张表是唯一权威的「哪层真的在拦」记录。**不得**因为某行写在 6.2 表格里就默认它
+  已生效；新增或降级任一行必须同步改这里并附可复现命令。
+
+### 6.2.2 五条核心原则（本宪法其余条款都由它派生）
+
+1. **软约束绝不替代硬闸**；闸门只拦截、不放行。
+2. **证据原则**：说「完成」必须附证据；验证结论标注等级（`exhaustive` / `bounded` / `sampled`）；
+   没在植入错误上失败过的测试不算数。
+3. **三轴审查不合并裁决**：任何一轴失败即失败，禁止用通过的轴掩盖失败的轴。
+4. **规则有生命周期**：规则记录覆盖代码的哈希，代码改动后自动 stale，重新验证才恢复。
+5. **可升级原则**：每个外部组件版本可查、契约可测、可独立回滚；自建代码不解析外部
+   工具的输出格式细节，只依赖退出码与固定入口；所有流水线配置进 git，升级即提交。
+
+### 6.3 Bend 模块指引
+
+- 现状：**未生效**。安装端点 `bend-lang.com/install.sh` 连接被重置，且本工作区
+  目前没有支付/权限/账务类关键模块。按「按需暂缓」处理。
+- 一旦引入关键模块：`LAWS.bend` 写在模块同目录，law 必须**可陈述**（一句自然语言）
+  且**可检查**（`bend PROOF.bend` 能判真假）。改 `.bend` 或改其建模的代码，
+  必须重跑 `PROOF.bend`，否则层 4 视为未通过。
+- 维护入口 `/laws`（技能 `bend-laws`）。
+
+### 6.4 完成标准（证据原则）
+
+说「完成」必须同时给出**证据**，缺一即不算完成：
+
+1. 实际跑过的命令 + 关键输出（不是「应该能过」）。
+2. 验证等级标注，三选一：`exhaustive`（覆盖全部输入/路径）/
+   `bounded`（有明确边界，边界要写出来）/ `sampled`（抽样，样本量与抽法要写出来）。
+3. 新增或修改的判据，必须**先故意违反一次、确认被拦下**，再恢复。没在植入错误上
+   失败过的测试不算有效测试（对应 §0.4「删掉闸门仍全绿＝判据无效」）。
+
+### 6.5 审查规则（三轴分离，禁止合并裁决）
+
+`/review` 输出三份**独立**结论，不许互相掩盖：
+
+| 轴 | 谁跑 | 判什么 | 模型 |
+|---|---|---|---|
+| Standards | `ocr review` | 是否遵守本仓库编码规范 | 必须强模型 |
+| 行为 | 100x judge | 行为是否真的对（不只是「测试过了」） | 必须强模型 |
+| Spec | 人工/agent 逐条核对 | diff 是否覆盖需求每一条（输出覆盖矩阵） | 必须强模型 |
+
+- **任一轴失败即整次失败。** 禁止用「另外两轴通过」来宣布可合并。
+- 禁止单一裁决者把三轴揉成一个分数。
+
+### 6.6 模型分工
+
+- 日常编码、重构、跑闸门：中档模型足够。
+- `ocr review`、100x judge、Spec 轴：**必须强模型**。理由是三轴都是「判断」而非
+  「执行」，判断力不足会给出自洽的假通过。
+
+### 6.7 禁止事项
+
+1. 摆设测试：从不失败的测试、只断言 `True`、把失败标 skip。
+2. 无证据完成：只写「已完成」不附命令与输出。
+3. 跳闸门：`--no-verify`、删检查、放宽阈值、`|| true`、把错误压成 warning。
+4. 用 Bash 重定向（`>` / `>>` / `cat >` / `tee`）写代码文件来绕过 Edit/Write。
+   代码文件只能经 Edit/Write/apply_patch 落盘，否则文件改动的版本护栏失效。
+   **强制点**：`PreToolUse` → `scripts/hook_pre_shell.py`（exit 2 拦截）。
+   覆盖 `>` / `>>` / `Set-Content` / `Add-Content` / `Out-File` / `tee` /
+   `Export-Csv` / `.NET [IO.File]::WriteAll*` 命中**代码扩展名**
+   （`.py .js .ts .go .rs .c/.h .java .cs .sh .ps1 .bend` 等，见脚本内 `CODE_EXTS`）。
+   **不覆盖**（如实记录，不算已强制）：`python -c "open('x.py','w')"`、
+   `node -e "fs.writeFileSync(...)"` 这类解释器内写文件；以及 `.md` / `.txt` /
+   `.tsv` 等非代码文件（放宽到配置文件会产生假阳性）。改 `CODE_EXTS` 或改判据
+   必须重跑契约测试 `preshell` 组的阳性+阴性双对照。
+5. 让 hook 脚本写文件、联网、安装——hook 不经沙箱与审批，必须**只读**。
+6. 自建脚本解析外部工具的输出格式细节。只依赖**退出码**与**固定入口**。
+7. 安装允许清单以外的工具。有更优建议只能写进报告。

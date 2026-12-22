@@ -1,0 +1,40 @@
+component	category	current_version	source	install_command	upgrade_command	rollback_command	contract_test	last_verified
+dsh-kernel	DSH内核	0.3.0-rc.4 (Electron 44.11.5)	https://deepseekharness.online	桌面安装包 https://deepseekharness.online	先跑 /upgrade-check；装测试 profile -> 全量契约测试 -> 阶段11回归 -> 才动主力 profile	重装 0.3.0-rc.4 安装包	python scripts/pipeline_contract_test.py --only dsh	2026-12-22
+plugin-superpowers	插件	1.3.0	github.com/minglo/dsh-skill-superpowers	dsh plugin --profile desktop add dsh-skill-superpowers	dsh plugin --profile desktop add dsh-skill-superpowers (重装同包)	dsh plugin --profile desktop remove dsh-skill-superpowers	python scripts/pipeline_contract_test.py --only superpowers	2026-12-22
+plugin-hooks-claude-code	插件	0.3.0-rc.4	npm @deepseek-ai/dsh-hooks-claude-code	随 DSH 内核分发; 在 cordis.patch.yml insert 块启用；前置：profile 必须另装 @deepseek-ai/dsh-hook-protocol（桌面版 asar 未内置）	随 DSH 内核升级	删除 cordis.patch.yml 里 hooks-claude-code 块并重启	python scripts/pipeline_contract_test.py --only hooks	2026-12-23
+plugin-connect-workbuddy	插件	5.42.0	npm dsh-connect-workbuddy	dsh plugin --profile desktop add dsh-connect-workbuddy	dsh plugin --profile desktop add dsh-connect-workbuddy	dsh plugin --profile desktop remove dsh-connect-workbuddy	—	2026-12-22
+plugin-purge-community	插件	1.7.25	npm dsh-purge-community	dsh plugin --profile desktop add dsh-purge-community	dsh plugin --profile desktop add dsh-purge-community	dsh plugin --profile desktop remove dsh-purge-community	—	2026-12-22
+cli-ocr	CLI	1.15.0 (b4f617a6) github.com/alibaba/open-code-review	https://github.com/alibaba/open-code-review	npm install -g @alibaba-group/open-code-review	npm update -g @alibaba-group/open-code-review	npm install -g @alibaba-group/open-code-review@1.15.0	python scripts/pipeline_contract_test.py --only ocr	2026-12-22
+cli-pre-commit	CLI	4.7.0	pypi pre-commit (github.com/pre-commit/pre-commit)	pip install pre-commit	pip install --upgrade pre-commit	pip install pre-commit==4.7.0	python scripts/pipeline_contract_test.py --only precommit	2026-12-22
+toolchain-node	工具链	24.18.0	https://nodejs.org	系统安装	Node 官方安装器升级	pkg 回装 24.18.0	python scripts/pipeline_contract_test.py --only node	2026-12-22
+toolchain-npm	工具链	11.16.0	随 Node 分发	npm install -g npm@latest	npm install -g npm@latest	随 Node 重装	python scripts/pipeline_contract_test.py --only node	2026-12-22
+toolchain-python	工具链	3.13.14 (D:/python.exe)	https://www.python.org	系统安装	官方安装器升级	回装 3.13.14	python scripts/pipeline_contract_test.py --only python	2026-12-22
+toolchain-git	工具链	2.55.0.windows.5	https://git-scm.com	系统安装	官方安装器升级	回装 2.55.0	python scripts/pipeline_contract_test.py --only git	2026-12-22
+toolchain-cargo	工具链	1.100.1 (3acc79c0c 2026-11-05)	https://rustup.rs	rustup	rustup update	rustup toolchain install	—	2026-12-22
+cli-semgrep	CLI	未安装	github.com/semgrep/semgrep	pip install semgrep	pip install --upgrade semgrep	pip uninstall semgrep	SKIP 未安装	2026-12-22
+cli-bend	CLI	未安装 (按需暂缓)	github.com/bendlang/bend	curl -fsSL https://bend-lang.com/install.sh / sh	同安装命令 (语法可能变, 升级后必跑全部 PROOF.bend)	删除 bend 可执行文件	SKIP 未安装	2026-12-22
+toolchain-go	工具链	未安装	https://go.dev	系统安装	官方安装器升级	—	SKIP 未安装	2026-12-22
+toolchain-tsc	工具链	未安装	npm typescript	npm install -g typescript	npm update -g typescript	—	SKIP 未安装	2026-12-22
+cli-mutmut	CLI	未安装	pypi mutmut	pip install mutmut	pip install --upgrade mutmut	pip uninstall mutmut	SKIP 未安装	2026-12-22
+cli-stryker	CLI	未安装	npm @stryker-mutator/core	npm install -g @stryker-mutator/core	npm update -g @stryker-mutator/core	—	SKIP 未安装	2026-12-22
+skill-100x	技能	未安装	github.com/DeadInternetStudios/100x-engineer-skill	npm install -g github:DeadInternetStudios/100x-engineer-skill && 100x install	npm update -g 后重跑 100x install	npm uninstall -g 100x-engineer-skill	SKIP 未安装	2026-12-22
+skill-grill-me	技能	摘取式 (mattpocock/skills)	github.com/mattpocock/skills	手工复制 skills/grill-me 到 .dsh/skills/	clone 上游 -> diff 技能目录 -> 手工合并 (禁止整包覆盖)	git checkout -- .dsh/skills/grill-me	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+skill-code-review	技能	摘取式 (mattpocock/skills)	github.com/mattpocock/skills	手工复制 skills/code-review 到 .dsh/skills/	同上	git checkout -- .dsh/skills/code-review	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+skill-pipeline-verify	技能	项目内建 .dsh/skills/pipeline-verify	本仓库	随仓库 git 提交	git pull	git checkout -- .dsh/skills/pipeline-verify	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+skill-triage-review	技能	项目内建 .dsh/skills/triage-review	本仓库	随仓库 git 提交	git pull	git checkout -- .dsh/skills/triage-review	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+skill-rules-ledger	技能	项目内建 .dsh/skills/rules-ledger	本仓库	随仓库 git 提交	git pull	git checkout -- .dsh/skills/rules-ledger	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+skill-bend-laws	技能	项目内建 .dsh/skills/bend-laws	本仓库	随仓库 git 提交	git pull	git checkout -- .dsh/skills/bend-laws	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+skill-audit	技能	项目内建 .dsh/skills/audit	本仓库	随仓库 git 提交	git pull	git checkout -- .dsh/skills/audit	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+skill-upgrade-check	技能	项目内建 .dsh/skills/upgrade-check	本仓库	随仓库 git 提交	git pull	git checkout -- .dsh/skills/upgrade-check	python scripts/pipeline_contract_test.py --only skills	2026-12-22
+hook-post-edit	hook	1 组 PostToolUse (matcher: edit|write|apply_patch|multiedit，小写)	C:\Users\20484\.dsh\hooks.json	写 hooks.json + cordis.patch.yml 启用插件	改 hooks.json (匹配器/命令/超时)	恢复旧 hooks.json 并重启	python scripts/pipeline_contract_test.py --only hooks	2026-12-23
+hook-script-post-edit	hook	scripts/hook_post_edit.py	本仓库	随仓库 git 提交	git pull	git checkout -- scripts/hook_post_edit.py	python scripts/pipeline_contract_test.py --only hooks	2026-12-22
+hook-script-lang-check	hook	scripts/lang_check.py	本仓库	随仓库 git 提交	git pull	git checkout -- scripts/lang_check.py	python scripts/pipeline_contract_test.py --only hooks	2026-12-22
+gate-script-precommit-checks	hook	scripts/precommit_checks.py	本仓库	随仓库 git 提交	git pull	git checkout -- scripts/precommit_checks.py	python scripts/pipeline_contract_test.py --only precommit	2026-12-22
+gate-script-ledger	hook	scripts/ledger.py	本仓库	随仓库 git 提交	git pull	git checkout -- scripts/ledger.py	python scripts/pipeline_contract_test.py --only ledger	2026-12-22
+hook-pre-shell	hook	1 组 PreToolUse (matcher: pwsh|bash)	C:\Users\20484\.dsh\hooks.json	写 hooks.json + cordis.patch.yml 启用插件	改 hooks.json (匹配器/命令/超时)	恢复旧 hooks.json 并重启	python scripts/pipeline_contract_test.py --only preshell	2026-12-23
+hook-script-pre-shell	hook	scripts/hook_pre_shell.py	本仓库	随仓库 git 提交	git pull	git checkout -- scripts/hook_pre_shell.py	python scripts/pipeline_contract_test.py --only preshell	2026-12-23
+gate-script-pipeline-contract-test	hook	scripts/pipeline_contract_test.py	本仓库	随仓库 git 提交	git pull	git checkout -- scripts/pipeline_contract_test.py	python scripts/pipeline_contract_test.py	2026-12-23
+gate-script-pipeline-snapshot	hook	scripts/pipeline_snapshot.py	本仓库	随仓库 git 提交	git pull	git checkout -- scripts/pipeline_snapshot.py	python scripts/pipeline_contract_test.py --only ledger	2026-12-23
+slash-commands	命令	6 个 .dsh/commands/*.md (audit/laws/pipeline-test/review/upgrade-check/verify)	本仓库	随仓库 git 提交	git pull	git checkout -- .dsh/commands	python scripts/pipeline_contract_test.py --only dsh	2026-12-23
+mcp-servers	MCP	4 注 (ida-assist/zword/ghidra-mcp 见 cordis.patch.yml; 无 ~/.dsh/mcp.json)	~/.dsh/profiles/desktop/cordis.patch.yml	在 cordis.patch.yml 增 dsh-mcp-client insert 块	mcp.json 格式属 DSH 升级必查脆点	删除对应 insert 块并重启	python scripts/pipeline_contract_test.py --only mcp	2026-12-22
+plugin-hook-protocol	插件	0.3.0-rc.4	npm @deepseek-ai/dsh-hook-protocol	cd ~/.dsh/profiles/desktop && pnpm add @deepseek-ai/dsh-hook-protocol@0.3.0-rc.4	pnpm add @deepseek-ai/dsh-hook-protocol@<新版> 后重启并跑 --only hooks	pnpm remove @deepseek-ai/dsh-hook-protocol（层 1 退回未生效）	python scripts/pipeline_contract_test.py --only hooks	2026-12-23
