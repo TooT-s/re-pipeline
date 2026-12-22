@@ -137,7 +137,16 @@ def cmd_seal(a) -> int:
     return 0
 
 
-def cmd_check(_a) -> int:
+def cmd_check(a) -> int:
+    # 默认**只读**：只算不写。
+    #
+    # 2026-12-23 修：原来这里无条件 write_rows(rows)，于是
+    #   (a) 契约测试一跑就修改了 verify/ledger.tsv 这个被 git 跟踪的文件
+    #       —— 检查器带副作用，`check` 之后工作树就脏了；
+    #   (b) status 列被覆盖成「本次计算值」，上一次的验证结论不留痕，
+    #       「规则上次是什么时候被验证的」这个信息在每次 check 后消失。
+    # 判据本身不依赖 status 列（它每轮都由 code_hash 重算），所以不写不影响
+    # 判定力。要落盘请显式加 --write。
     rows = read_rows()
     if not rows:
         print("ledger empty: no rule is being enforced (this is a finding, not a pass)")
@@ -156,7 +165,8 @@ def cmd_check(_a) -> int:
         else:
             r["status"] = "current"
             ok.append(r["rule_id"])
-    write_rows(rows)
+    if getattr(a, "write", False):
+        write_rows(rows)
     print(f"规则台账检查：{len(ok)} current / {len(stale)} stale / {len(missing)} missing")
     for rid in stale:
         print(f"  STALE   {rid}  -> 覆盖的代码已改动，重新验证后用 seal 恢复")
@@ -194,7 +204,11 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("seal")
     p.add_argument("--id", required=True)
     p.set_defaults(fn=cmd_seal)
-    sub.add_parser("check").set_defaults(fn=cmd_check)
+    p = sub.add_parser("check")
+    # 默认只读；加 --write 才把重算出的 status 落回台账。
+    p.add_argument("--write", action="store_true",
+                   help="把重算的 status 写回 verify/ledger.tsv（默认不写）")
+    p.set_defaults(fn=cmd_check)
     sub.add_parser("list").set_defaults(fn=cmd_list)
     a = ap.parse_args(argv)
     return a.fn(a)

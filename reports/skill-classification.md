@@ -1,0 +1,330 @@
+# Skill classification — seal / rewrite / keep
+
+298 skills. Every row states the evidence it was decided on, so a disagreement is checkable rather than a matter of taste.
+
+Importance is approximate: this machine records no skill usage telemetry (checked `~/.dsh/dsh-market/telemetry.json` — it holds a session id only), so domain fit stands in for it. Reordering a trigger is safe; sealing is reversible by moving the directory back.
+
+| action | count | rule |
+|---|---:|---|
+| **REWRITE** | 156 | add-trigger, reorder, trim |
+| **KEEP** | 117 | loadable and in scope |
+| **REVIEW** | 18 | foreign domain but loadable, no-trigger, unclear domain |
+
+## SEAL candidates (7)
+
+| skill | domain | loadability | evidence | rule |
+|---|---|---|---|---|
+| `cad` | foreign | too-long | desc=504 trigger at 159 (visible), over cap | domain: outside this workspace, and unloadable |
+| `imagegen` | foreign | too-long | desc=570 trigger at 31 (visible), over cap | domain: outside this workspace, and unloadable |
+| `implicit-cad` | foreign | no-trigger | desc=243 no trigger phrase anywhere | domain: outside this workspace, and unloadable |
+| `marvis-upstream-model-routing-verification` | foreign | too-long | desc=802 trigger at 350 (visible), over cap | domain: outside this workspace, and unloadable |
+| `robot-simulation` | foreign | no-trigger | desc=322 no trigger phrase anywhere | domain: outside this workspace, and unloadable |
+| `tencent-novnc-chromium-cdp__skillhub` | foreign | no-trigger | desc=213 no trigger phrase anywhere | domain: outside this workspace, and unloadable |
+| `wps-knowledgebase` | foreign | no-trigger | desc=2 no trigger phrase anywhere | domain: outside this workspace, and unloadable |
+
+## REWRITE (156)
+
+| skill | domain | loadability | evidence | rule |
+|---|---|---|---|---|
+| `agent-browser__skillhub` | core | too-long | desc=925 trigger at 38 (visible), over cap | trim: trigger visible, length over cap |
+| `agent-eval-instrument-adjudication` | core | no-trigger | desc=176 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `aihot` | core | too-long | desc=528 trigger at 44 (visible), over cap | trim: trigger visible, length over cap |
+| `apk-redteam-pipeline` | core | too-long | desc=662 trigger at 491 (visible), over cap | trim: trigger visible, length over cap |
+| `architecture-analysis` | core | no-trigger | desc=319 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `baseline-audit` | core | no-trigger | desc=279 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `bb-local-toolkit` | core | too-long | desc=1764 trigger at 131 (visible), over cap | trim: trigger visible, length over cap |
+| `binary-analysis` | core | no-trigger | desc=1 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `browser-act` | core | no-trigger | desc=890 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `bug-bounty` | core | trigger-hidden | desc=1405 trigger at 1168 (past 500) | reorder: move trigger above the cut |
+| `bugcrowd-reporting` | core | trigger-hidden | desc=840 trigger at 590 (past 500) | reorder: move trigger above the cut |
+| `cangjie-distill-changhong` | core | no-trigger | desc=97 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `change-verification` | core | no-trigger | desc=362 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `chief-of-staff` | core | no-trigger | desc=74 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `claude-handoff` | core | no-trigger | desc=66 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `cli-hub-meta-skill` | core | no-trigger | desc=2 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `cloud-iam-deep` | core | trigger-hidden | desc=976 trigger at 827 (past 500) | reorder: move trigger above the cut |
+| `cloud-saas-exposure` | core | trigger-hidden | desc=1719 trigger at 1462 (past 500) | reorder: move trigger above the cut |
+| `continuous-exposure-monitoring` | core | trigger-hidden | desc=1895 trigger at 1569 (past 500) | reorder: move trigger above the cut |
+| `crashpad-minidump-x64-stack-unwind` | core | too-long | desc=537 trigger at 379 (visible), over cap | trim: trigger visible, length over cap |
+| `crlf-anchor-patching-and-diff-triage` | core | no-trigger | desc=417 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `decompiler-funcs-groundtruth-audit` | core | no-trigger | desc=186 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `detector-verdict-gate-discipline` | core | no-trigger | desc=250 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `dsh-context-channel-routing` | core | no-trigger | desc=323 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `dsh-mcp-endpoint-propagation` | core | no-trigger | desc=229 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `dsh-plugin-runtime-dev-verification` | core | no-trigger | desc=435 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `dsh-plugin-ui-slot-integration` | core | too-long | desc=572 trigger at 329 (visible), over cap | trim: trigger visible, length over cap |
+| `email-domain-security` | core | trigger-hidden | desc=1594 trigger at 1249 (past 500) | reorder: move trigger above the cut |
+| `enterprise-vpn-attack` | core | trigger-hidden | desc=673 trigger at 508 (past 500) | reorder: move trigger above the cut |
+| `evidence-hygiene` | core | no-trigger | desc=896 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `exposure-risk-quantification` | core | trigger-hidden | desc=1065 trigger at 867 (past 500) | reorder: move trigger above the cut |
+| `gate-ledger-inventory-audit` | core | no-trigger | desc=243 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `gate-on-demand-cost-tiering` | core | no-trigger | desc=436 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `github-batch-search-crawl` | core | too-long | desc=609 trigger at 423 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-api-misconfig` | core | trigger-hidden | desc=880 trigger at 779 (past 500) | reorder: move trigger above the cut |
+| `hunt-aspnet` | core | no-trigger | desc=423 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-ato` | core | trigger-hidden | desc=1015 trigger at 878 (past 500) | reorder: move trigger above the cut |
+| `hunt-auth-bypass` | core | trigger-hidden | desc=1001 trigger at 896 (past 500) | reorder: move trigger above the cut |
+| `hunt-brute-force` | core | no-trigger | desc=646 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-business-logic` | core | too-long | desc=510 trigger at 422 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-cache-poison` | core | trigger-hidden | desc=732 trigger at 660 (past 500) | reorder: move trigger above the cut |
+| `hunt-captcha-bypass` | core | no-trigger | desc=819 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-cicd` | core | too-long | desc=504 trigger at 363 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-clickjacking` | core | no-trigger | desc=514 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-cloud-misconfig` | core | trigger-hidden | desc=853 trigger at 727 (past 500) | reorder: move trigger above the cut |
+| `hunt-csrf` | core | trigger-hidden | desc=683 trigger at 612 (past 500) | reorder: move trigger above the cut |
+| `hunt-dom` | core | trigger-hidden | desc=678 trigger at 573 (past 500) | reorder: move trigger above the cut |
+| `hunt-file-upload` | core | trigger-hidden | desc=842 trigger at 705 (past 500) | reorder: move trigger above the cut |
+| `hunt-fintech-graphql` | core | trigger-hidden | desc=883 trigger at 654 (past 500) | reorder: move trigger above the cut |
+| `hunt-forgot-password` | core | no-trigger | desc=910 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-grpc` | core | too-long | desc=545 trigger at 323 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-host-header` | core | no-trigger | desc=662 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-http-smuggling` | core | trigger-hidden | desc=981 trigger at 878 (past 500) | reorder: move trigger above the cut |
+| `hunt-jwt-crypto` | core | too-long | desc=651 trigger at 187 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-k8s` | core | too-long | desc=596 trigger at 459 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-ldap` | core | too-long | desc=523 trigger at 359 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-llm-ai` | core | trigger-hidden | desc=1012 trigger at 721 (past 500) | reorder: move trigger above the cut |
+| `hunt-mfa-bypass` | core | trigger-hidden | desc=856 trigger at 784 (past 500) | reorder: move trigger above the cut |
+| `hunt-race-condition` | core | trigger-hidden | desc=593 trigger at 524 (past 500) | reorder: move trigger above the cut |
+| `hunt-rag-vector` | core | trigger-hidden | desc=979 trigger at 850 (past 500) | reorder: move trigger above the cut |
+| `hunt-saml` | core | trigger-hidden | desc=884 trigger at 763 (past 500) | reorder: move trigger above the cut |
+| `hunt-session` | core | no-trigger | desc=603 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-shadow-api` | core | trigger-hidden | desc=915 trigger at 724 (past 500) | reorder: move trigger above the cut |
+| `hunt-sharepoint` | core | trigger-hidden | desc=710 trigger at 523 (past 500) | reorder: move trigger above the cut |
+| `hunt-source-leak` | core | no-trigger | desc=427 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `hunt-spa-api` | core | trigger-hidden | desc=960 trigger at 507 (past 500) | reorder: move trigger above the cut |
+| `hunt-sqli` | core | too-long | desc=601 trigger at 415 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-ssrf` | core | trigger-hidden | desc=610 trigger at 516 (past 500) | reorder: move trigger above the cut |
+| `hunt-ssti` | core | trigger-hidden | desc=779 trigger at 620 (past 500) | reorder: move trigger above the cut |
+| `hunt-subdomain` | core | too-long | desc=579 trigger at 459 (visible), over cap | trim: trigger visible, length over cap |
+| `hunt-tls-network` | core | no-trigger | desc=655 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `identity-provider-recon` | core | trigger-hidden | desc=2006 trigger at 1711 (past 500) | reorder: move trigger above the cut |
+| `incremental-refactor` | adjacent | no-trigger | desc=292 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `ios-redteam-pipeline` | core | trigger-hidden | desc=750 trigger at 504 (past 500) | reorder: move trigger above the cut |
+| `jd-mcp-duo` | core | no-trigger | desc=229 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `jeb-cli-verb-contract-repair` | core | no-trigger | desc=250 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `loop-me` | core | no-trigger | desc=78 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `m365-entra-attack` | core | too-long | desc=560 trigger at 423 (visible), over cap | trim: trigger visible, length over cap |
+| `meme-coin-audit` | core | too-long | desc=541 trigger at 436 (visible), over cap | trim: trigger visible, length over cap |
+| `mid-engagement-ir-detection` | core | too-long | desc=614 trigger at 388 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-active-directory` | core | trigger-hidden | desc=663 trigger at 579 (past 500) | reorder: move trigger above the cut |
+| `offensive-advanced-redteam` | core | no-trigger | desc=801 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-anti-forensics` | core | no-trigger | desc=1149 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-api-abuse` | core | no-trigger | desc=1111 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-api-security` | core | no-trigger | desc=938 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-bluetooth-ble` | core | too-long | desc=541 trigger at 424 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-bluetooth-classic` | core | too-long | desc=507 trigger at 340 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-business-logic` | core | too-long | desc=664 trigger at 454 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-c2-frameworks` | core | no-trigger | desc=1088 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-cicd-pipeline` | core | no-trigger | desc=1177 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-cicd-secrets` | core | too-long | desc=1058 trigger at 324 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-cloud` | core | trigger-hidden | desc=1050 trigger at 931 (past 500) | reorder: move trigger above the cut |
+| `offensive-container-escape` | core | trigger-hidden | desc=880 trigger at 645 (past 500) | reorder: move trigger above the cut |
+| `offensive-crypto-attacks` | core | no-trigger | desc=1303 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-data-exfiltration` | core | trigger-hidden | desc=1025 trigger at 916 (past 500) | reorder: move trigger above the cut |
+| `offensive-deauth-disassoc` | core | no-trigger | desc=413 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-dependency-confusion` | core | no-trigger | desc=1420 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-deserialization` | core | trigger-hidden | desc=931 trigger at 681 (past 500) | reorder: move trigger above the cut |
+| `offensive-evil-twin` | core | no-trigger | desc=570 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-exploit-dev-course` | core | no-trigger | desc=242 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-graphql` | core | trigger-hidden | desc=1108 trigger at 771 (past 500) | reorder: move trigger above the cut |
+| `offensive-iot` | core | trigger-hidden | desc=791 trigger at 696 (past 500) | reorder: move trigger above the cut |
+| `offensive-k8s-attacks` | core | trigger-hidden | desc=1152 trigger at 700 (past 500) | reorder: move trigger above the cut |
+| `offensive-lateral-movement` | core | no-trigger | desc=960 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-linux-privesc` | core | no-trigger | desc=1313 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-lorawan-sub-ghz` | core | too-long | desc=649 trigger at 446 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-mobile` | core | trigger-hidden | desc=850 trigger at 772 (past 500) | reorder: move trigger above the cut |
+| `offensive-netexec` | core | no-trigger | desc=1 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-osint` | core | trigger-hidden | desc=2778 trigger at 2629 (past 500) | reorder: move trigger above the cut |
+| `offensive-osint-checklist` | core | too-long | desc=588 trigger at 384 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-osint-methodology` | core | no-trigger | desc=224 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-persistence` | core | trigger-hidden | desc=1132 trigger at 987 (past 500) | reorder: move trigger above the cut |
+| `offensive-phishing` | core | no-trigger | desc=1290 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-reporting` | core | no-trigger | desc=967 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-social-engineering` | core | too-long | desc=1341 trigger at 214 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-sqli` | core | too-long | desc=560 trigger at 391 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-supply-chain` | core | no-trigger | desc=1407 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-tls-attacks` | core | no-trigger | desc=1506 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-toctou` | core | trigger-hidden | desc=864 trigger at 683 (past 500) | reorder: move trigger above the cut |
+| `offensive-wifi` | core | trigger-hidden | desc=704 trigger at 603 (past 500) | reorder: move trigger above the cut |
+| `offensive-wifi-recon` | core | no-trigger | desc=548 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `offensive-windows-privesc` | core | trigger-hidden | desc=1523 trigger at 732 (past 500) | reorder: move trigger above the cut |
+| `offensive-wpa-enterprise` | core | trigger-hidden | desc=579 trigger at 501 (past 500) | reorder: move trigger above the cut |
+| `offensive-wpa2-psk` | core | too-long | desc=506 trigger at 408 (visible), over cap | trim: trigger visible, length over cap |
+| `offensive-zigbee-thread-matter` | core | too-long | desc=533 trigger at 278 (visible), over cap | trim: trigger visible, length over cap |
+| `okta-attack` | core | too-long | desc=641 trigger at 494 (visible), over cap | trim: trigger visible, length over cap |
+| `org-attack-surface` | core | trigger-hidden | desc=2538 trigger at 2227 (past 500) | reorder: move trigger above the cut |
+| `osint-autopilot` | core | too-long | desc=559 trigger at 445 (visible), over cap | trim: trigger visible, length over cap |
+| `osint-methodology` | core | trigger-hidden | desc=856 trigger at 667 (past 500) | reorder: move trigger above the cut |
+| `ransomware-encrypted-plugin-restore` | core | no-trigger | desc=294 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `recon-scope-triage` | core | no-trigger | desc=679 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `redteam-mindset` | core | no-trigger | desc=470 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `redteam-report-template` | core | too-long | desc=633 trigger at 403 (visible), over cap | trim: trigger visible, length over cap |
+| `refactor-planning` | core | no-trigger | desc=294 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `report-writing` | core | no-trigger | desc=531 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `reverse-engineering-fusion` | core | no-trigger | desc=10 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `security-research` | core | too-long | desc=504 trigger at 218 (visible), over cap | trim: trigger visible, length over cap |
+| `security-review` | core | too-long | desc=554 trigger at 268 (visible), over cap | trim: trigger visible, length over cap |
+| `skill-assistant-pro__skillhub` | core | no-trigger | desc=2 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `skill-auto-evolver` | core | no-trigger | desc=45 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `skill-creator` | core | no-trigger | desc=225 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `skill-creator-king__skillhub` | core | no-trigger | desc=2 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `supply-chain-attack-recon` | core | too-long | desc=689 trigger at 487 (visible), over cap | trim: trigger visible, length over cap |
+| `syslab-julia-to-cpp` | core | no-trigger | desc=455 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `syslab-mds-docs` | core | no-trigger | desc=253 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `syslab-testing` | adjacent | no-trigger | desc=0 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `teach` | core | no-trigger | desc=61 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `triage-validation` | core | no-trigger | desc=367 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `ultimate-reverse` | core | no-trigger | desc=35 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `update-verdict-veracity-audit` | core | too-long | desc=752 trigger at 354 (visible), over cap | trim: trigger visible, length over cap |
+| `vmware-vcenter-attack` | core | trigger-hidden | desc=706 trigger at 582 (past 500) | reorder: move trigger above the cut |
+| `wayfinder` | core | no-trigger | desc=67 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `windows-scheduled-task-acl-guard` | adjacent | no-trigger | desc=295 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `windows-subprocess-tree-timeout-reaping` | core | no-trigger | desc=339 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `writing-beats` | core | no-trigger | desc=64 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+| `writing-shape` | core | no-trigger | desc=77 no trigger phrase anywhere | add-trigger: in-scope skill with no trigger phrase |
+
+## KEEP (117)
+
+| skill | domain | loadability | evidence | rule |
+|---|---|---|---|---|
+| `android-emulator-qa` | core | ok | desc=140 trigger at 0 | loadable and in scope |
+| `android-performance` | core | ok | desc=460 trigger at 220 | loadable and in scope |
+| `antidebug-breaker-skills` | core | ok | desc=136 trigger at 25 | loadable and in scope |
+| `audit-loop` | core | ok | desc=475 trigger at 0 | loadable and in scope |
+| `bb-methodology` | core | ok | desc=429 trigger at 359 | loadable and in scope |
+| `brainstorming` | unclear | ok | desc=213 trigger at 9 | loadable and in scope |
+| `cli-anything` | core | ok | desc=243 trigger at 0 | loadable and in scope |
+| `cli-to-mcp-stdio-wrapper` | core | ok | desc=292 trigger at 191 | loadable and in scope |
+| `context-engineering` | core | ok | desc=198 trigger at 31 | loadable and in scope |
+| `diagnosing-superpowers` | core | ok | desc=375 trigger at 0 | loadable and in scope |
+| `dispatching-parallel-agents` | core | ok | desc=106 trigger at 0 | loadable and in scope |
+| `dsh-auto-update-source-audit` | core | ok | desc=405 trigger at 308 | loadable and in scope |
+| `dsh-compress-reset-repair` | core | ok | desc=363 trigger at 255 | loadable and in scope |
+| `dsh-plugin-job-cancel-honesty` | core | ok | desc=170 trigger at 74 | loadable and in scope |
+| `dsh-provider-image-forwarding-attribution` | core | ok | desc=187 trigger at 90 | loadable and in scope |
+| `executing-plans` | core | ok | desc=170 trigger at 0 | loadable and in scope |
+| `file-organizer__skillhub` | core | ok | desc=258 trigger at 174 | loadable and in scope |
+| `finishing-a-development-branch` | adjacent | ok | desc=101 trigger at 0 | loadable and in scope |
+| `hindsight-coding-agent` | core | ok | desc=317 trigger at 95 | loadable and in scope |
+| `hindsight-coding-agent-setup` | core | ok | desc=395 trigger at 112 | loadable and in scope |
+| `hunt-cors` | core | ok | desc=444 trigger at 361 | loadable and in scope |
+| `hunt-deserialization` | core | ok | desc=306 trigger at 222 | loadable and in scope |
+| `hunt-dispatch` | core | ok | desc=328 trigger at 148 | loadable and in scope |
+| `hunt-exceptional-conditions` | core | ok | desc=470 trigger at 403 | loadable and in scope |
+| `hunt-graphql` | core | ok | desc=395 trigger at 356 | loadable and in scope |
+| `hunt-html-injection` | core | ok | desc=471 trigger at 298 | loadable and in scope |
+| `hunt-idor` | core | ok | desc=117 trigger at 81 | loadable and in scope |
+| `hunt-laravel` | core | ok | desc=432 trigger at 324 | loadable and in scope |
+| `hunt-lfi` | core | ok | desc=407 trigger at 340 | loadable and in scope |
+| `hunt-misc` | core | ok | desc=118 trigger at 82 | loadable and in scope |
+| `hunt-nextjs` | core | ok | desc=354 trigger at 289 | loadable and in scope |
+| `hunt-nodejs` | core | ok | desc=367 trigger at 311 | loadable and in scope |
+| `hunt-nosqli` | core | ok | desc=232 trigger at 147 | loadable and in scope |
+| `hunt-ntlm-info` | core | ok | desc=400 trigger at 313 | loadable and in scope |
+| `hunt-oauth` | core | ok | desc=119 trigger at 82 | loadable and in scope |
+| `hunt-open-redirect` | core | ok | desc=241 trigger at 187 | loadable and in scope |
+| `hunt-rce` | core | ok | desc=115 trigger at 80 | loadable and in scope |
+| `hunt-springboot` | core | ok | desc=440 trigger at 307 | loadable and in scope |
+| `hunt-websocket` | core | ok | desc=439 trigger at 261 | loadable and in scope |
+| `hunt-xss` | core | ok | desc=308 trigger at 81 | loadable and in scope |
+| `hunt-xxe` | core | ok | desc=411 trigger at 317 | loadable and in scope |
+| `idea-refine` | adjacent | ok | desc=335 trigger at 104 | loadable and in scope |
+| `image-vision__skillhub` | core | ok | desc=260 trigger at 47 | loadable and in scope |
+| `inno-setup-installer-localization` | core | ok | desc=305 trigger at 211 | loadable and in scope |
+| `interview-me` | core | ok | desc=485 trigger at 189 | loadable and in scope |
+| `jeb-headless-mcp-boot` | core | ok | desc=485 trigger at 259 | loadable and in scope |
+| `malware-ioc-passive-triage` | core | ok | desc=166 trigger at 103 | loadable and in scope |
+| `marvis-plugin-patch-verification` | core | ok | desc=413 trigger at 245 | loadable and in scope |
+| `native-addon-source-rebuild-hotswap` | core | ok | desc=459 trigger at 304 | loadable and in scope |
+| `offensive-ai-security` | core | ok | desc=279 trigger at 194 | loadable and in scope |
+| `offensive-basic-exploitation` | core | ok | desc=294 trigger at 214 | loadable and in scope |
+| `offensive-bug-identification` | core | ok | desc=286 trigger at 195 | loadable and in scope |
+| `offensive-crash-analysis` | core | ok | desc=316 trigger at 216 | loadable and in scope |
+| `offensive-edr-evasion` | core | ok | desc=295 trigger at 197 | loadable and in scope |
+| `offensive-exploit-development` | core | ok | desc=298 trigger at 219 | loadable and in scope |
+| `offensive-fast-checking` | core | ok | desc=258 trigger at 170 | loadable and in scope |
+| `offensive-file-upload` | core | ok | desc=286 trigger at 212 | loadable and in scope |
+| `offensive-fuzzing` | core | ok | desc=403 trigger at 235 | loadable and in scope |
+| `offensive-fuzzing-course` | core | ok | desc=295 trigger at 203 | loadable and in scope |
+| `offensive-idor` | core | ok | desc=269 trigger at 214 | loadable and in scope |
+| `offensive-initial-access` | core | ok | desc=306 trigger at 242 | loadable and in scope |
+| `offensive-jwt` | core | ok | desc=451 trigger at 300 | loadable and in scope |
+| `offensive-keylogger-arch` | core | ok | desc=305 trigger at 202 | loadable and in scope |
+| `offensive-krack-fragattacks` | core | ok | desc=483 trigger at 391 | loadable and in scope |
+| `offensive-mitigations` | core | ok | desc=263 trigger at 187 | loadable and in scope |
+| `offensive-network-attacks` | core | ok | desc=322 trigger at 237 | loadable and in scope |
+| `offensive-oauth` | core | ok | desc=278 trigger at 213 | loadable and in scope |
+| `offensive-open-redirect` | core | ok | desc=268 trigger at 205 | loadable and in scope |
+| `offensive-parameter-pollution` | core | ok | desc=266 trigger at 203 | loadable and in scope |
+| `offensive-race-condition` | core | ok | desc=289 trigger at 202 | loadable and in scope |
+| `offensive-rce` | core | ok | desc=248 trigger at 194 | loadable and in scope |
+| `offensive-request-smuggling` | core | ok | desc=259 trigger at 199 | loadable and in scope |
+| `offensive-shellcode` | core | ok | desc=408 trigger at 68 | loadable and in scope |
+| `offensive-ssrf` | core | ok | desc=283 trigger at 239 | loadable and in scope |
+| `offensive-ssti` | core | ok | desc=388 trigger at 290 | loadable and in scope |
+| `offensive-vuln-classes` | core | ok | desc=331 trigger at 218 | loadable and in scope |
+| `offensive-waf-bypass` | core | ok | desc=288 trigger at 233 | loadable and in scope |
+| `offensive-windows-boundaries` | core | ok | desc=306 trigger at 196 | loadable and in scope |
+| `offensive-windows-mitigations` | core | ok | desc=303 trigger at 191 | loadable and in scope |
+| `offensive-wpa3-sae` | core | ok | desc=492 trigger at 368 | loadable and in scope |
+| `offensive-wps` | core | ok | desc=452 trigger at 293 | loadable and in scope |
+| `offensive-xss` | core | ok | desc=292 trigger at 249 | loadable and in scope |
+| `offensive-xxe` | core | ok | desc=238 trigger at 195 | loadable and in scope |
+| `offensive-z-wave` | core | ok | desc=453 trigger at 301 | loadable and in scope |
+| `openai-docs` | core | ok | desc=496 trigger at 0 | loadable and in scope |
+| `plugin-creator` | core | ok | desc=471 trigger at 195 | loadable and in scope |
+| `ransomware-damage-triage` | adjacent | ok | desc=240 trigger at 149 | loadable and in scope |
+| `receiving-code-review` | adjacent | ok | desc=234 trigger at 0 | loadable and in scope |
+| `requesting-code-review` | adjacent | ok | desc=107 trigger at 0 | loadable and in scope |
+| `research` | core | ok | desc=238 trigger at 115 | loadable and in scope |
+| `rust-port-toolchain-smoke-test` | core | ok | desc=403 trigger at 271 | loadable and in scope |
+| `security-arsenal` | core | ok | desc=398 trigger at 131 | loadable and in scope |
+| `skill-check` | core | ok | desc=52 trigger at 21 | loadable and in scope |
+| `skill-grep` | core | ok | desc=215 trigger at 0 | loadable and in scope |
+| `skill-improver__skillhub` | core | ok | desc=265 trigger at 36 | loadable and in scope |
+| `skill-installer` | core | ok | desc=225 trigger at 88 | loadable and in scope |
+| `skill-linter-checker` | core | ok | desc=203 trigger at 100 | loadable and in scope |
+| `skill-philosophy-validator` | core | ok | desc=480 trigger at 53 | loadable and in scope |
+| `skillevaluator` | core | ok | desc=248 trigger at 51 | loadable and in scope |
+| `subagent-driven-development` | core | ok | desc=85 trigger at 0 | loadable and in scope |
+| `syslab-matlab-to-julia` | unclear | ok | desc=184 trigger at 116 | loadable and in scope |
+| `systematic-debugging` | adjacent | ok | desc=91 trigger at 0 | loadable and in scope |
+| `test-driven-development` | adjacent | ok | desc=79 trigger at 0 | loadable and in scope |
+| `ultimate-audit` | core | ok | desc=471 trigger at 246 | loadable and in scope |
+| `unclecheng-reduce-ai-perception-v2` | core | ok | desc=189 trigger at 26 | loadable and in scope |
+| `using-agent-skills` | core | ok | desc=238 trigger at 36 | loadable and in scope |
+| `using-git-worktrees` | core | ok | desc=196 trigger at 0 | loadable and in scope |
+| `using-superpowers` | core | ok | desc=154 trigger at 0 | loadable and in scope |
+| `verification-before-completion` | core | ok | desc=225 trigger at 0 | loadable and in scope |
+| `web2-recon` | core | ok | desc=433 trigger at 311 | loadable and in scope |
+| `web3-audit` | core | ok | desc=407 trigger at 310 | loadable and in scope |
+| `windows-app-removal-elevation-verification` | adjacent | ok | desc=167 trigger at 60 | loadable and in scope |
+| `windows-installer-wizard-verification` | adjacent | ok | desc=259 trigger at 149 | loadable and in scope |
+| `windows-uia-qt-dialog-automation` | core | ok | desc=416 trigger at 0 | loadable and in scope |
+| `writing-for-agents` | core | ok | desc=103 trigger at 30 | loadable and in scope |
+| `writing-plans` | unclear | ok | desc=84 trigger at 0 | loadable and in scope |
+| `writing-skills` | core | ok | desc=97 trigger at 0 | loadable and in scope |
+
+## REVIEW (18)
+
+| skill | domain | loadability | evidence | rule |
+|---|---|---|---|---|
+| `engineering-drawing` | foreign | ok | desc=393 trigger at 191 | foreign domain but loadable: seal only if you agree |
+| `ezdxf-floorplan-dwg-delivery` | foreign | ok | desc=177 trigger at 111 | foreign domain but loadable: seal only if you agree |
+| `fea` | foreign | ok | desc=479 trigger at 128 | foreign domain but loadable: seal only if you agree |
+| `handoff` | unclear | no-trigger | desc=60 no trigger phrase anywhere | no-trigger, unclear domain: needs a human call |
+| `implicits` | foreign | ok | desc=402 trigger at 161 | foreign domain but loadable: seal only if you agree |
+| `meituan-coupon-workbuddy` | foreign | ok | desc=344 trigger at 145 | foreign domain but loadable: seal only if you agree |
+| `nano-banana-pro` | foreign | ok | desc=183 trigger at 64 | foreign domain but loadable: seal only if you agree |
+| `package-upgrade-verification-ledger` | unclear | no-trigger | desc=181 no trigger phrase anywhere | no-trigger, unclear domain: needs a human call |
+| `pcb` | foreign | ok | desc=401 trigger at 89 | foreign domain but loadable: seal only if you agree |
+| `pdf-image-text-extractor__skillhub` | foreign | ok | desc=312 trigger at 196 | foreign domain but loadable: seal only if you agree |
+| `ppt-generator-skill` | foreign | ok | desc=155 trigger at 97 | foreign domain but loadable: seal only if you agree |
+| `print3d` | foreign | ok | desc=331 trigger at 141 | foreign domain but loadable: seal only if you agree |
+| `render` | foreign | ok | desc=311 trigger at 178 | foreign domain but loadable: seal only if you agree |
+| `sendcutsend` | foreign | ok | desc=432 trigger at 103 | foreign domain but loadable: seal only if you agree |
+| `syslab-performance-optimization` | unclear | no-trigger | desc=180 no trigger phrase anywhere | no-trigger, unclear domain: needs a human call |
+| `thesis-tutor` | unclear | no-trigger | desc=0 no trigger phrase anywhere | no-trigger, unclear domain: needs a human call |
+| `wait-what` | unclear | no-trigger | desc=50 no trigger phrase anywhere | no-trigger, unclear domain: needs a human call |
+| `writing-fragments` | unclear | no-trigger | desc=55 no trigger phrase anywhere | no-trigger, unclear domain: needs a human call |
+

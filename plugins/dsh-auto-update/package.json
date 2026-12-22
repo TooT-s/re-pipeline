@@ -5,7 +5,10 @@
   "description": "Global update plane for DSH: audits MCP servers (including DSH-native cordis.patch.yml rows the market panel cannot see), skills and plugins against their real upstreams, then upgrades only the package-manager shaped ones on explicit confirm. Ships a right-sidebar panel showing what is outdated, with per-row update / disable / remove actions.",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -13,9 +16,19 @@
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "client.js", "lib", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg"],
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,

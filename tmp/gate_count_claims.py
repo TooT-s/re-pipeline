@@ -30,14 +30,25 @@ ROOT = r"C:\Users\20484\Documents\Default Project"
 LEDGER = os.path.join(ROOT, "tmp", "gates.json")
 # R118: only the file in force. The parked draft is a build artifact; once it has been shipped,
 # AGENTS.md is that content and the draft is a stale copy — checking it fails on a file nobody uses.
+#
+# 2026-12-22 实测：原先用「len(draft) < len(AGENTS.md)」当「草稿仍是候选」的判据，
+# 是个**脆弱启发式**——它只在 AGENTS.md 不比草稿短时才生效。当时两者恰好都是
+# 12596 字节，相等 → 跳过；给 AGENTS.md 加 65 字节（把 83 改成 84）之后，
+# 这条规则翻成 True，于是一份早已交付、数字冻结在 44/81 的副本被拉进检查，
+# 凭空造出 2 条 FAIL。用「谁更新」代替「谁更短」：草稿若已被 AGENTS.md
+# 追平或更旧，就已经不是候选，与字节数无关。
 DOCS = [os.path.join(ROOT, "AGENTS.md")]
 _DRAFT = os.path.join(ROOT, "tmp", "agent-text-audit", "AGENTS.slim.md")
 if os.path.exists(_DRAFT) and os.path.exists(DOCS[0]):
     try:
         _a = io.open(_DRAFT, encoding="utf-8").read()
         _b = io.open(DOCS[0], encoding="utf-8").read()
-        # still a candidate (not yet shipped) -> check it too
-        if _a.strip() != _b.strip() and len(_a) < len(_b):
+        # still a candidate (not yet shipped) -> check it too.
+        # 「未交付」只能由内容决定，不能由长度或 mtime 决定：
+        # 唯一的确定信号是 AGENTS.md 里还留着 slim 的出处标记，说明它已被采用。
+        _SHIPPED_MARK = "Slimmed from the classified original"
+        _draft_is_live = _SHIPPED_MARK not in _b
+        if _draft_is_live and _a.strip() != _b.strip():
             DOCS.append(_DRAFT)
     except Exception:
         pass

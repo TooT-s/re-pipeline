@@ -3872,7 +3872,7 @@ export { apply }
     let out = ''
     const res = {
       statusCode: 0,
-      setHeader() {}, 
+      setHeader() {},
       end(chunk) { out += String(chunk ?? '') },
     }
     await route.handler(req, res)
@@ -4921,6 +4921,48 @@ export { apply }
     const r = remedyFor(entry, { eco: 'npm', ref: 'somepkg' }, '1.0.0', '2.0.0', 'desktop', { local: '1.0.0', via: 'binary' })
     ok('npm-global 阴性: 裸二进制不给可代跑', r?.auto === 'never', 'got=' + JSON.stringify(r?.auto))
   }}
+
+// ── 55. bridge 路由必须声明 auth：0.3.0 的缺省是 required → 503 ──────────
+//
+// 缺陷（2026-12-22 读 ws-030 源码确认）：DSH 0.3.0 的 `WebRoute.auth` 缺省即
+// `'required'`（`lib/index.js:654 authPolicy = auth ?? "required"`），而
+// `'required'` 要 `webserver/authorize` 的订阅者给出活的 Peer；没人订阅时
+// `authorize()` 直接回落 `{kind:'deny', status:503}`。本插件的六条 bridge 路由
+// 原先只写 `kind`/`path`/`handler`，于是升级到 0.3.0 后工具照装、面板照开，
+// 只有每个按钮静默变成 `503 authentication unavailable`。
+//
+// 这条判据**断言字段本身**而非源码文本：`makeBridgeRoutes` 返回的是真路由表，
+// 逐条读 `auth` 即可。变异体：删掉 route() 里的 `auth: 'anonymous'` → 六条
+// 全红。
+{
+  const { makeBridgeRoutes } = await import('../plugins/dsh-auto-update/lib/bridge.js')
+  const routes = makeBridgeRoutes({
+    status: async () => ({}), audit: async () => ({}), apply: async () => ({}),
+    toggle: async () => ({ ok: true }), remove: async () => ({ ok: true }),
+    findSource: async () => ({}), recordSource: async () => ({ ok: true }),
+    config: async () => ({}), setConfig: async () => ({}),
+  })
+  ok('bridge-auth: 路由表非空', routes.length > 0, 'n=' + routes.length)
+  const missing = routes.filter((r) => r.auth !== 'anonymous').map((r) => r.path)
+  ok('bridge-auth: 每条路由都显式声明 auth="anonymous"（0.3.0 缺省 required → 503）',
+    missing.length === 0, 'missing=' + missing.join(','))
+  // 阴性对照：确认这些路由**确实没有** Peer 可用，所以只有 anonymous 才对。
+  // 若哪天本插件改走真认证，这条会红——那时应改的是判据，不是悄悄放宽。
+  ok('bridge-auth: 不带任何 function 形式的 auth（那是需要 Peer 的选择器）',
+    routes.every((r) => typeof r.auth !== 'function'), '')
+  // 闸门仍在 handler 里：loopback 之外必须 403，声明 anonymous 不等于放弃检查。
+  const guardRoute = routes.find((r) => r.path === '/api/dsh-auto-update/record-source')
+  let nonLocalOut = ''
+  const nonLocalReq = Object.assign(
+    (async function* () { yield Buffer.from('{}') })(),
+    { method: 'POST', headers: { host: 'evil.example.com' }, socket: { remoteAddress: '10.0.0.9' } },
+  )
+  await guardRoute.handler(nonLocalReq, {
+    statusCode: 0, setHeader() {}, end(c) { nonLocalOut += String(c ?? '') },
+  })
+  ok('bridge-auth: 非 loopback 且非 trustedHosts 仍被 handler 拒成 403',
+    /"ok":false/.test(nonLocalOut) && /local host/.test(nonLocalOut), nonLocalOut.slice(0, 120))
+}
 
 if (fails.length) {
   console.log(`GATE FAIL  pass=${pass} fail=${fails.length}`)

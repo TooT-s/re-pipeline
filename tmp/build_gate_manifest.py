@@ -66,6 +66,9 @@ MANUAL_COST = {
     # Defender 实时扫描；不是判据本身的计算量。台账按中位登记（落在 fast），
     # 但 fast 档的墙钟估算要给这一条留余量 —— 别把它当成「0.5s 恒真」。
     "version_readers": 0.5,             # 中位 0.5s，尾部 19.8s（安全软件扫描）
+    # 2026-12-22 实测 0.21s（两轮各 0.08s 的 node 子进程 + 静态检查；直跑 3 次
+    # 为 0.21/0.20/0.22s）。它起 node 跑 apply()，不是纯读文件，所以不按 0.1 记。
+    "auto_update_probe_isolation": 0.3,
 }
 
 # 静态抽不出 deps 的 gate，逐个补上它真正守护的东西。
@@ -219,6 +222,12 @@ MANUAL_DEPS = {
                                 "plugins/dsh-auto-update/lib/inventory.js",
                                 "plugins/dsh-auto-update/lib/market-source.js",
                                 "plugins/dsh-auto-update/lib/update.js"],
+    # 探针隔离判据守的是 index.js（探针落点与 origin）与 smoke.mjs（必须重定向）。
+    # 它不读 lib/* —— 所以不要照抄 auto_update 那一大串，否则 --changed 会给一个
+    # 无关的 lib 改动多跑一次 node 子进程。
+    "auto_update_probe_isolation": ["tmp/gate_auto_update_probe_isolation.py",
+                                    "plugins/dsh-auto-update/index.js",
+                                    "plugins/dsh-auto-update/smoke.mjs"],
 }
 
 # 这些 gate 判的不是某个 ops 文件，而是「runner 自己」或「台账本身」。

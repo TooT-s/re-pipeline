@@ -49,11 +49,16 @@ UTC8 = timezone(timedelta(hours=8))
 TARGETS: list[tuple[str, Path]] = [
     ("AGENTS.md", ROOT / "AGENTS.md"),
     (".pre-commit-config.yaml", ROOT / ".pre-commit-config.yaml"),
+    (".semgrep.yml", ROOT / ".semgrep.yml"),
     ("verify/ledger.tsv", ROOT / "verify" / "ledger.tsv"),
     (".dsh/pipeline-inventory.tsv", ROOT / ".dsh" / "pipeline-inventory.tsv"),
     (".dsh/skills/**", ROOT / ".dsh" / "skills"),
+    (".dsh/commands/**", ROOT / ".dsh" / "commands"),
     ("scripts/**", ROOT / "scripts"),
     ("dsh-home/hooks.json", DSH_HOME / "hooks.json"),
+    # mcp.json 是本机 MCP server 注册表；DSH 升级的必查脆点之一（§四.3c）。
+    # 缺文件时 save() 会记进 meta["missing"]，不会静默漏掉。
+    ("dsh-home/mcp.json", DSH_HOME / "mcp.json"),
     (f"dsh-home/profiles/{PROFILE}/cordis.patch.yml",
      DSH_HOME / "profiles" / PROFILE / "cordis.patch.yml"),
 ]

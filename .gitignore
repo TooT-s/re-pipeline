@@ -235,6 +235,10 @@ corpus/**/*.part
 #   check-ignore 对 negation 规则会报出「IGNORED <- !/xxx」这种自相矛盾的行，
 #   拿它当判据会得出「已放行」的错误结论（本文件里所有 negation 都这样）。
 !/.pre-commit-config.yaml
+# 层 2 规则轴同理：规则写在 .semgrep.yml 里，不入库就等于「谁本地装了 semgrep
+# 谁才有规则轴」，干净克隆里层 2 直接少一轴。2026-12-23 补（这条一开始漏了，
+# 用 `git add --dry-run .semgrep.yml` 才发现它 rc=1）。
+!/.semgrep.yml
 
 # 闸门脚本：入口本体（.py 直跑 / .sh 走 bash / .ps1 走 Windows 原生）。
 !/scripts/

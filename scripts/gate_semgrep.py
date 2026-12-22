@@ -26,6 +26,17 @@
     「工具没装所以跳过」正是 §6.7 第 3 条禁止的降级。
 
 退出码：0=通过 / 1=拦截（有命中或缺工具）/ 2=参数或配置错误。
+
+「2 = 参数或配置错误」的确切范围（2026-12-23 审查修正，原先写在这里却在代码里
+静默降级成 0 —— 声称的契约和实现不一致，就是 §6.2.1.6 说的「以为有保护，
+其实没有」）：
+
+  - 规则文件缺失（`CONFIG` 不存在）；
+  - 传入**目录**：本闸门只扫文件，`gate_semgrep.py scripts` 不会扫整目录；
+  - 传入**不存在的路径**：静默跳过等于把「拼错了」报成绿。
+
+「0 = 通过」也包括「本次改动没有需要过规则轴的文件」（例如只改了 .md）：
+那不是参数错误，是本次改动确实落在规则轴范围外，会往 stderr 写一行说明留痕。
 """
 
 from __future__ import annotations
@@ -37,7 +48,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG = ROOT / ".semgrep.yml"
+# 允许契约测试注入一个不存在的规则路径，用来验证「缺规则必须 exit 2」这条分支
+# （否则该分支没有判据，改坏了也没人知道）。生产路径不设该变量；设了只会让
+# 闸门更严——配置找不到就红。
+_cfg_env = os.environ.get("PIPELINE_SEMGREP_CONFIG")
+CONFIG = (ROOT / _cfg_env) if _cfg_env else (ROOT / ".semgrep.yml")
 
 # 只对这些后缀跑 semgrep；其余（.md/.tsv/.log/二进制）不参与规则轴。
 SCAN_EXTS = {".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".tsx",
@@ -45,6 +60,16 @@ SCAN_EXTS = {".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".tsx",
 
 
 def main(argv: list[str]) -> int:
+    # 证据可读性：本文件的提示是中文，默认会按系统代码页（本机 GBK/936）写
+    # stderr，而上层契约测试按 utf-8 解码 → 拿到的是乱码（审查实测：
+    # `:: ��2 ������ FAIL��semgrep ���� PATH��`）。判据只看退出码，结论不受
+    # 影响，但「拦住了却说不出为什么」等于把证据毁了。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError):   # 被重定向成不可重配置的流时放弃
+            pass
+
     if not CONFIG.is_file():
         sys.stderr.write(f"层2 规则轴未生效：缺规则文件 {CONFIG}\n")
         return 2
@@ -58,10 +83,30 @@ def main(argv: list[str]) -> int:
         )
         return 1
 
-    targets = [
-        p for p in argv
-        if Path(p).suffix.lower() in SCAN_EXTS and (ROOT / p).exists()
-    ]
+    targets: list[str] = []
+    problems: list[str] = []
+    for raw in argv:
+        path = Path(raw)
+        resolved = path if path.is_absolute() else (ROOT / raw)
+        if resolved.is_dir():
+            problems.append(f"不接受目录，本闸门只扫文件: {raw}")
+        elif not resolved.exists():
+            if resolved.is_symlink():
+                continue        # 坏软链：扫不了，但也不是调用者的参数错
+            problems.append(f"路径不存在: {raw}")
+        elif path.suffix.lower() in SCAN_EXTS:
+            targets.append(raw)
+
+    if problems:
+        for line in problems:
+            sys.stderr.write(f"层2 规则轴参数错误：{line}\n")
+        sys.stderr.write(
+            "退出码 2 = 参数或配置错误。\n"
+            "  - 要扫整目录请显式列文件，或直接用 `semgrep --config .semgrep.yml <dir>`；\n"
+            "  - 在 pre-commit 里本闸门由 staged 文件驱动，无需手工传目录。\n"
+        )
+        return 2
+
     if not targets:
         # 没有可扫文件不是失败：本 hook 对非代码改动不该报红。
         sys.stderr.write("层2 规则轴：本次改动无可扫文件，跳过（不是通过，是无输入）\n")

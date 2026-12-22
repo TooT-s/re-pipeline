@@ -137,10 +137,27 @@ export function makeBridgeRoutes(deps) {
   /**
    * 包一层统一错误翻译：任何 handler 抛错都变成 `{ok:false,error}`，
    * 而不是让 socket 挂着。
+   *
+   * `auth: 'anonymous'` 是**跨版本必需**的声明，不是放松：
+   *
+   * - DSH 0.2.2 的 `webServer.register(route)` 只读 `kind`/`path`，其余字段原样
+   *   存下、从不读取 —— 多这个键对它是惰性的。
+   * - DSH 0.3.0 加了一层认证：`WebRoute.auth` 缺省即 `'required'`
+   *   （`ws-030/lib/index.js:654 authPolicy = auth ?? "required"`），而
+   *   `'required'` 要求 `webserver/authorize` 的订阅者给出活的 Peer；没人订阅
+   *   时 `authorize()` 回落成 `{kind:'deny', status:503}`。本插件的
+   *   bridge 路由若不声明，0.3.0 上每个面板按钮都会静默变成
+   *   `503 authentication unavailable` —— 工具还能装、面板还能开，只有动作失败。
+   *
+   * 声明 `anonymous` 之后权限仍由 handler 自己把关（`isLocalRequest` 只放行
+   * loopback 与 `trustedHosts`），这与 0.2.2 上的既有行为完全一致：那边根本
+   * 没有认证层，唯一闸门就是这个 handler 检查。所以这里不是把闸门拆掉，
+   * 而是把「闸门在 handler 里」这件既成事实写进 0.3.0 看得懂的字段。
    */
   const route = (name, fn) => ({
     kind: 'exact',
     path: `${BRIDGE_PATH}/${name}`,
+    auth: 'anonymous',
     handler: async (req, res) => {
       if (!guard(req, res)) return
       const body = await readJsonBody(req)

@@ -42,7 +42,7 @@ import { createActions } from './lib/actions.js'
 import { createAuditJob } from './lib/audit-job.js'
 import { resolveSkillSource, readSkillSidecars, findGithubToken, normalizeSkillBody, fetchCandidateBodyDetailed } from './lib/skill-source.js'
 import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync, copyFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { exec, execSync } from 'node:child_process'
 import { AsyncResource } from 'node:async_hooks'
@@ -1949,12 +1949,38 @@ export function apply(ctx, config) {
   // 诊断探针（临时）：把「这一代代码是否被加载、bridge 是否挂上」写进文件。
   // 宿主替换已装包的 JS 模块代需要重启，仅 install_bundle 才有 HMR 快路径 ——
   // 所以必须有一条能区分「代码没加载」与「代码加载了但 webServer 拿不到」的证据。
+  //
+  // 探针路径必须可重定向，且必须自报「是谁写的」：
+  //
+  //   1. smoke.mjs 用**假 ctx** 驱动 apply()，那个 ctx 没有 inject，于是探针
+  //      写下的 `hasInject:false` 与真实宿主无关 —— 它只是测试替身不完整。
+  //   2. 探针文件是**固定路径**，任何一次 smoke 都会覆盖真实宿主的证据。
+  //      上述两条合起来曾让「宿主有 inject、bridge 正常」被读成
+  //      「0.3.0 去掉了 ctx.inject」——一次完整的误诊。
+  //
+  // 所以：路径可由 DSH_AU_PROBE_FILE 重定向（smoke 指向临时文件），
+  // 并记录 origin，使「测试写的」与「宿主写的」在文件里就能分辨。
+  //
+  // 2026-12-22 二次修正 —— `origin` 只回答了「有没有设环境变量」，没回答
+  // 「这一进程是不是宿主」。实测踩到：一个**不带** DSH_AU_PROBE_FILE 的
+  // 一次性插桩脚本（pid 57500）写了 origin:'host'，然后进程退出，留下的
+  // 文件与宿主写的一模一样。判断依据不能只有环境变量，还要能验证写者仍在。
+  // 所以同时记 `execPath` 与 `ppid`：宿主是 Electron/DSH 主进程，一次性
+  // 测试脚本是 node + 一个已消失的父进程，两者在落盘内容上即可区分。
+  const PROBE_FILE = process.env.DSH_AU_PROBE_FILE
+    || join(homedir(), '.dsh', 'auto-update', 'bridge-probe.json')
+  const PROBE_ORIGIN = process.env.DSH_AU_PROBE_FILE ? 'test' : 'host'
   const __probe = (stage, extra = {}) => {
     try {
-      const dir = join(homedir(), '.dsh', 'auto-update')
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, 'bridge-probe.json'), JSON.stringify({
+      mkdirSync(dirname(PROBE_FILE), { recursive: true })
+      writeFileSync(PROBE_FILE, JSON.stringify({
         pid: process.pid, stage, at: new Date().toISOString(),
+        origin: PROBE_ORIGIN,
+        // 写者的身份：`process.execPath` 区分 Electron 宿主与裸 node，
+        // `ppid` 让读的人能反查「这个 pid 早就退出了」。
+        execPath: process.execPath,
+        ppid: process.ppid,
+        argv1: process.argv[1] ?? null,
         hasInject: typeof ctx.inject === 'function',
         ...extra,
       }, null, 2))
