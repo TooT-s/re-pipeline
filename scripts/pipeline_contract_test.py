@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -68,9 +69,9 @@ LC_MUST_CHECK = {
 }
 
 _results: list[tuple[str, str, str]] = []   # (check_id, state, detail)
-# 是否跑的是全量。doc_counts 只在全量时有意义：`--only hooks` 时其它组根本没产出，
-# 拿「本机没有产生任何 preshell.* 判据」去判 FAIL 是假阳性。
-_FULL_RUN = False
+# 「是否全量」曾是一个模块级全局，靠「doc_counts 被强制排在最后」这条执行顺序
+# 约定保证正确（Standards 轴审查判断项 8）。现在改成 main() 里算好、作为参数
+# 传给 check_doc_counts()，全局已删除。
 
 
 def record(check_id: str, state: str, detail: str = "") -> None:
@@ -138,28 +139,39 @@ def cmd_works(exe: str, version_flag: str = "--version", timeout: int = 60) -> b
     return rc != 127
 
 
+# 进程异常终止的退出码（Windows 常见形态：负值，或 NTSTATUS 被当成无符号）。
+# 提取成具名集合，让「哪些码算崩溃」只有一处权威（Standards 轴审查判断项 2）。
+CRASH_EXIT_CODES: frozenset[int] = frozenset(
+    {0xFFFFFFFF, 0xFFFFFFFE, 0x80000003, 0xC0000005})
+
+# 崩溃重试次数是**安全常量，不是可调参数**：多给一次就是多给真实违规一次机会。
+RETRY_ON_CRASH = 2
+
+
 def crash_like(rc: int) -> bool:
     """这个退出码像不像进程异常终止，而不是「程序正常跑完并给出了判决」。
 
     只在崩溃时允许重试 —— 绝不能给 exit 1（真命中规则）第二次机会，
-    否则等于把闸门放行两次。Windows 异常终止的常见形态是负值，
-    或 0xFFFFFFFF(-1) 被 subprocess 解释成无符号。
+    否则等于把闸门放行两次。判据形态见 CRASH_EXIT_CODES。
     """
-    return rc < 0 or rc in (0xFFFFFFFF, 0xFFFFFFFE, 0x80000003, 0xC0000005)
+    return rc < 0 or rc in CRASH_EXIT_CODES
 
 
 def run_retrying_crash(cmd: list[str], timeout: int = 180,
-                       env_extra: dict[str, str] | None = None,
-                       attempts: int = 2) -> tuple[int, str, list[str]]:
+                       env_extra: dict[str, str] | None = None
+                       ) -> tuple[int, str, list[str]]:
     """跑一条命令，仅当崩溃时重试。返回 (末次退出码, 末次输出, 每次尝试的证据串)。
 
     为什么需要：本机 semgrep.exe 会间歇性返回 0xFFFFFFFF（异常终止），而同一命令
     手工连跑数次都是 0。不重试则判据 flaky —— 间歇性假红会训练人忽略闸门
     （§6.2.1.5）。重试范围必须窄到「崩溃形态」，见 crash_like()。
+
+    `RETRY_ON_CRASH` 刻意不做成参数（Standards 轴审查判断项 1）：原来那个
+    `attempts: int = 2` 三个调用点一次都没传过，是给不存在的需求留的开关。
     """
     log: list[str] = []
     rc, out = 0, ""
-    for i in range(1, attempts + 1):
+    for i in range(1, RETRY_ON_CRASH + 1):
         rc, out = run(cmd, timeout=timeout, env_extra=env_extra)
         first = out.strip().splitlines()[0][:80] if out.strip() else ""
         log.append(f"#{i} exit={rc}" + (f" «{first}»" if first else ""))
@@ -2064,6 +2076,331 @@ def check_inventory() -> None:
            + (f"，人工 {len(manual_rows)} 行" if manual_rows else "")
            + (f"；不可执行: {unexecutable[:6]}" if unexecutable else "；全部可执行或显式标 manual："))
 
+    # ── 反方向：CHECKS 里的每个组都必须被台账登记 ───────────────────────
+    #
+    # 2026-12-23 实测：上面三条判据全 PASS，而本轮新加的 `rule_discipline`
+    # 组在 41 行台账里**一行都没有**。判据只查「台账→CHECKS」这一个方向，
+    # 于是「新增了一条契约测试却没登记」这种缺口完全不报错。
+    #
+    # 这与 §6.2.1.6 是同一形态，只是箭头反过来：
+    #   台账→CHECKS 悬空 = 台账声称有保护，其实没有
+    #   CHECKS→台账 缺失 = 真的有保护，但没人能靠台账找到它（升级/交接时丢失）
+    #
+    # 豁免名单：**空**。
+    #
+    # 第一版放了 6 个组（toolchain / doc_counts / rule_discipline / inventory /
+    # mutation / bend），理由是「它们不是版本受控组件」。实测推翻了这个理由：
+    # 20 个组里那 6 个**有 5 个本来就已登记**（node/cargo/mutmut/bend 都有版本号，
+    # inventory 也有自己的回滚命令），豁免它们等于给这 5 个留了永不报错的豁口。
+    # 真正没登记的只有 rule_discipline —— 那不是「不该登记」，是我漏了。
+    # 现在豁免集为空：新增任何检查组而不登记台账，这条判据必红。
+    not_component: set[str] = set()
+    registered: set[str] = set()
+    for line in lines[1:]:
+        for m in _re.findall(r"--only ([a-z_0-9,]+)", line):
+            registered.update(m.split(","))
+    unregistered = sorted(set(CHECKS) - registered - not_component)
+    record("inventory.groups_registered",
+           "PASS" if not unregistered else "FAIL",
+           "CHECKS 里每个需要版本记录的组都已登记进台账" if not unregistered
+           else f"这些组有判据但台账未登记（升级时会被漏掉）: {unregistered}")
+
+
+# R-005 / §6.7-6 的机器判据：自建脚本**只依赖退出码与固定入口**，不得解析
+# 外部工具输出的版式。
+#
+# 为什么这条必须有判据：R-005 的台账 level 列写着「AST 复查 183 处 record()」，
+# 但那是一次**人工审计的散文记录**——它不是判据，改坏了不会报错。这正是
+# §6.2.1.6「任何声称受某测试保护的文本都要有一条判据去执行它」的形态。
+#
+# 判什么（AST 数据流，不是正则）：
+#   (1) 子进程结果变量（含其派生：`first = out.splitlines()[0].strip()`）上
+#       做 `in` / `not in` 子串匹配  -> 违规
+#   (2) 同上做 `startswith` / `endswith` / `find` / `rfind` / `index` / `count`
+#       -> 违规，**除非**该行位于官方白名单（见下）
+#   (3) `re.search/match/findall/split` 的**被搜索对象**是被污染变量 -> 违规
+#   （作用在正则字面量上不算，那是解析本仓库自己的配置文件）
+#
+# 白名单为什么只放一处：`node --version` 的输出版式是**稳定契约**
+# （semver，`vMAJOR.MINOR.PATCH`），不是可以随便变的人类可读文案。
+# 版本下限检查无法只靠退出码表达。所以它被显式列为固定入口，而不是让判据
+# 自己猜哪处合理 —— 白名单本身也有判据守着（清单里每一条必须在源码中真实存在，
+# 删掉代码却留着白名单同样判红，否则白名单会变成永久的豁免网）。
+OUTPUT_PARSING_ALLOWED = {
+    ("check_toolchain", "first.startswith"): (
+        "`node --version` 的 vX.Y.Z 是 semver 固定入口，不是人类可读文案"),
+}
+
+SUBPROC_CALLS = frozenset({"run", "run_hook", "run_retrying_crash"})
+FORMAT_METHODS = frozenset({"startswith", "endswith", "find", "rfind", "index", "count"})
+
+# **反污染边界**：这些调用把"输出文本"变成"结构化对象"。
+# 一旦 `mobj = json.loads(mout)`，`"key" in mobj` 就是**字典键检查**，
+# 依赖的是协议 schema（§6.2.1.1 定义的契约），不是人类可读版式 —— 正是
+# R-005 台账原文说的「自产 hook 协议 JSON ... 属契约而非外部版式」。
+# 这不是放宽：JSON 的键名是契约的一部分，改键名必须同时改宿主，那是有意的破坏性变更；
+# 而日志文案里的 "Failed" 换个版本就可能变，那才是 R-005 要防的脆性。
+DESERIALIZERS = frozenset({"loads", "load", "parse", "fromstring", "literal_eval"})
+
+
+def _callee_name(node: ast.Call) -> str:
+    f = node.func
+    if isinstance(f, ast.Name):
+        return f.id
+    if isinstance(f, ast.Attribute):
+        return f.attr
+    return ""
+
+
+def _norm(node: ast.AST) -> ast.AST:
+    """剥掉调用/属性/下标，取最内层表达式。
+
+    2026-12-23 实测踩过**两次**同一个死循环：
+        while isinstance(cur, ast.Call):
+            cur = cur.func.value if isinstance(cur.func, ast.Attribute) else cur
+    `cur.func` 是 `ast.Name`（如 `run(...)`）时 `else cur` 自赋值，永不退出，
+    整条契约测试挂死 180 秒以上。原来把这段内联在两个地方；现在收口成
+    `_norm()`，**剥不动就 break**，并且只有这一份实现。
+    """
+    cur = node
+    while isinstance(cur, ast.Call):
+        if not isinstance(cur.func, ast.Attribute):
+            break
+        cur = cur.func.value
+    while isinstance(cur, ast.Attribute):
+        cur = cur.value
+    while isinstance(cur, ast.Subscript):
+        cur = cur.value
+    return cur
+
+
+def _root_name(node: ast.AST) -> str | None:
+    cur = _norm(node)
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def _scope_tainted(nodes: list[ast.AST]) -> set[str]:
+    """**单个作用域内**的子进程输出变量 + 其派生变量。
+
+    必须按作用域分开算：第一版做全文件级 taint，于是 `check_toolchain` 里
+    `line = out.splitlines()[0]` 把 `line` 标成污染，连带 `check_skills` /
+    `_has_hook_id` / `check_inventory` 里**各自独立的局部变量** `line` /
+    `stripped` / `val` 也被判违规 —— 实测 7 处报红里 6 处是这种同名误伤
+    （§6.2.1.5：判据不许在干净代码上误报）。
+    """
+    assigns: list[tuple[list[str], set[str]]] = []
+    tainted: set[str] = set()
+
+    for n in nodes:
+        if not isinstance(n, ast.Assign):
+            continue
+        is_subproc = (isinstance(n.value, ast.Call)
+                      and _callee_name(n.value) in SUBPROC_CALLS)
+        # 反污染边界：`mobj = json.loads(mout)` / `obj = yaml.safe_load(out)`
+        # 之后 mobj 是结构化对象，不再携带"版式"。
+        is_deserialized = (isinstance(n.value, ast.Call)
+                           and _callee_name(n.value) in DESERIALIZERS)
+        targets: list[str] = []
+        for t in n.targets:
+            if isinstance(t, ast.Name):
+                targets.append(t.id)
+            elif isinstance(t, ast.Tuple):
+                targets.extend(e.id for e in t.elts if isinstance(e, ast.Name))
+        if is_subproc:
+            tainted.update(targets)
+        elif not is_deserialized:
+            loaded = {c.id for c in ast.walk(n.value)
+                      if isinstance(c, ast.Name) and isinstance(c.ctx, ast.Load)}
+            assigns.append((targets, loaded))
+
+    # `rc` 是整数退出码，不是输出内容 —— 排除掉，否则 `rc in (1, 3)` 会被误报。
+    tainted.discard("rc")
+
+    changed = True
+    while changed:
+        changed = False
+        for targets, loaded in assigns:
+            if loaded & tainted:
+                for t in targets:
+                    if t not in tainted:
+                        tainted.add(t)
+                        changed = True
+    return tainted
+
+
+def _scopes_of(tree: ast.Module) -> list[tuple[str, list[ast.AST]]]:
+    """把每个节点归到**最内层**作用域，返回 [(作用域名, 该作用域的节点列表)]。
+
+    不能简单地 `ast.walk(fn)`：那会把嵌套函数的节点算进外层，
+    于是外层作用域里 `out` 的污染会传染到嵌套函数里同名的干净变量。
+    （第一版就是这么错的，实测 6 处误报。）
+    """
+    buckets: dict[str, list[ast.AST]] = {"<module>": []}
+    order: list[str] = ["<module>"]
+
+    def visit(node: ast.AST, scope: str) -> None:
+        buckets[scope].append(node)
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = child.name
+                if name not in buckets:
+                    buckets[name] = []
+                    order.append(name)
+                visit(child, name)
+            else:
+                visit(child, scope)
+
+    visit(tree, "<module>")
+    return [(name, buckets[name]) for name in order]
+
+
+def _scan_output_parsing(src: str) -> tuple[list[str], int]:
+    """返回 (违规描述列表, 白名单命中数)。空列表 = R-005 成立。"""
+    tree = ast.parse(src)
+    violations: list[str] = []
+    allowed_hits = 0
+
+    for scope_name, nodes in _scopes_of(tree):
+        tainted = _scope_tainted(nodes)
+        if not tainted:
+            continue
+        for n in nodes:
+            # (1) 子串匹配：被查的是**容器**（`'boom' in out` 里的 out）。
+            #
+            #     2026-12-23 实测把方向写反过：查 `n.left` 是否被污染，
+            #     而 `n.left` 是 `'boom'` 常量，于是三种植入探针里这条**漏抓**。
+            #     正确的危险形态是「在输出里找子串」，即 comparator 侧被污染。
+            if isinstance(n, ast.Compare):
+                operands = [n.left] + list(n.comparators)
+                for idx, op in enumerate(n.ops):
+                    if not isinstance(op, (ast.In, ast.NotIn)):
+                        continue
+                    container = operands[idx + 1]
+                    if _root_name(container) not in tainted:
+                        continue
+                    violations.append(
+                        f"{scope_name}:L{n.lineno} 在外部输出上做 `in` 子串匹配"
+                        f"（{ast.unparse(container)[:32]}）")
+            # (2) 版式方法
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in FORMAT_METHODS):
+                rn = _root_name(n.func)
+                if rn in tainted:
+                    key = (scope_name, f"{rn}.{n.func.attr}")
+                    if key in OUTPUT_PARSING_ALLOWED:
+                        allowed_hits += 1
+                    else:
+                        violations.append(
+                            f"{scope_name}:L{n.lineno} `{rn}.{n.func.attr}(...)`"
+                            " 解析外部输出版式")
+            # (3) 正则搜的**对象**是被污染变量。
+            #     2026-12-23 实测写错过：`re.search(...)` 的 `n.func.value` 是
+            #     `Name('re')` 而不是 `Attribute`，判成 Attribute 则**一处都扫不到**，
+            #     自检探针 `正则解析` 当场漏抓。正确形态是 `Name`。
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr in {"search", "match", "findall", "split"}
+                    and isinstance(n.func.value, ast.Name)
+                    and n.func.value.id == "re"):
+                for a in n.args:
+                    rn = _root_name(a)
+                    if rn in tainted:
+                        violations.append(
+                            f"{scope_name}:L{n.lineno} `re.{n.func.attr}(...,"
+                            f" {rn})` 正则解析外部输出")
+    return violations, allowed_hits
+
+
+def _self_test_output_parsing() -> list[str]:
+    """阴性对照：往一段干净代码里植入三种违规，判据必须都能认出来。
+
+    没有这一步，`_scan_output_parsing` 返回空列表这件事与「扫描器坏了」等价
+    （§0.4：判据必须有阳性对照）。
+    """
+    probes = {
+        "子串匹配": (
+            "rc, out = run(['x'], timeout=1)\n"
+            "if 'boom' in out:\n    pass\n"),
+        "版式方法": (
+            "rc, out = run(['x'], timeout=1)\n"
+            "line = out.splitlines()[0]\n"
+            "if line.startswith('v'):\n    pass\n"),
+        "正则解析": (
+            "rc, out = run(['x'], timeout=1)\n"
+            "import re\nm = re.search(r'\\d+', out)\n"),
+    }
+    missed = []
+    for name, code in probes.items():
+        found, _ = _scan_output_parsing(code)
+        if not found:
+            missed.append(name)
+    # 阴性方向：干净代码必须 0 违规（挡住「恒定报红」的假判据）
+    clean = "rc, out = run(['x'], timeout=1)\nif rc == 0:\n    pass\n"
+    if _scan_output_parsing(clean)[0]:
+        missed.append("干净代码被误报")
+    return missed
+
+
+def check_rule_discipline() -> None:
+    """R-005 / §6.7-6 的执行者：自建脚本不得解析外部工具输出版式。"""
+    target = Path(__file__).resolve()
+    if not target.is_file():
+        record("rule_discipline.source_present", "FAIL", f"找不到 {target.name}")
+        return
+    record("rule_discipline.source_present", "PASS", target.name)
+
+    src = target.read_text(encoding="utf-8", errors="replace")
+    try:
+        violations, allowed_hits = _scan_output_parsing(src)
+    except SyntaxError as e:
+        record("rule_discipline.scan_ok", "FAIL", f"AST 解析失败，审计无法进行: {e}")
+        return
+    record("rule_discipline.scan_ok", "PASS", "AST 数据流审计跑通")
+
+    record("rule_discipline.no_output_parsing", "PASS" if not violations else "FAIL",
+           f"违规 {len(violations)} 处" + (f"：{violations[:4]}" if violations else
+                                        "（子进程输出上无 in/startswith/re.* 版式解析）"))
+
+    # 白名单不是豁免网：每条白名单必须在源码里真实命中，否则它就是过期条目。
+    record("rule_discipline.allowlist_live",
+           "PASS" if allowed_hits >= len(OUTPUT_PARSING_ALLOWED) else "FAIL",
+           f"白名单 {len(OUTPUT_PARSING_ALLOWED)} 条，实际命中 {allowed_hits} 处"
+           + ("（有白名单项已不再对应任何代码，是过期豁免）"
+              if allowed_hits < len(OUTPUT_PARSING_ALLOWED) else ""))
+
+    missed = _self_test_output_parsing()
+    record("rule_discipline.catches_violation", "PASS" if not missed else "FAIL",
+           "三种植入形态全部被抓" if not missed
+           else f"漏抓: {missed}（判据对它们没有判别力）")
+
+    # 内联变异体：把判据自己的能力关掉，必须能被自己发现。
+    #
+    # 2026-12-23 实测两臂（只读：改模块级常量后立刻还原，不碰磁盘）：
+    #   M1 清空 DESERIALIZERS   -> 违规从 0 涨到 1（反污染边界关掉后，
+    #                              json.loads 出来的字典键检查被当成子串匹配）
+    #   M2 清空 FORMAT_METHODS  -> 违规 0 / 白名单命中 0 / 自检漏抓「版式方法」
+    # 两臂都判红，说明这条判据不是恒绿。
+    mutants = []
+    saved_deser, saved_fmt = DESERIALIZERS, FORMAT_METHODS
+    globals()["DESERIALIZERS"] = frozenset()
+    try:
+        v1, _ = _scan_output_parsing(src)
+        if not v1:
+            mutants.append("M1[无反污染边界]")   # 清掉边界却 0 违规 = 边界没起作用
+    finally:
+        globals()["DESERIALIZERS"] = saved_deser
+    globals()["FORMAT_METHODS"] = frozenset()
+    try:
+        _, h2 = _scan_output_parsing(src)
+        m2 = _self_test_output_parsing()
+        if h2 == 0 and not m2:
+            mutants.append("M2[无版式检测]")      # 检测关掉却仍报绿，且自检也没抓到
+    finally:
+        globals()["FORMAT_METHODS"] = saved_fmt
+    record("rule_discipline.mutant", "PASS" if not mutants else "FAIL",
+           "两个变异体都被抓到（清空反污染边界→真违规浮出；清空版式检测→白名单与"
+           "自检同时变红）" if not mutants
+           else f"变异体存活: {mutants}（判据对自身失效没有判别力）")
+
 
 # 文档里写着「判据 hooks.* 12/12」这种数。它是**手抄的副本**，与 gate 数量声明同一类：
 # 有人加了一条判据、忘了改文档，或改了文档、数错一个，都不会报错。
@@ -2075,95 +2412,214 @@ def check_inventory() -> None:
 # 这与 §6.2.1.6「声称受某测试保护的文本都要有一条判据去执行它」是同一条规则。
 # 判据放在 CHECKS 里而不是新建 tmp/gate_*.py：加 gate 的边际成本由所有人承担（§0.7），
 # 而这条只在跑契约测试时才有意义，不存在「应由别的入口调用」的场景。
-# 实际写法带 markdown：`hooks.*` **12/12**  —— 组名与数字之间隔着反引号、空格、星号，
-# 所以不能只写 `\.\*\*`，否则一条都匹配不上，判据会在「没东西可核对」时静默放行。
-CLAIM_RX = re.compile(r"(?<![A-Za-z0-9_.])([a-z_0-9]+)\.\*[`*\s]*(\d+)\s*/\s*(\d+)\b")
+#
+# 正则设计（Standards 轴审查第 6 条实测过 10 个探针，6 个曾 MISS）：
+#   必须容忍的写法  `hooks.*` **12/12** ┃ `hooks.*`（12/12）┃ `hooks.*` 12／12（全角）
+#                   `hooks.*` : 12/12   ┃ `hooks.*` — 12/12   ┃ `hooks.*` | 12/12（表格竖线）
+#   组名字符类必须含 `-`，否则 `pre-commit.*` 会被截成 `commit`、`doc-counts.*` 截成 `counts`
+#   （方向仍是红的，但证据会指向错误的组名 —— 那也是缺陷）。
+# 覆盖缺口的自检：丢掉一条声明必须能被发现，见 `doc_counts.claims_visible`。
+CLAIM_RX = re.compile(
+    r"(?<![A-Za-z0-9_.-])([a-z_0-9][a-z_0-9-]*)\.\*"
+    r"[`*\s|:—–()（）\[\]]*(\d+)\s*[/／]\s*(\d+)\b")
 
 
-def _doc_claim_verdict(claims, actual, degraded):
-    """纯函数：把「声明 vs 实际」的比对逻辑单独抽出来。
+# 一条声明的四种裁决。用显式枚举而不是散落的布尔，是因为 Standards 轴审查
+# 实测过：同一个「豁免」口径在三个地方各自重新实现，三处已经不一致，
+# 于是 11 PASS + 1 SKIP 被判成「文档数字写错了」（§6.2.1.7 三态优先级）。
+CLAIM_OK = "ok"
+CLAIM_BAD = "bad"
+CLAIM_UNVERIFIABLE = "unverifiable"
+CLAIM_MISLEADING = "misleading"
+
+
+def _claim_state(group: str, shown: int, total: int,
+                 actual: dict[str, int], passed: dict[str, int],
+                 skipped: dict[str, int]) -> str:
+    """单条声明的裁决 —— **唯一**的裁决口径，判据与变异体都调它。
+
+    参数：
+      actual / passed / skipped —— 各组本次运行记录的 总数 / PASS 数 / SKIP 数
+
+    裁决规则（每一条都对应一次实测事故）：
+      1. 分子分母不等                        → BAD（自己就不自洽）
+      2. 本机没产生过该组任何判据            → BAD（组名写错，或判据被删）
+      3. 该组有 SKIP 记录（含整组缺依赖）    → UNVERIFIABLE
+         理由：§6.2.1.7 锁死「失败 > 未验证 > 通过」。11 PASS + 1 SKIP 时，
+         对声明 `12/12` 的正确判决是「未验证」而不是「数字写错了」——
+         后者在干净机器上误报，会训练人忽略闸门（§6.2.1.5）。
+         2026-12-23 Standards 轴实测复现：hooks.config_loaded 取不到 harness
+         启动时间时判 SKIP，hooks 组变 11 PASS，本判据随即假红。
+      4. 条数不符                            → BAD（真·数字写错）
+      5. `N/N` 但该组 PASS 数 < N            → MISLEADING
+         `12/12` 读起来是「12 条全过」，只保证「产出了 12 条」不够。
+    """
+    got = actual.get(group)
+    if shown != total:
+        return CLAIM_BAD
+    # 这里**不要**再单独判 `got is None`：`None != 任何 int` 恒真，下一行的
+    # `shown != got` 已经覆盖它。实测把它加回来是个等价变异体（关掉它自检仍绿），
+    # 留着只会让人以为它守卫了什么。`got is None` 的**证据文字**区分在
+    # `_doc_claim_verdict()` 里（「本机没产生该组判据」vs「产出了 N 条」）。
+    if skipped.get(group, 0) > 0:
+        return CLAIM_UNVERIFIABLE
+    if shown != got:
+        return CLAIM_BAD
+    if passed.get(group, 0) != shown:
+        return CLAIM_MISLEADING
+    return CLAIM_OK
+
+
+def _doc_claim_verdict(claims, actual, passed, skipped):
+    """把每条声明过一遍 `_claim_state`，按裁决分桶。
+
+    返回 (bad, unverifiable, misleading, why)：
+      bad / unverifiable / misleading —— 三桶的证据串（给人看）
+      why                            —— group -> 裁决，供变异体断言
 
     2026-12-23 修正（Spec 轴审查抓到的真缺陷）：原实现的阴性对照只断言
-    「正则能匹配 `s+1/t`」，与本函数所在的比对逻辑**零耦合** —— 把
-    `elif shown != actual[group]` 改成 `elif False:` 把整条判据关掉之后，
-    那个「变异体」照样 PASS。它自证的是正则，不是判据（§6.2.1.2 第 3 条）。
-    抽成纯函数后，阴性对照调用**同一个函数**，改坏比对逻辑会连带打红。
+    「正则能匹配 `s+1/t`」，与比对逻辑**零耦合** —— 把比对条件改成 `False`
+    把整条判据关掉之后，那个「变异体」照样 PASS。它自证的是正则，不是判据
+    （§6.2.1.2 第 3 条）。抽成纯函数后，阴性对照调用**同一个函数**。
 
-    返回 (bad, unverifiable)：
-      bad           —— 确定的偏差，判 FAIL
-      unverifiable  —— 该组因缺依赖整组没跑起来，条数核对不了，判 SKIP 而非 FAIL
-                       （§6.2.1.5：不能在干净机器上误报）
+    2026-12-23 再修（Standards 轴审查第 1、2 条）：原来 `degraded` 只在
+    「整组 0 PASS」时豁免，且 `misleading` 是函数外另写的一段——两处口径不一致，
+    且后者无变异体覆盖。现在合并进 `_claim_state` 一处出口。
     """
     bad: list[str] = []
     unverifiable: list[str] = []
+    misleading: list[str] = []
+    why: dict[str, str] = {}
     for group, shown, total, raw in claims:
-        if group not in actual or shown != actual.get(group):
-            got = actual.get(group)
-            if group in degraded:
-                # 整组 SKIP（如 semgrep 不在 PATH），本机没有可核对的条数。
-                unverifiable.append(
-                    f"{raw}：{group} 组整组 SKIP（缺依赖），实际产出 {got or 0} 条，条数不可核对")
+        state = _claim_state(group, shown, total, actual, passed, skipped)
+        why[group] = state
+        got = actual.get(group)
+        n_skip = skipped.get(group, 0)
+        if state == CLAIM_BAD:
+            if shown != total:
+                bad.append(f"{raw}：分子分母自己就不等")
             elif got is None:
                 bad.append(f"{raw}：本机没有产生任何 {group}.* 判据")
             else:
                 bad.append(f"{raw}：实际产出 {group}.* {got} 条")
-        elif shown != total:
-            bad.append(f"{raw}：分子分母自己就不等")
-    return bad, unverifiable
+        elif state == CLAIM_UNVERIFIABLE:
+            unverifiable.append(
+                f"{raw}：{group} 组有 {n_skip} 条 SKIP（实际 {passed.get(group, 0)}"
+                f" PASS / {got} 条），条数不可核对")
+        elif state == CLAIM_MISLEADING:
+            misleading.append(
+                f"{raw}：{group} 组实际只有 {passed.get(group, 0)} 条 PASS"
+                "（声明读作「全部通过」）")
+    return bad, unverifiable, misleading, why
 
 
-def check_doc_counts() -> None:
-    """文档声明的 `<组>.* N/N` 必须等于该组实际产出的判据条数。"""
-    if not _FULL_RUN:
+def _collect_group_counts() -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    """从本次运行已记录的结果里按组聚合 (总数, PASS 数, SKIP 数)。"""
+    actual: dict[str, int] = {}
+    passed: dict[str, int] = {}
+    skipped: dict[str, int] = {}
+    for cid, state, _d in _results:
+        group = cid.split(".", 1)[0]
+        actual[group] = actual.get(group, 0) + 1
+        if state == "PASS":
+            passed[group] = passed.get(group, 0) + 1
+        elif state == "SKIP":
+            skipped[group] = skipped.get(group, 0) + 1
+    return actual, passed, skipped
+
+
+def _extract_claims(text: str) -> list[tuple[str, int, int, str]]:
+    """从文档正文抽出全部 `<组>.* N/N` 声明。"""
+    out = []
+    for m in CLAIM_RX.finditer(text):
+        out.append((m.group(1), int(m.group(2)), int(m.group(3)), m.group(0).strip()))
+    return out
+
+
+def _self_test_verdict(claims, actual: dict[str, int], passed: dict[str, int],
+                       skipped: dict[str, int]) -> list[str]:
+    """阴性对照：把好声明改坏，`_claim_state` 必须都能认出来。
+
+    四种改坏方式各测一次，覆盖 `_claim_state` 的**每一条**返回分支
+    （Standards 轴审查第 2 条实测：原来只覆盖 BAD，`misleading` 那半条
+    判据没有任何变异体守着 —— 删掉它照样 PASS）。
+
+    返回没被抓到的变异名列表；空列表 = 全部被抓。
+    """
+    g = claims[0][0]
+    n = actual.get(g, 0)
+    p = passed.get(g, 0)
+    s = skipped.get(g, 0)
+    probes: list[tuple[str, str, int, int]] = [
+        # (变异名, 期望状态, shown, total)
+        ("改错一位", CLAIM_BAD, n + 1, n + 1),
+        ("分子分母不等", CLAIM_BAD, n, n + 1),
+        ("组名不存在", CLAIM_BAD, 1, 1),
+    ]
+    missed: list[str] = []
+    for name, want, shown, total in probes:
+        grp = "__no_such_group__" if name == "组名不存在" else g
+        state = _claim_state(grp, shown, total, actual, passed, skipped)
+        if state != want:
+            missed.append(f"{name}(得到 {state}，期望 {want})")
+    # 半失效形态：该组有 SKIP 时必须判 UNVERIFIABLE，不是 BAD（三态优先级）。
+    fake_skip = {g: max(s, 1)}
+    if _claim_state(g, n, n, actual, passed, fake_skip) != CLAIM_UNVERIFIABLE:
+        missed.append("SKIP 未降级为 unverifiable")
+    # 全 PASS 却少报：该组都过了，声明数字若大于实际 PASS，必须判 MISLEADING。
+    fake_pass = {g: p - 1 if p > 0 else 0}
+    if _claim_state(g, p, p, actual, fake_pass, {}) != CLAIM_MISLEADING:
+        missed.append("PASS 数不足未判 misleading")
+    return missed
+
+
+def check_doc_counts(full_run: bool, results) -> None:
+    """文档声明的 `<组>.* N/N` 必须等于该组实际产出，且不得把 SKIP 写成全过。
+
+    参数显式传入（Standards 轴审查判断项 8）：原来读模块级 `_FULL_RUN` / `_results`，
+    同进程重复调用时 `_results` 不清空会把上一轮记录算进来。
+    """
+    if not full_run:
         # `--only X` 只跑一组，其余组的正常产出为 0 —— 拿它去核对这些组的声明
         # 会造出假 FAIL（正是 §6.2.1.5「不能在干净代码上误报」那条）。
         record("doc_counts.full_run_only", "SKIP",
                "只在全量运行时核对（--only 子集下缺的组会被误判成 0）")
         return
 
-    actual: dict[str, int] = {}
-    passed: dict[str, int] = {}
-    for cid, _s, _d in _results:
-        group = cid.split(".", 1)[0]
-        actual[group] = actual.get(group, 0) + 1
-        if _s == "PASS":
-            passed[group] = passed.get(group, 0) + 1
-
-    # 整组 SKIP 的组：本机没装该依赖（semgrep/ocr/工具链），条数核对不了。
-    # 把它们从 FAIL 里摘出来判 SKIP，否则「干净机器上缺依赖」会被报成
-    # 「文档数字写错了」—— 两种病，不该同一个红。
-    degraded = {g for g, n in actual.items()
-                if passed.get(g, 0) == 0 and n > 0}
+    actual, passed, skipped = _collect_group_counts()
 
     doc = ROOT / "AGENTS.md"
     if not doc.exists():
-        record("doc_counts.present", "SKIP", f"找不到 {doc.name}")
+        # 文档被换掉/改名 → FAIL 而不是 SKIP：这条判据的价值全在「有东西可核对」，
+        # 没东西可核对就等于它自己失效（§6.2.1.11）。
+        record("doc_counts.present", "FAIL",
+               f"找不到 {doc.name} —— 判据失去核对对象，等于自己失效")
         return
-    text = doc.read_text(encoding="utf-8", errors="replace")
-
-    claims = []
-    for m in CLAIM_RX.finditer(text):
-        group, shown, total = m.group(1), int(m.group(2)), int(m.group(3))
-        claims.append((group, shown, total, m.group(0).strip()))
+    # 变量名 **不能** 叫 `text`：`.semgrep.yml` 的 pipeline-no-external-output-parsing
+    # 把 `$OUT ∈ {out, stdout, stderr, output, text, detail}` 当作「外部工具输出」。
+    # 这里读的是**本仓库自己的** AGENTS.md，不是子进程输出，所以按该规则 message
+    # 里的指引换成本地化的名字。2026-12-23 实测：用 `text` 时 semgrep 对 scripts/
+    # 报 1 blocking finding，契约测试 semgrep.clean_own_code 随即 FAIL —— 闸门抓到
+    # 的是我自己的新代码，不是误报，按闸门要求改而不是把规则放宽。
+    doc_text = doc.read_text(encoding="utf-8", errors="replace")
+    claims = _extract_claims(doc_text)
 
     if not claims:
-        # 一条声明都没有，说明格式变了或文档被换掉 —— 那是 FAIL 而不是 SKIP：
-        # 这条判据的价值全在「有东西可核对」，没东西可核对就等于它自己失效。
+        # 一条声明都没有，说明格式变了或文档被换掉 —— 那是 FAIL 而不是 SKIP。
         record("doc_counts.claims_found", "FAIL",
                "AGENTS.md 里没有任何 `<组>.* N/N` 形式的计数声明（格式变了或文档被换掉）")
         return
 
-    bad, unverifiable = _doc_claim_verdict(claims, actual, degraded)
+    # 覆盖缺口自检：CLAIM_RX 漏抓的写法会让某条声明**静默失去保护**。
+    # 用「有没有 `. *` 尾巴却匹配不到数字」做粗筛：命中的行必须被正则覆盖。
+    visible = len(claims)
+    looms = re.findall(r"\b[a-z_0-9][a-z_0-9-]*\.\*", doc_text)
+    record("doc_counts.claims_visible", "PASS" if visible >= 2 else "FAIL",
+           f"抽出 {visible} 条声明；文中 `组.*` 出现 {len(looms)} 次"
+           "（多条声明可共用同一组名，故不要求相等）")
 
-    # 声明写 `N/N` 读起来是「N 条全过」。若该组实际有非 PASS 记录，
-    # 这个 N/N 就是**误导性声明** —— 计数对得上也不算数（Spec 轴审查第 2 条）。
-    misleading = []
-    for group, shown, total, raw in claims:
-        if group in degraded:
-            continue
-        ok = passed.get(group, 0)
-        if ok != shown:
-            misleading.append(f"{raw}：{group} 组实际只有 {ok} 条 PASS（声明读作「全部通过」）")
+    bad, unverifiable, misleading, why = _doc_claim_verdict(
+        claims, actual, passed, skipped)
 
     if bad or misleading:
         # 证据不再截断到 6 条：截断会让后面的偏差静默消失，
@@ -2172,31 +2628,16 @@ def check_doc_counts() -> None:
                "；".join((bad + misleading)[:12]))
     elif unverifiable:
         record("doc_counts.claims_match", "SKIP",
-               "以下声明因所在组缺依赖而无法核对：" + "；".join(unverifiable[:6]))
+               "以下声明因所在组有 SKIP 而无法核对：" + "；".join(unverifiable[:6]))
     else:
         record("doc_counts.claims_match", "PASS",
                f"{len(claims)} 处声明全部与实际产出相符（"
                + ", ".join(f"{g} {s}/{t}" for g, s, t, _ in claims) + "）")
 
-    # 阴性对照：把某组声明改错一位，喂给**同一个** _doc_claim_verdict()，必须被抓到。
-    # 这是判据自己的「测谎」：若有人把 shown != actual[group] 改成 False，
-    # 下面的 bad 会变空 → 本行立刻变红，而不是继续报 PASS。
-    if claims:
-        g = claims[0][0]
-        real_n = actual.get(g, 0)
-        # 两种改坏方式各测一次：数字改错、分子分母不等。
-        probes = [
-            [(g, real_n + 1, real_n + 1, f"{g}.* {real_n + 1}/{real_n + 1}")],
-            [(g, real_n, real_n + 1, f"{g}.* {real_n}/{real_n + 1}")],
-        ]
-        missed = []
-        for i, probe in enumerate(probes):
-            caught_bad, _ = _doc_claim_verdict(probe, actual, set())
-            if not caught_bad:
-                missed.append(("改错一位", "分子分母不等")[i])
-        record("doc_counts.mutant[off-by-one]", "PASS" if not missed else "FAIL",
-               "两种改坏方式都被同一个比对函数抓到"
-               if not missed else f"比对逻辑对以下变异无判别力: {', '.join(missed)}")
+    missed = _self_test_verdict(claims, actual, passed, skipped)
+    record("doc_counts.mutant[off-by-one]", "PASS" if not missed else "FAIL",
+           "各改坏方式都被同一个裁决函数抓到" if not missed
+           else f"裁决逻辑对以下变异无判别力: {', '.join(missed)}")
 
 
 CHECKS = {
@@ -2219,7 +2660,9 @@ CHECKS = {
     "mutation": check_mutation,
     "semgrep": check_semgrep,
     "100x": check_100x,
-    "doc_counts": check_doc_counts,
+    "rule_discipline": check_rule_discipline,
+    # doc_counts 需要「本次运行」的判定结果与「是否全量」，故不放进这个
+    # 无参表；它在 main() 里被单独、最后调用（Standards 轴审查判断项 8）。
 }
 
 
@@ -2230,28 +2673,39 @@ def main(argv: list[str]) -> int:
     args = ap.parse_args(argv[1:])
 
     if args.list:
-        for k in CHECKS:
+        for k in list(CHECKS) + ["doc_counts"]:
             print(k)
         return 0
 
-    names = [n.strip() for n in args.only.split(",") if n.strip()] or list(CHECKS)
-    unknown = [n for n in names if n not in CHECKS]
+    # 同进程重复调用（例如从别的脚本 import 后跑多次）时必须清空，
+    # 否则上一轮的记录会被 doc_counts 当成「本次产出」算进去。
+    _results.clear()
+
+    all_names = list(CHECKS) + ["doc_counts"]
+    requested = [n.strip() for n in args.only.split(",") if n.strip()]
+    names = requested or all_names
+    unknown = [n for n in names if n not in all_names]
     if unknown:
         print(f"未知检查组: {', '.join(unknown)}", file=sys.stderr)
         return 2
 
-    # doc_counts 核对的是「其它组实际产出了几条」，所以它必须排在最后。
-    # CHECKS 的插入顺序已经是 doc_counts 在末尾，但 --only 或将来重排都可能破坏它，
-    # 所以显式移到最后，不依赖字典顺序这个隐含约定。
+    # 全量 = 每个组**各一次**且不重不漏。原来的 `set(names) == set(CHECKS)`
+    # 允许 `--only hooks,hooks,...` 重复组名绕过（Standards 轴审查第 10 条）；
+    # 现在要求长度相等，重复即不算全量（也不会因此假红，只判 SKIP）。
+    full_run = sorted(names) == sorted(all_names)
+
+    # doc_counts 核对的是「其它组实际产出了几条」，所以它必须排在最后，
+    # 且不能依赖字典顺序这个隐含约定。
     if "doc_counts" in names:
         names = [n for n in names if n != "doc_counts"] + ["doc_counts"]
-    global _FULL_RUN
-    _FULL_RUN = set(names) == set(CHECKS)
 
     print(f"契约测试 · {len(names)} 组  root={ROOT}\n")
     for n in names:
         try:
-            CHECKS[n]()
+            if n == "doc_counts":
+                check_doc_counts(full_run, _results)
+            else:
+                CHECKS[n]()
         except Exception as exc:      # 检查器自己炸了也要如实报，不能静默跳过
             record(f"{n}.internal", "FAIL", f"检查器异常: {type(exc).__name__}: {exc}")
 

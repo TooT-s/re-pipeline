@@ -80,7 +80,7 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | `D:/python.exe tmp/run_all_gates.py --changed` | 只跑 deps 与 git 改动相交的 | 秒级~分钟级 |
 | `D:/python.exe tmp/run_all_gates.py --only a,b` | 点名 | 视情况 |
 | `D:/python.exe tmp/run_all_gates.py --tier medium` | 中档 23 条 | 约 26 分钟 |
-| `D:/python.exe tmp/run_all_gates.py --full` | 全量 84 条 | **约 199 分钟** |
+| `D:/python.exe tmp/run_all_gates.py --full` | 全量 83 条 | **约 194 分钟** |
 
 ## 1. Code & documentation search: route it, never dump it
 
@@ -215,6 +215,7 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | 3 本地 | `/review` | 三轴：OCR（Standards）/ 100x judge（行为）/ Spec 轴（强模型） | 同 |
 | 4 证明 | 改 `*.bend` | `bend PROOF.bend`（仅新关键模块，见 6.3） | — |
 | 5 周期 | `/audit` | `ocr scan` + `mutmut run` + ledger stale 检查 | stryker（若启用） |
+| 贯穿（防腐层） | 任意改动后 | `rule_discipline.*`：AST 数据流审计，禁自建脚本解析外部输出版式（R-005 / §6.7-6） | 同 |
 
 - 本工作区**没有** ruff / mypy / tsc，它们不在允许安装清单内。层 1 用语言自带的
   编译/语法检查（`py_compile`、`node --check`）。用 `ruff`/`mypy`/`tsc` 当闸门
@@ -226,10 +227,10 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | 行 | 状态 | 证据 / 原因 |
 |---|---|---|
 | 1 编辑时（PostToolUse → `hook_post_edit.py`） | **已生效** | 三态出口实测：通过→零输出、失败→`decision:deny` 且回喂 `SyntaxError`、未验证→`additionalContext` 真到达（协议层实测 `ctx_len=170`）。判据 `hooks.*` **12/12**（含 `unverified_feedback_shape`、`post_edit_ascii_safe`、`post_edit_readonly`、`config_loaded` 与 2 个变异体）。后缀覆盖：`CODE_EXTS` **43 个全部落在 {真检查, 未验证}**，`.ps1/.psm1` 已由 `[Parser]::ParseFile` 真检查（双侧对照）。**变异体总数全仓 11 个**（hooks 2 + preshell 4 + lang_check 4 + doc_counts 1），实跑全部被抓，见 `scripts/pipeline_contract_test.py` 输出里的 `*.mutant[*]` 行；另有 `tmp/_mut_decl.py` 的 7 个 case 属孤儿文件、无执行路径引用，不计入 |
-| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **39/39**（分解：`blocks` 13 + `allows` 15 + `mutant` 4 + 单项 6〔adapter / wired / tolerates_bad_payload / ignores_edit_tools / readonly / reason_ascii_safe〕+ 汇总 1〔`mutants_all_caught`〕= 39）。活体实测：`Set-Content tmp/live_block_test.py -Value ...` 被拒并回喂中文理由。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4；跳闸门开关在 04:02 补上，见 6.2.1.11** |
+| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **39/39**（分解唯一权威在本行，配置与技能只写组名+命令）。活体实测：`Set-Content tmp/live_block_test.py -Value ...` 被拒并回喂中文理由。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4；跳闸门开关在 04:02 补上，见 6.2.1.12「违规 1」**（原写 6.2.1.11 是错的：该节讲计数核对，强制点在 6.2.1.12） |
 | 1 批量 `compileall` | **未生效** | 全仓无自动化路径调用它；只在手术式手工跑 |
 | 2 提交前（pre-commit） | **已生效** | 未格式化文件被拦截，exit=1。判据已硬化为**只依赖退出码**（不再解析 `Failed` 文案，见 R-005/§6.7-6）：`pre-commit run pipeline-local-checks --files <脏>` 必须 exit=1、同一 hook 跑净文件必须 exit=0（阴性对照，挡住 hook id 拼错时的恒定 exit=1）、直接调 `precommit_checks.py` 双向断言、并读 `.pre-commit-config.yaml` 确认 hook 已声明。契约测试 `precommit.*` **10/10** |
-| 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed** / **参数或配置错误（传目录、路径不存在、缺规则文件）→2**。契约测试 `semgrep.*` **11/11**（含阳性植入、阴性对照、wrapper 四分支 0/1/2/2、hook 真声明行、`clean_own_code` 崩溃重试）。规则 5 条（逐条以 `.semgrep.yml` 为准）：`pipeline-no-gate-bypass-in-config`（禁 `--no-verify`/`|| true`，只查 CI 与 pre-commit 配置）、`pipeline-no-suppression-comment`（禁 `noqa`/`type: ignore`/`eslint-disable`）、`pipeline-hook-must-be-readonly`（hook 不写文件/不删）、`pipeline-no-external-output-parsing`（禁 `re.*($PAT, out/stdout/...)`）、`pipeline-hook-protocol-ascii`（禁 `ensure_ascii=False`）。**没有「禁摆设测试」这条**——§6.7-1 目前无任何自动化拦截，只能靠人工审查，如实记在此处而不是记在规则文件里。`paths.include` 限定 `scripts/**` + `.dsh/**`——存量 `ops/`/`tmp/` 的 424 条命中（`git grep -E 'ensure_ascii=False|--no-verify' -- ops tmp` 实测 424 行 / 261 文件）走 `/audit`，不在提交闸门上强求（在存量上误报一次，人就学会忽略闸门，§6.2.1.5） |
+| 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed** / **参数或配置错误（传目录、路径不存在、缺规则文件）→2**。契约测试 `semgrep.*` **11/11**（含阳性植入、阴性对照、wrapper 四分支 0/1/2/2、hook 真声明行、`clean_own_code` 崩溃重试）。规则 5 条（逐条以 `.semgrep.yml` 为准）：`pipeline-no-gate-bypass-in-config`（禁 `--no-verify`/`|| true`，只查 CI 与 pre-commit 配置）、`pipeline-no-suppression-comment`（禁 `noqa`/`type: ignore`/`eslint-disable`）、`pipeline-hook-must-be-readonly`（hook 不写文件/不删）、`pipeline-no-external-output-parsing`（禁 `re.*($PAT, out/stdout/...)`）、`pipeline-hook-protocol-ascii`（禁 `ensure_ascii=False`）。**没有「禁摆设测试」这条**——§6.7-1 目前无任何自动化拦截，只能靠人工审查，如实记在此处而不是记在规则文件里。`paths.include` 限定 `scripts/**` + `.dsh/**`——存量 `ops/`/`tmp/` 的命中（`git grep -E 'ensure_ascii=False|--no-verify' -- ops tmp` 每次实测，2026-12-23 为 425 行 / 262 文件）走 `/audit`，不在提交闸门上强求（在存量上误报一次，人就学会忽略闸门，§6.2.1.5） |
 | 3 PR（CI） | **未生效** | 无 `.github/`、无 remote、无 `tests/`。整行只作目标，不是现状 |
 | 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用；Standards 轴 `ocr` CLI 1.15.0 在但**无模型端点**（`OCR_LLM_URL/TOKEN/MODEL`、`ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL`、`~/.opencodereview/config.json` 三处实测全空），`ocr review` 每次必 exit 1。但 `ocr scan --preview` **不需要模型**、实测 exit=0 并输出真实扫描计划（`Preview: N file(s) changed \| +X -Y` + 逐文件清单），已接入判据 `ocr.scan_preview`：一份只读的扫描范围计算能跑通，说明参数解析、git 工作树读取、gitignore 规则三条链路都在。行为轴 `100x` **已装 0.1.10**（14 技能已链到 `~/.agents/skills`），但 `judge` 未选型号 → 仍标 UNREVIEWED，需 `100x-setup` |
 | 4 证明（bend） | **未生效** | 按需暂缓，见 6.3；`bend-lang.com/install.sh` 实测为 SSL 握手失败（不是超时），本机装不上 |
@@ -340,8 +341,21 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 - 修法：新增 `--only inventory` 组（`check_inventory()`），解析台账每一行的
   `--only X` 并与 `CHECKS` 求差集；悬空引用即 FAIL。同时补了 `skills` 与
   `commands` 两个真组，让那 12 行引用真的存在。
+- **反方向同样要查（2026-12-23 补）**：上面这条只查「台账 → CHECKS」。本轮新增
+  `rule_discipline` 判据后，三条判据全 PASS，而 41 行台账里**一行都没登记它**。
+  两种缺口是同一形态的两半：
+
+  | 方向 | 含义 | 判据 |
+  |---|---|---|
+  | 台账有、CHECKS 无 | 台账声称有保护，其实没有 | `inventory.groups_exist` |
+  | CHECKS 有、台账无 | 真有保护，但升级/交接时找不到它、不知道版本与回滚命令 | `inventory.groups_registered` |
+
+  豁免集实测收敛为**空**：第一版放了 6 个「不是版本受控组件」的组，逐一核对后发现
+  其中 5 个（`toolchain` / `doc_counts` / `inventory` / `mutation` / `bend`）本来就
+  已经登记了，豁免它们只是给这 5 个开永不报错的豁口。变异体实测：抽掉台账里
+  `rule_discipline` 那行 → `FAIL ... 未登记: ['rule_discipline']`；恢复 → PASS。
 - 一般规则：**任何「声称受某测试保护」的文本（台账、README、注释）都要有一条
-  判据去执行它**。否则它只是愿望。
+  判据去执行它**，而且要**双向**执行。否则它只是愿望。
 
 #### 6.2.1.7 三态优先级：失败 > 未验证 > 通过（2026-12-23 实测）
 
@@ -414,9 +428,13 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 
 #### 6.2.1.11 文档里的计数声明必须由判据核对（2026-12-23 实测）
 
-台账和本文件里写着「判据 `hooks.*` 12/12」这类数字。它是**手抄的副本**，
+台账表里写着若干 `<组>.* N/N` 形式的计数声明。它们是**手抄的副本**，
 与 §6.2.1.6 的 `--only X` 悬空引用同一类：有人加了一条判据、忘了改文档，
 或者改了文档、数错一个，都不会报错。
+
+> **本节刻意不复写任何具体的组名与分子分母。** 本判据的正则扫的就是本文件，
+> 复写一处就等于多一条会被自己核对的声明，改条数时要改两处、漏改一处就把
+> 本节自己判红。这个坑真的踩过（changelog 有记录），所以此处只描述形态。
 
 实测有多假（2026-12-23 04:48）：本文件的台账表当时写着 hooks 组 12 项里的 9 项、
 preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复写，否则本段自己会被判红），
@@ -424,12 +442,29 @@ preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复�
 也就是说契约测试全绿，它给自己背书的数字却是错的。
 
 - 判据：`doc_counts.claims_match`（`scripts/pipeline_contract_test.py`）。正则抓出
-  `AGENTS.md` 里所有 `<组>.* N/N`，与本次运行该组实际 `record()` 的条数逐一比对，
-  不等即 FAIL 并列出偏差。
+  `AGENTS.md` 里所有 `<组>.* N/N`，与本次运行该组实际 `record()` 的条数逐一比对。
+- 四种裁决，全部由**同一个** `_claim_state()` 出口产出（原实现在三处各自重判
+  「豁免」口径，已不一致过）：
+
+  | 裁决 | 条件 | 整条判据 |
+  |---|---|---|
+  | `bad` | 分子分母不等 / 组名不存在 / 条数不符 | **FAIL** |
+  | `misleading` | 条数对得上，但该组 PASS 数 < 声明数字（`N/N` 读作「全过」） | **FAIL** |
+  | `unverifiable` | 该组有 SKIP 记录（含整组缺依赖） | **SKIP** |
+  | `ok` | 以上都不成立 | PASS |
+
+  `unverifiable` 这一档是 2026-12-23 Standards 轴审查抓到的真缺陷：原实现只在
+  「整组 0 PASS」时豁免，于是 `11 PASS + 1 SKIP` 对声明 `N/N` 被判成「数字写错了」
+  —— 而 §6.2.1.7 已锁死「失败 > 未验证 > 通过」，正确判决是 SKIP。
+  实测复现：`hooks.config_loaded` 取不到 harness 启动时间时判 SKIP，随即假红。
 - 只在**全量**运行时生效（`doc_counts.full_run_only` 在 `--only X` 下判 SKIP）：
   子集运行时其它组的正常产出为 0，拿来核对会造假 FAIL（§6.2.1.5）。
 - 两条配套：一条声明都没有 → **FAIL 而非 SKIP**（格式变了或文档被换掉，判据等于失效）；
-  另有内联变异体 `doc_counts.mutant[off-by-one]` 确认「改错一位」会被抓到。
+  `AGENTS.md` 文件本身不存在同样判 **FAIL**（原实现判 SKIP，与上一条自相矛盾）。
+- 内联变异体 `doc_counts.mutant[off-by-one]` 覆盖**每一条**裁决分支：
+  `bad`（三种）、`unverifiable`、`misleading` 各有一个改坏探针。实测用五臂对照
+  验证过（原版 + 4 个变异体），关掉任一分支自检立即变红。此前只覆盖 `bad`，
+  `misleading` 那半条判据**没有任何变异体守着**——删掉它照样 PASS。
 - 一般规则（与 §6.2.1.6 同源）：**任何写在文档里、本可由机器核对的事实，
   都要有一条判据去执行它**。否则它只是一句愿望，而且是会过期的那一种。
 
