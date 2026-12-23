@@ -43,6 +43,16 @@ KNOWN_GONE = {
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 # a bare path: contains a separator and a file extension, no spaces, not a URL
 BARE = re.compile(r"(?<![\w(/])((?:[\w.-]+/)+[\w.-]+\.(?:py|mjs|js|json|yml|yaml|md|ps1|sh|txt|exe|zip|apk|so))\b")
+# R119: a bare-path match must not come from INSIDE a URL. `https://bend-lang.com/install.sh`
+# contains `lang.com/install.sh`, which BARE matches: the lookbehind only rejects \w, "(" and "/",
+# and the character before `lang` is ".". That reported a live upstream URL as a dead repo path —
+# a false positive on clean input (§6.2.1.5). Strip URLs first; replace with spaces of equal
+# length so every other check keeps its byte offsets.
+URL = re.compile(r"(?:https?|ftp)://[^\s)>\]]+")
+
+
+def without_urls(s):
+    return URL.sub(lambda m: " " * len(m.group(0)), s)
 
 
 def exists(rel):
@@ -77,8 +87,9 @@ def main():
         pass_n += 1
 
     # ---- D2 bare paths -------------------------------------------------------------
+    scan = without_urls(text)
     dead_bare, bare_gone = [], []
-    for m in BARE.finditer(text):
+    for m in BARE.finditer(scan):
         tgt = m.group(1)
         # R49: skip anything that is not a REPO-RELATIVE file. The first version only skipped
         # tokens STARTING with ~/C:/D:/, so `dsh/profiles/desktop/cordis.patch.yml` (the tail of
@@ -127,6 +138,23 @@ def main():
         pass_n += 1
     else:
         print("  FAIL  阳性对照未触发 —— D1 的正则匹配不到死链")
+        fail_n += 1
+
+    # R119 negative control: a path inside a URL must NOT be reported, but the same path
+    # written bare must still be. Without both arms, "no dead bare paths" measures nothing.
+    # Two arms, both required:
+    #   raw     -> the same path appears TWICE (once inside the URL, once written bare)
+    #   stripped-> it appears ONCE (only the bare one survives)
+    # If the URL stripper silently stopped working, raw and stripped would both be 2; if it
+    # over-stripped, both would be 0. Only 2-then-1 shows the fix discriminates.
+    url_probe = "见 https://bend-lang.com/install.sh 与 lang.com/install.sh 两处"
+    raw_n = len(BARE.findall(url_probe))
+    stripped_n = len(BARE.findall(without_urls(url_probe)))
+    if raw_n == 2 and stripped_n == 1:
+        print(f"  PASS  阳性对照：URL 内的路径被剥掉、裸写的仍被抓（raw={raw_n} stripped={stripped_n}）")
+        pass_n += 1
+    else:
+        print(f"  FAIL  R119 对照失效：raw={raw_n} stripped={stripped_n}（期望 2 -> 1）")
         fail_n += 1
 
     print(f"GATE {'PASS' if fail_n == 0 else 'FAIL'}  pass={pass_n} fail={fail_n} skip=0")

@@ -56,6 +56,14 @@ def main():
         slim = sys.argv[sys.argv.index("--slim") + 1]
     if "--full" in sys.argv:
         full = sys.argv[sys.argv.index("--full") + 1]
+    # R120: mirror slim_content's R102. Default (no --slim/--draft) judges the LIVE file.
+    # The parked draft tmp/agent-text-audit/AGENTS.slim.md was shipped on 2026-12-20 and has
+    # been a stale 12596 B copy ever since; AGENTS.md grew to 19888 B with new `####` sections.
+    # Comparing the 12-20 draft against today's file reports "level 4 headings lost" for a
+    # document nobody ships. A fast-tier gate must fail on what is shipping (§6.2.1.5: no
+    # false positives on clean input).
+    if "--draft" not in sys.argv and "--slim" not in sys.argv:
+        slim = full = FULL
     if not os.path.exists(slim):
         print(f"  SKIP  精简草稿不存在: {slim}")
         print("GATE UNKNOWN  pass=0 fail=0 skip=1")

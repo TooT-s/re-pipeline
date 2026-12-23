@@ -1545,6 +1545,69 @@ def check_precommit() -> None:
 
 
 # ── 层 3/5：OCR ──────────────────────────────────────────────────────
+def _stop_bridge(proc: "subprocess.Popen | None") -> None:
+    """拆除本测试自己拉起的桥。先 terminate，10 秒不退再 kill。"""
+    if proc is None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=10)
+    except Exception:
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+
+
+def _start_bridge_if_needed(endpoint: str | None) -> tuple["subprocess.Popen | None", str]:
+    """端点指向本桥且 /health 不通时，**临时**拉起它；调用方必须在 finally 里 _stop_bridge。
+
+    为什么必须由测试自己拉起（2026-12-23）：
+      用户决策是「桥不常驻，只在需要时拉起」。若契约测试假设桥已被手动拉起，
+      在干净机器上必然 FAIL；若因为桥没起就判 SKIP，则 Standards 轴**从不被验证**
+      ——那正是 §6.2.1.3 禁止的「把未验证压成能过」。正确形态是：测试自己建立
+      前置条件、用完立刻拆除，判据仍然只看退出码。
+
+    为什么要先探 /health：桥已在跑时再起一个会 bind 失败（同一端口），
+    那会把「已就绪」误报成「起不来」。
+
+    返回 (proc, note)。proc 为 None 表示本次没有需要拆除的桥。
+    """
+    if endpoint is None or "127.0.0.1:10199" not in endpoint:
+        return None, "端点不是本桥，无需拉起"
+
+    # 已在跑？只认状态码与固定字段，不解析业务输出（§6.7-6）
+    brc, _ = run([PY, "-c", _BRIDGE_HEALTH_PROBE], timeout=60)
+    if brc == 0:
+        return None, "桥已在跑（未由本测试拉起，也不由本测试拆除）"
+
+    bridge = ROOT / "scripts" / "marvis-openai-bridge.mjs"
+    node = which("node")
+    if not bridge.exists() or not node:
+        return None, f"缺 {bridge.name} 或 node，无法临时拉起"
+
+    env = {**os.environ, "MARVIS_BRIDGE_PORT": "10199"}
+    try:
+        proc = subprocess.Popen(
+            [node, str(bridge)], cwd=str(ROOT), env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except OSError as e:
+        return None, f"拉起失败: {type(e).__name__}"
+
+    for _ in range(40):
+        if proc.poll() is not None:
+            return None, f"桥启动后立即退出 rc={proc.returncode}"
+        try:
+            with socket.create_connection(("127.0.0.1", 10199), timeout=1):
+                return proc, "本测试临时拉起"
+        except OSError:
+            time.sleep(0.5)
+    _stop_bridge(proc)
+    return None, "桥 20 秒内未 listen"
+
+
 def check_ocr() -> None:
     exe = which("ocr") or "ocr"          # 先试 which，拿不到就直接调（PATHEXT 可能生效）
     rc, out = run([exe, "--version"], timeout=60)
@@ -1555,6 +1618,8 @@ def check_ocr() -> None:
            f"exit={rc} :: {out.splitlines()[0][:80] if out else ''}")
 
     tmp = Path(tempfile.mkdtemp(prefix="pipeline-ocr-"))
+    bridge_proc = None
+    bridge_note = ""
     try:
         # 固定测试 diff：一个 git 仓库 + 一处改动
         repo = tmp / "r"
@@ -1573,10 +1638,15 @@ def check_ocr() -> None:
         # 匹配又违反 §6.7 第 6 条（不解析外部工具输出版式）。
         # 端点是否配置是**输入侧**事实，读它自己的配置即可，与它的输出无关。
         endpoint = _ocr_endpoint()
+        # 端点就绪但桥没起时，由本测试临时拉起（用完 finally 拆除）。
+        # 用户决策是「桥不常驻」；测试必须自己建立前置条件，而不是假设它常驻
+        # 或因为没起就降级成 SKIP（§6.2.1.3）。
+        bridge_proc, bridge_note = _start_bridge_if_needed(endpoint)
         rc, out = run([exe, "review", "--background", "契约测试：验证 CLI 可用"],
                       cwd=repo, timeout=240)
         if rc == 0 and out.strip():
-            record("ocr.review_runs", "PASS", f"exit=0，输出 {len(out)} 字符")
+            record("ocr.review_runs", "PASS",
+                   f"exit=0，输出 {len(out)} 字符；{bridge_note}")
         elif endpoint is None:
             record("ocr.review_runs", "SKIP",
                    f"未配置模型端点（URL/TOKEN/MODEL 三项未齐备，已查 env、"
@@ -1584,7 +1654,7 @@ def check_ocr() -> None:
         else:
             # 已配端点却跑失败 —— 这是真故障，不许压成 SKIP
             record("ocr.review_runs", "FAIL",
-                   f"端点={endpoint} 但 review exit={rc} :: {out[:220]}")
+                   f"端点={endpoint}（{bridge_note}）但 review exit={rc} :: {out[:220]}")
 
         # ── scan --preview：不需要模型，却能验证完整调用链 ─────────────
         # 2026-12-23 补。原来 ocr 组只有 `--version` + `review` 两条，端点缺失时
@@ -1609,7 +1679,8 @@ def check_ocr() -> None:
         # 只读状态码与固定字段：不解析桥的任何业务输出（§6.7-6）。
         brc, bout = run([PY, "-c", _BRIDGE_HEALTH_PROBE], timeout=60)
         if brc == 0:
-            record("ocr.bridge_alive", "PASS", bout.strip()[:100])
+            record("ocr.bridge_alive", "PASS",
+                   f"{bout.strip()[:80]}（{bridge_note}）")
         elif endpoint is not None and "127.0.0.1:10199" in (endpoint or ""):
             # 端点确实指向本桥，而桥不通 = 真故障，不许压成 SKIP
             record("ocr.bridge_alive", "FAIL",
@@ -1618,6 +1689,7 @@ def check_ocr() -> None:
             record("ocr.bridge_alive", "SKIP",
                    f"端点不是本桥（{endpoint or '未配置'}）；bridge 未参与本次链路")
     finally:
+        _stop_bridge(bridge_proc)
         shutil.rmtree(tmp, ignore_errors=True)
 
 
