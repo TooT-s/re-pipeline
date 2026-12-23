@@ -54,8 +54,27 @@ def mutmut_available() -> bool:
         return False
 
 
-def collect() -> dict[str, str]:
-    """返回 {mutant_name: status}。解析不到任何一条 → 空 dict（调用方须 fail-closed）。"""
+def collect() -> tuple[dict[str, str], int]:
+    """返回 ({mutant_name: status}, mutmut 的退出码)。
+
+    ## 为什么要把退出码一起返回（2026-12-23 实测的缺陷）
+
+    原实现只读 stdout、**完全忽略 `mutmut results` 的退出码**。而它有两个
+    完全不同的失败形态，stdout 都是空/乱，原实现把它们压成同一个 rc=3：
+
+    | 情形 | mutmut exit | stdout |
+    |---|---|---|
+    | 还没跑过变异（缓存缺失） | **1** | Python traceback |
+    | 跑过，但一条结果都没解析出来（上游改了输出格式） | 0 | 有内容，形态变了 |
+    | 真的没问题但一条都没有 | 0 | 空 |
+
+    第一种是**基础设施故障**（该重跑 `mutmut run`，或者 mutmut 自己坏了），
+    第二种才是「上游格式变了」。把前者报成「未验证 SKIP」，与 §6.2.1.3
+    是同一形态：**把真故障压成 SKIP，等于让这条轴闭嘴**。
+
+    调用方据此分流：exit != 0 → 报故障（exit 2，FAIL）；exit == 0 但解析不到
+    → 报「格式变了/没跑过」（exit 3，SKIP）。
+    """
     proc = subprocess.run(["mutmut", "results", "--all", "true"],
                           capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=300)
@@ -68,7 +87,7 @@ def collect() -> dict[str, str]:
         # `no tests` 里带空格；其余单词。只收已知状态，防止把表头当数据。
         if status in STATUSES:
             out[m.group("name")] = status
-    return out
+    return out, proc.returncode
 
 
 def diff_of(name: str) -> tuple[str, str]:
@@ -154,7 +173,15 @@ def main(argv: list[str]) -> int:
         print("mutation_report: mutmut 不可用", file=sys.stderr)
         return 2
 
-    names = collect()
+    names, mm_rc = collect()
+    if mm_rc != 0:
+        # 基础设施故障（实测：缓存缺失时 `mutmut results` exit=1 + traceback）。
+        # 这一支**不能**和「解析不到结果」混成同一条 SKIP —— 前者要人去看看
+        # mutmut 本身，后者要人去看看上游输出格式（§6.2.1.3 同一形态）。
+        print(f"mutation_report: `mutmut results` 自身失败（exit={mm_rc}），"
+              f"不是「还没跑过」。先确认 mutmut 可用，再跑 `mutmut run`。",
+              file=sys.stderr)
+        return 2
     if not names:
         # fail-closed：解析不到任何结果时不能报「全绿」
         print("mutation_report: 未解析到任何变异体结果。"

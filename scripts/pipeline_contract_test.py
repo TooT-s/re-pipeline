@@ -2459,6 +2459,41 @@ def check_mutation() -> None:
         record("mutation.reporter", "PASS",
                f"kill_rate={rate:.1%} ≥ 基线 {base:.1%}")
 
+    # ── 报告器必须能区分「基础设施故障」与「还没跑过」（2026-12-23 修的真缺陷）──
+    # 原实现只读 stdout、忽略 mutmut 的退出码，于是 `mutmut results` 自己崩了
+    # （缓存缺失，实测 exit=1 + traceback）与「上游改了输出格式」都被压成同一个
+    # rc=3 SKIP。这是 §6.2.1.3 同一形态：把真故障压成 SKIP，等于让这条轴闭嘴。
+    #
+    # 判据不看报告器的输出文案，只看**退出码契约**：把报告器放到一个没有
+    # mutmut 缓存的工作目录里跑，它必须报 rc=2（故障），不得报 rc=3（未验证）。
+    _mutation_reporter_fault_path(rep)
+
+
+def _mutation_reporter_fault_path(rep: Path) -> None:
+    """在无 mutmut 缓存的目录里调报告器：必须 rc=2，不得 rc=3。
+
+    `mutmut results` 在没有 `.mutmut-cache` 时的行为（2026-12-23 实测）：
+      - 退出码 **1**（Python traceback 打在 stderr 与 stdout）
+      - 不是「跑过但没结果」那种 0
+
+    所以「报告器把故障报成 3」= 把「mutmut 坏了」说成「还没跑过」。
+    两者对人的下一步动作完全不同：前者去查 mutmut，后者去跑 `mutmut run`。
+    """
+    tmp = Path(tempfile.mkdtemp(prefix="pipeline-mut-fault-"))
+    try:
+        # 空目录 = 没有 mutmut 缓存。用绝对路径调报告器，cwd 指向空目录。
+        proc = subprocess.run([PY, str(rep), "--json"], cwd=tmp,
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=600)
+        rc_fault = proc.returncode
+        record("mutation.reporter_fault_is_not_skip",
+               "PASS" if rc_fault == 2 else "FAIL",
+               f"无缓存时报告器须 rc=2（基础设施故障），got {rc_fault}"
+               + ("  ← 故障被压成 SKIP，这条轴会静默闭嘴" if rc_fault == 3 else
+                  "  ← 故障与「还没跑过」混淆" if rc_fault == 0 else ""))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
 
 def check_tests() -> None:
     """pytest 套件（变异靶场）必须能跑且全绿。
