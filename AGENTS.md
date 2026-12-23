@@ -233,8 +233,8 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed** / **参数或配置错误（传目录、路径不存在、缺规则文件）→2**。契约测试 `semgrep.*` **11/11**（含阳性植入、阴性对照、wrapper 四分支 0/1/2/2、hook 真声明行、`clean_own_code` 崩溃重试）。规则 5 条（逐条以 `.semgrep.yml` 为准）：`pipeline-no-gate-bypass-in-config`（禁 `--no-verify`/`|| true`，只查 CI 与 pre-commit 配置）、`pipeline-no-suppression-comment`（禁 `noqa`/`type: ignore`/`eslint-disable`）、`pipeline-hook-must-be-readonly`（hook 不写文件/不删）、`pipeline-no-external-output-parsing`（禁 `re.*($PAT, out/stdout/...)`）、`pipeline-hook-protocol-ascii`（禁 `ensure_ascii=False`）。**没有「禁摆设测试」这条**——§6.7-1 目前无任何自动化拦截，只能靠人工审查，如实记在此处而不是记在规则文件里。`paths.include` 限定 `scripts/**` + `.dsh/**`——存量 `ops/`/`tmp/` 的命中（`git grep -E 'ensure_ascii=False|--no-verify' -- ops tmp` 每次实测，2026-12-23 为 425 行 / 262 文件）走 `/audit`，不在提交闸门上强求（在存量上误报一次，人就学会忽略闸门，§6.2.1.5） |
 | 3 PR（CI） | **未生效** | 无 `.github/`、无 remote、无 `tests/`。整行只作目标，不是现状 |
 | 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用；Standards 轴 `ocr` CLI 1.15.0 在但**无模型端点**（`OCR_LLM_URL/TOKEN/MODEL`、`ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL`、`~/.opencodereview/config.json` 三处实测全空），`ocr review` 每次必 exit 1。但 `ocr scan --preview` **不需要模型**、实测 exit=0 并输出真实扫描计划（`Preview: N file(s) changed \| +X -Y` + 逐文件清单），已接入判据 `ocr.scan_preview`：一份只读的扫描范围计算能跑通，说明参数解析、git 工作树读取、gitignore 规则三条链路都在。行为轴 `100x` **已装 0.1.10**（14 技能已链到 `~/.agents/skills`），但 `judge` 未选型号 → 仍标 UNREVIEWED，需 `100x-setup` |
-| 4 证明（bend） | **未生效** | 按需暂缓，见 6.3；`bend-lang.com/install.sh` 实测为 SSL 握手失败（不是超时），本机装不上 |
-| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用（`seal` 可重新验证）；`ocr scan` 同缺端点；mutation 工具仍缺：清单指定 `cargo-mutants`(Rust)/`go-mutesting`(Go)/`stryker`(TS)，本工作区自有代码是 Python，三件套均不适用；Python 等价物 `mutmut` 未装 |
+| 4 证明（bend） | **已生效（`--check-only` 形态）** | `bend 2.0.41` 经仓库内 `.bend-bin/bend.cmd`（纯 ASCII wrapper）调用。判据 `bend.*` 共 4 条：**3 PASS + 1 SKIP**（不写 `N/N`，避免被读成「全过」）。`bend.cli` exit=0；`bend.accepts_true` 真命题 exit=0；`bend.rejects_false` 必假命题 exit=1。SKIP=`bend.verdict`（`--verdict` 需 Lean v4.34.0，本机未装 —— 判定依据改为 `which lean` 读输入侧，不再解析 bend 输出文案）。层 1 的 `.bend` 后缀也走真检查（`--check-only`，只读，实测 139 ms）。**未生效的部分**：`--verdict`（Lean 形式化裁决）不可用，所以 `bend PROOF.bend` 的「命题为真」判定只有 `--check-only` 这一层。安装脚本端点 `bend-lang.com/install.sh` 实测 SSL 握手失败，故用仓库内 wrapper 而非官方安装 |
+| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用（`seal` 可重新验证）；`ocr scan --preview` exit=0 可用（`ocr review` 仍缺端点，同层 3）；**mutation 已生效**：`mutmut 3.10.0`（Python 3.10.11）覆盖 `scripts/lang_check.py` + `scripts/hook_pre_shell.py`，855 变异体、击杀率 **89.2%（357/400）**，剩余 43 存活体中 42 个是诊断字符串类等价变异、1 个经 545-token 穷举证明等价。判据 `mutation.*` **2/2** + `tests.*` **2/2**（`tests.green` 已双向验证：植入必失败测试 → FAIL、移除 → PASS）。运行入口 `python scripts/mutation_report.py`（`--json` / `--check` / `--write-baseline`），基线 `verify/mutation-baseline.json` |
 
 - 这张表是唯一权威的「哪层真的在拦」记录。**不得**因为某行写在 6.2 表格里就默认它
   已生效；新增或降级任一行必须同步改这里并附可复现命令。
@@ -549,11 +549,19 @@ preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复�
 
 ### 6.3 Bend 模块指引
 
-- 现状：**未生效**。安装端点 `bend-lang.com/install.sh` 连接被重置，且本工作区
-  目前没有支付/权限/账务类关键模块。按「按需暂缓」处理。
+- 现状（2026-12-23 实测，权威口径在 §6.2.1「4 证明」行，本节只讲**怎么用**）：
+  工具链可用 —— `bend 2.0.41` 经仓库内 `.bend-bin/bend.cmd`（纯 ASCII wrapper）
+  调用，因为官方安装端点 `bend-lang.com/install.sh` 是 SSL 握手失败（不是超时，
+  重试无用）。层 4 闸门走 `--check-only`：只做语法/类型检查，**不做形式化裁决**。
+  `--verdict`（真命题裁决）需要 Lean v4.34.0，本机未装，故该能力**未生效**。
+- 本工作区目前**没有**支付/权限/账务类关键模块，所以「用 Bend 建模业务不变量」
+  这件事按「按需暂缓」处理 —— 这不是能力缺失，是没有适用对象。
 - 一旦引入关键模块：`LAWS.bend` 写在模块同目录，law 必须**可陈述**（一句自然语言）
   且**可检查**（`bend PROOF.bend` 能判真假）。改 `.bend` 或改其建模的代码，
   必须重跑 `PROOF.bend`，否则层 4 视为未通过。
+- **不要**因为 `--check-only` 绿了就宣布「不变量已被证明」。它只证明文件能解析、
+  类型自洽；命题真假要靠 `--verdict`（当前不可用）。把这两件事混为一谈，
+  就是 §6.2.1.9「验收器自己说谎」的同一形态。
 - 维护入口 `/laws`（技能 `bend-laws`）。
 
 ### 6.4 完成标准（证据原则）

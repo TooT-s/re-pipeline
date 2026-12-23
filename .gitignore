@@ -253,3 +253,15 @@ corpus/**/*.part
 /verify/*
 !/verify/*.tsv
 !/verify/*.md
+# mutation 击杀率基线（阶段 10 的契约测试 `mutation.reporter` 直接读它）。
+# 不入库则基线只存在于本机：换机器/交接后 `--check` 退化成「基线未设」，
+# 回归保护静默消失 —— 与 §6.2.1.6 的「以为有保护，其实没有」同一形态。
+!/verify/*.json
+
+# 变异测试靶场（pytest 套件）。它是 mutation 击杀率的唯一来源：
+# 不入库则 `tests.green`/`mutation.reporter` 在新克隆上全部无从验证。
+# 只放行测试源码，不放行缓存与覆盖率产物。
+!/tests/
+/tests/*
+!/tests/*.py
+!/tests/README.md

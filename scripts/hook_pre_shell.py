@@ -251,6 +251,24 @@ def _redirection_targets(text: str) -> list[str]:
         if nxt in "&()<>|;":
             i = j + 1
             continue
+        # 带引号的目标：`> "a.py"` / `> 'a.py'`。
+        # 2026-12-23 实测缺陷（变异测试驱动写测试时发现）：引号内的字符在
+        # _unquoted_positions 里一律是 False，而下面的扫描条件正是
+        # `flags[k]` —— 于是 j 处的引号让扫描一步都不前进，targets 为空，
+        # `echo x > "a.py"` 被**放行**，闸门静默失效。
+        # 引号不能成为绕过 §6.7-4 的路径，所以在这里显式取引号内的内容。
+        if nxt in ("'", '"', "`"):
+            k = j + 1
+            while k < n:
+                if nxt == '"' and text[k] == "\\" and k + 1 < n:
+                    k += 2          # 双引号内的反斜杠转义
+                    continue
+                if text[k] == nxt:
+                    break
+                k += 1
+            targets.append(text[j:k + 1] if k < n else text[j:])
+            i = k + 1
+            continue
         k = j
         while k < n and flags[k] and text[k] not in " \t\r\n;|&<>()":
             k += 1
@@ -373,9 +391,23 @@ def _judge_statement(stmt: str) -> str | None:
     if verb is None:
         return None
 
-    # 先把内容类参数的值剔掉（`-Value "x.py"` 里的 x.py 是内容不是目标）
+    # 一次遍历同时收集「显式路径参数的值」与「位置参数」。
+    #
+    # 2026-12-23 实测缺陷（变异测试驱动写测试时发现）：旧实现先用一个
+    # naive 过滤（`not t.startswith("-") and t.lower() not in VALUE_OPTS`）
+    # 取位置参数，而那个过滤**看不到参数的从属关系**——
+    # `Out-File -Encoding utf8 a.py` 里 `utf8` 是 `-Encoding` 的值、不是
+    # 位置参数，却被当成了第一个位置参数，真正的目标 `a.py` 被跳过，
+    # 于是这条命令把内容写进 a.py 而闸门放行。
+    # 现在在同一个循环里跳过 VALUE_OPTS 的值，位置参数只收「既不是选项、
+    # 也不从属于某个选项」的 token。
     targets: list[str] = []
-    i = 0
+    positionals: list[str] = []
+    # 从**动词之后**开始扫。动词自己不是「-」开头的 token，若从 0 开始
+    # 会被当成第一个位置参数，于是 targets[0] == "set-content"，
+    # 扩展名判不出来 → 整条命令放行（2026-12-23 实测踩过，
+    # 29 条阳性对照同时变红）。
+    i = verb_idx + 1
     while i < len(toks):
         t = lowered[i]
         if t in VALUE_OPTS:
@@ -389,14 +421,13 @@ def _judge_statement(stmt: str) -> str | None:
                 targets.append(toks[i + 1])
             i += 2
             continue
+        if not toks[i].startswith("-"):
+            positionals.append(toks[i])
         i += 1
 
     # 没有显式路径参数时用位置参数：`Set-Content <path> <value>` 的第一个位置参数是路径
-    if not targets:
-        positional = [t for t in toks[verb_idx + 1:]
-                      if not t.startswith("-") and t.lower() not in VALUE_OPTS]
-        if positional:
-            targets.append(positional[0])
+    if not targets and positionals:
+        targets.append(positionals[0])
 
     for tok in targets:
         ext = _norm_ext(tok)

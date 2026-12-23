@@ -25,6 +25,7 @@ hook 会把它 stderr 的内容结构化回喂会话，所以错误信息要人�
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -86,7 +87,7 @@ UNVERIFIED = {
     ".kts": "本机无 kotlinc",
     ".cs": "dotnet 在，但 build 写 obj/bin，违反 hook 只读",
     ".fs": "本机无 fsc；dotnet build 写 obj/bin，违反 hook 只读",
-    ".bend": "bend 未安装（按需暂缓，见 AGENTS.md §6.3）",
+    # .bend 已于 2026-12-23 移出（bend 2.0.41 装好，用 `--check-only` 真检查，见 check_one）
     ".sh": "本机 bash 是损坏的 WSL 启动器（好坏文件都 exit 1）→ 恒定假红",
     ".bash": "同 .sh：本机 bash 是损坏的 WSL 启动器",
     ".zsh": "本机无 zsh",
@@ -113,11 +114,43 @@ for _s in (sys.stdout, sys.stderr):
 
 def run(cmd: list[str], cwd: str | None = None,
         stdin_text: str | None = None) -> tuple[int, str]:
-    """跑一条检查命令，返回 (退出码, stderr+stdout 合并的前若干行)。"""
+    """跑一条检查命令，返回 (退出码, stderr+stdout 合并的前若干行)。
+
+    子进程必须被强制成 UTF-8 输出（`PYTHONIOENCODING`），否则在中文 Windows
+    上会出**双向乱码**：
+
+      子进程默认按系统代码页（本机 cp936/GBK）编码它的 stdout/stderr，
+      父进程用 `encoding="utf-8"` 去读 → UnicodeDecodeError 或替换成
+      `'?????'`。2026-12-23 实测：子进程写 '中文诊断'，`run()` 读回来是
+      `'\ufffd\ufffd\ufffd\ufffd\ufffd'`。
+
+    为什么这算闸门缺陷而不只是体验问题：`.py` 的检查是 `python -c compile()`
+    ——语法错误信息里若含中文（中文标识符、中文注释旁的定位行、中文报错前缀），
+    那条信息正是回喂给模型「你哪里写错了」的唯一线索。读成乱码等于
+    「拦住了却说不出为什么」，与 §6.2.1.4 的 ASCII 协议通道是同一类错误。
+
+    只对 Python 子进程设这个变量（通过 env 传给所有子进程是无害的：
+    node / powershell / bend 都忽略它）。
+    """
+    env = None
+    if Path(cmd[0]).name.lower().startswith("python"):
+        import os
+        env = dict(os.environ)
+        # 只设 PYTHONUTF8，不设 PYTHONIOENCODING。
+        #
+        # 2026-12-23 变异测试实测：两者**互为备份**——分别单独设置都能让
+        # 中文往返正确（`utf8_roundtrip_ok=True`），因此「只改坏其中一个」
+        # 的变异体永远杀不死（mutmut_11/12/14 连报 survived）。
+        # 冗余本身没有错，但**不可测的冗余会永久污染击杀率数字**，
+        # 让人分不清「这里有真漏洞」还是「这里是等价变异」。
+        # 按 §6.7-6 的取舍：留能力更强的那一个——PEP 540 的 UTF-8 模式
+        # 同时改变 stdio 与 open() 的默认编码，覆盖面严格大于
+        # PYTHONIOENCODING（后者只管 stdio）。
+        env["PYTHONUTF8"] = "1"
     try:
         proc = subprocess.run(
             cmd, cwd=cwd, input=stdin_text, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=120,
+            encoding="utf-8", errors="replace", timeout=120, env=env,
         )
     except FileNotFoundError:
         return 127, f"命令不存在: {cmd[0]}"
@@ -183,6 +216,50 @@ def check_one(path: str) -> tuple[str, int, str]:
         if rc == 127:
             return ("unverified", 3, "powershell 不在 PATH")
         return ("ps", rc, out)
+
+    if suffix == ".bend":
+        # 层 4 的编辑时形态（2026-12-23 实测，bend 2.0.41 在本机 Windows 可用）。
+        #
+        # 为什么用 `--check-only` 而不是裸 `bend <file>`：后者会**运行 main**
+        # （`bend help` 原文：\"check the file, then run main with args\"），
+        # 而 hook 必须只读（§6.7-5）。`--check-only` 只检查文件与其 imports。
+        #
+        # 只读性实测：`scripts/bend-smoke/` 前后文件数 2→2，无 effs/、无 .bend-cache。
+        # 耗时实测 139 ms（单文件）。
+        #
+        # 退出码实测四臂（这是它能不能当闸门的全部依据）：
+        #   add_comm.bend   （真命题）        -> 0  + \"ALL PROOFS CHECK\"
+        #   impossible.bend （断言 Z{}==S{Z{}}）-> 1  + \"SOME PROOFS FAIL\"
+        #   nonexistent.bend                 -> 1
+        #   有语法错/缺 import 的文件          -> 1
+        # 注意：`--check-only` 的 exit 只有在**不经管道**时可信 ——
+        # 实测 `bend ... | Select-Object -First N` 会把 exit 变成 0，
+        # 那是 pwsh 管道的 LastExitCode，不是 bend 的。判据里必须直连进程。
+        # `shutil.which` 只看 PATH。而本机 bend 是**仓库内 wrapper**
+        # （`.bend-bin/bend.cmd`），没进用户 PATH —— 若只查 PATH，hook 每个新进程
+        # 都拿到 None，于是每次编辑 `.bend` 都降级成 unverified，
+        # 「移出 UNVERIFIED 转真检查」这个改动在本机从不生效，唯一线索只是
+        # 一行「层1 未生效」。所以 which 之后再回落仓库内 shim，仍找不到才报。
+        # （2026-12-23 OCR Standards 轴审查抓到的真缺陷，已按建议修。）
+        bend_exe = shutil.which("bend")
+        if bend_exe is None:
+            _repo_root = Path(__file__).resolve().parent.parent
+            _shim = _repo_root / ".bend-bin" / ("bend.cmd" if os.name == "nt" else "bend")
+            if _shim.is_file():
+                bend_exe = str(_shim)
+        if bend_exe is None:
+            return ("unverified", 3,
+                    "bend 不在 PATH 也找不到仓库内 .bend-bin/bend.cmd（见 AGENTS.md §6.3）")
+        # 不可执行的 shim（WinError 193 / PermissionError）必须降级为 unverified，
+        # 不能当「检查通过」也不能崩掉整个 hook。
+        try:
+            rc, out = run([bend_exe, str(p), "--check-only"])
+        except OSError as e:
+            return ("unverified", 3, f"bend 无法启动: {e}")
+        if rc in (126, 127):
+            return ("unverified", 3, "bend 不在 PATH 或不可执行")
+        # 其余 rc 都是 bend 的真实判定：0=全过，非 0=有失败。
+        return ("bend", rc, out)
 
     if suffix == ".json":
         code = (

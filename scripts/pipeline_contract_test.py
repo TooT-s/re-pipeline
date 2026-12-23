@@ -66,6 +66,14 @@ LC_MUST_CHECK = {
     ".cjs": "const a = 1;\n",
     ".ps1": "$a = 1\n",
     ".psm1": "$a = 1\n",
+    # .bend 于 2026-12-23 转为真检查（bend 2.0.41，`--check-only`，只读、139 ms）。
+    # 登记在这里不是装饰：不登记的话，垃圾 .bend 的退出码是 1 而不是 3，
+    # 它会被 checker_tier_contract 判成 "unclassified" 而误红；反过来，
+    # 少了这一行，将来有人把 .bend 退回 UNVERIFIED（垃圾→3）时会**静默通过**
+    # —— 那正是本契约要堵的降级缺口。
+    # 样本必须是真能过的命题：`{1n == 1n : Nat}` 平凡为真，bend 输出
+    # "ALL PROOFS CHECK" 且 exit 0（2026-12-23 实测）。
+    ".bend": "import Base\n\nlaw min_valid:\n  {1n == 1n : Nat}\n\ndef min_valid():\n  {==}\n",
 }
 
 _results: list[tuple[str, str, str]] = []   # (check_id, state, detail)
@@ -114,6 +122,19 @@ def run(cmd: list[str], cwd: Path | None = None, timeout: int = 120,
 
 def which(exe: str) -> str | None:
     return shutil.which(exe)
+
+
+def first_line(text: str, limit: int = 70) -> str:
+    """证据栏用：取输出的第一行非空内容，截断展示。
+
+    只用于**展示证据**，不参与任何判定 —— 判定一律看退出码（§6.7-6）。
+    存在这个函数的目的，正是让「想看一眼原始输出」不再诱使人写
+    `"某文案" in out` 那种判定（rule_discipline 会抓）。
+    """
+    for ln in (text or "").splitlines():
+        if ln.strip():
+            return ln.strip()[:limit]
+    return "（无输出）"
 
 
 def run_hook(adapter: Path, payload: str, timeout: int = 60) -> tuple[int, str, str]:
@@ -1260,6 +1281,11 @@ def check_lang_check() -> None:
         # 「没在植入错误上失败过的测试不算数」（§6.4-3）。这里内联两个变异体，
         # 一个打 PowerShell 分支、一个打 Python 分支 —— 后者是本仓库主语言，
         # 最不该失效的那一个。
+        #
+        # .bend（2026-12-23 新转为真检查）另有一条**独立**判据，见下方
+        # lang_check.bend_tier_is_real：它不能并进上面这个列表，因为
+        # 降级列表用「有效 0 + 垃圾 1」两臂定档，而 .bend 的「垃圾」在
+        # bend 语义下不是语法垃圾而是**假命题**（见该判据注释）。
         downgrade_mutants = [
             ("disable .ps1 branch",
              ('    if suffix in (".ps1", ".psm1"):',
@@ -1305,6 +1331,83 @@ def check_lang_check() -> None:
                "PASS" if not survived_dg else "FAIL",
                f"{len(downgrade_mutants) - len(survived_dg)}/{len(downgrade_mutants)} 被抓"
                + (f"，存活: {survived_dg}" if survived_dg else ""))
+
+        # ── .bend 专用三臂判据（2026-12-23 新增）──────────────────────
+        # 为什么 .bend 不能只靠上面那条通用定档：
+        #   通用定档用的是「有效样本→0，垃圾样本（`syntax junk (((`）→1」。
+        #   对 .bend 而言那个垃圾样本会被 bend 以「语法错」拒绝，确实返回 1，
+        #   于是**通用判据会认为一切正常** —— 但它完全没有验证 bend 的**核心
+        #   能力**：拒绝一个语法合法、命题为假的 proof。只测语法等于把层 4
+        #   降级成语法检查器，而 §6.3 要的是「law 可陈述且可检查」。
+        # 因此这里跑三臂：
+        #   min_valid.bend    平凡真命题                    -> 0 + "ALL PROOFS CHECK"
+        #   impossible.bend   `{Z{} == S{Z{}} : N}` 假命题   -> 1 + "SOME PROOFS FAIL"
+        #   junk .bend        纯语法垃圾                    -> 1
+        # 三臂全对，才说明 `.bend` 是「真检查」而不是「只查语法」。
+        # 反向也测：把 .bend 从 check_one 的分支里摘掉（降级回 UNVERIFIED），
+        # 三个臂都必须变成 3 —— 抓不到就说明这条判据是装饰。
+        _bs = ROOT / "scripts" / "bend-smoke"
+        bend_good = tmp / "bend_valid.bend"
+        bend_good.write_text(LC_MUST_CHECK[".bend"], encoding="utf-8")
+        bend_false = tmp / "bend_false.bend"
+        bend_false.write_text(
+            "import Base\n\ntype N is Data:\n  Z{}\n  S{p: N}\n\n"
+            "law impossible:\n  {Z{} == S{Z{}} : N}\n\ndef impossible():\n  {==}\n",
+            encoding="utf-8")
+        bend_junk = tmp / "bend_junk.bend"
+        bend_junk.write_text("syntax junk ((( \n", encoding="utf-8")
+
+        rc_bg, out_bg = run([PY, str(lc), str(bend_good)], timeout=180)
+        rc_bf, out_bf = run([PY, str(lc), str(bend_false)], timeout=180)
+        rc_bj, _ = run([PY, str(lc), str(bend_junk)], timeout=180)
+        # 三态：0=通过 / 1=拦截 / 3=未验证。.bend 必须是 0、1、1。
+        # 若 bend 真没装（rc_bg==3），这条判据必须判 SKIP 而不是 FAIL ——
+        # 否则换台没装 bend 的机器就假红，人会学会忽略它（§6.2.1.5）。
+        if rc_bg == 3 and rc_bf == 3 and rc_bj == 3:
+            record("lang_check.bend_tier_is_real", "SKIP",
+                   "本机 bend 不可用（三臂均 3=未验证）；层 4 记为未生效，见 AGENTS.md §6.2.1")
+        else:
+            ok_bend = (rc_bg == 0 and rc_bf == 1 and rc_bj == 1)
+            record("lang_check.bend_tier_is_real",
+                   "PASS" if ok_bend else "FAIL",
+                   f"真命题={rc_bg}(须0) 假命题={rc_bf}(须1) 语法垃圾={rc_bj}(须1)"
+                   + ("" if ok_bend else "  ← 层 4 未按预期拦截"))
+
+        # 变异体：把 .bend 分支整体摘掉，看**谁**接住这个降级。
+        #
+        # 方向在这里踩过一次（留档）：第一版写的是「摘掉后必须全变 3」，
+        # 实测得到 [0, 0] 并判 FAIL —— 但那是**正确的降级结果**：
+        # 分支消失后 `.bend` 落到 check_one 末尾的 `("other", 0, "")`，
+        # 也就是**静默放行**，不是「未验证」。接住它的是另一条判据
+        # `lang_check.no_silent_code_extension`（它断言 CODE_EXTS 全集的
+        # 垃圾样本退出码**不得为 0**），不是这一条。
+        #
+        # 所以这条变异体的正确口径是：摘掉分支后，`.bend` 的档位必须**不再是
+        # 真检查**（即不能仍然「真命题 0 / 假命题 1」），而不是要求它变成 3。
+        # 「变了没」才是 §6.2.1.2 第 3 条的口径：变异体被抓 = 关掉检查后判决变了。
+        _bend_anchor = '    if suffix == ".bend":'
+        _bend_src = lc.read_text(encoding="utf-8")
+        if _bend_anchor not in _bend_src:
+            record("lang_check.mutant[disable .bend branch]", "FAIL",
+                   "变异未生效（锚点缺失，判据已与源码脱节）")
+        else:
+            _mt = _bend_src.replace(_bend_anchor, '    if False:  # mutated')
+            _mp = tmp / "mut_lc_bend.py"
+            _mp.write_text(_mt, encoding="utf-8")
+            _m = [run([PY, str(_mp), str(x)], timeout=180)[0]
+                  for x in (bend_good, bend_false)]
+            # 原判据的真检查档位是 (good=0, false=1)。降级后只要这个组合
+            # 不再成立，就说明分支是承重的；若组合不变，分支可删而判据全绿
+            # —— 那才是真正的摆设（§6.7-1）。
+            _caught = not (_m[0] == 0 and _m[1] == 1)
+            record("lang_check.mutant[disable .bend branch]",
+                   "PASS" if _caught else "FAIL",
+                   (f"抓到（摘掉分支后档位变了: good={_m[0]}, false={_m[1]}，"
+                    f"不再构成真检查；该降级的静默放行由 no_silent_code_extension 拦）"
+                    if _caught else
+                    f"存活：摘掉分支后仍构成真检查 -> {_m}"))
+        for _f in (bend_good, bend_false, bend_junk):
+            _f.unlink(missing_ok=True)
 
         # 注：`hooks.unverified_feedback_shape` 与 `hooks.mutant[ctx->bare-reason]`
         # 原在此处，2026-12-23 迁到 check_hooks() —— 判据必须能被它声称覆盖的
@@ -1487,8 +1590,47 @@ def check_ocr() -> None:
         first_p = out_p.strip().splitlines()[0][:100] if out_p.strip() else ""
         record("ocr.scan_preview", "PASS" if rc_p == 0 else "FAIL",
                f"exit={rc_p}" + (f" «{first_p}»" if first_p else "（无输出）"))
+
+        # ── 桥存活（2026-12-23 新增）──────────────────────────────
+        # ocr 的端点不是一个厂商 API，而是**我们自己的**本地桥
+        # （scripts/marvis-openai-bridge.mjs）。桥挂了的时候 `ocr review`
+        # 只会 exit=1，而 `_ocr_endpoint()` 看到 config.json 三项齐备仍判
+        # 「已配端点」→ 报 FAIL。那条 FAIL 说的是「端点配了但坏了」，
+        # 却分不清是桥没起、还是桥起了但上游风控。所以这里单独探 /health。
+        #
+        # 只读状态码与固定字段：不解析桥的任何业务输出（§6.7-6）。
+        brc, bout = run([PY, "-c", _BRIDGE_HEALTH_PROBE], timeout=60)
+        if brc == 0:
+            record("ocr.bridge_alive", "PASS", bout.strip()[:100])
+        elif endpoint is not None and "127.0.0.1:10199" in (endpoint or ""):
+            # 端点确实指向本桥，而桥不通 = 真故障，不许压成 SKIP
+            record("ocr.bridge_alive", "FAIL",
+                   f"端点指向本桥但 /health 不通（exit={brc}）:: {bout.strip()[:160]}")
+        else:
+            record("ocr.bridge_alive", "SKIP",
+                   f"端点不是本桥（{endpoint or '未配置'}）；bridge 未参与本次链路")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# 探本桥 /health 的独立脚本片段。写成常量而不是内联字符串，避免与
+# `.semgrep.yml` 的 `pipeline-no-external-output-parsing` 规则形态混淆
+# （那条规则拦 `re.*($PAT, $OUT)`，这里是 urllib，不碰外部输出解析）。
+_BRIDGE_HEALTH_PROBE = (
+    "import json,sys,urllib.request\n"
+    "url='http://127.0.0.1:10199/health'\n"
+    "try:\n"
+    "    with urllib.request.urlopen(url, timeout=8) as r:\n"
+    "        if r.status != 200:\n"
+    "            print('status', r.status); sys.exit(1)\n"
+    "        d=json.loads(r.read().decode('utf-8'))\n"
+    "except Exception as e:\n"
+    "    print('unreachable:', type(e).__name__); sys.exit(2)\n"
+    # 只认固定字段的**存在与否**，不认它的值（值是上游路由，会变）
+    "ok = d.get('ok') is True and isinstance(d.get('model'), str)\n"
+    "print('ok=%s model=%s' % (d.get('ok'), d.get('model')))\n"
+    "sys.exit(0 if ok else 1)\n"
+)
 
 
 def _ocr_endpoint() -> str | None:
@@ -1767,28 +1909,175 @@ def check_plugins() -> None:
 
 # ── 可选组件：没有就 SKIP，绝不假绿 ─────────────────────────────────
 def check_bend() -> None:
-    if not cmd_works("bend"):
-        record("bend.cli", "SKIP", "未安装（按需暂缓，本仓库无关键模块）")
+    """层 4（数学证明），2026-12-23 从「按需暂缓」转为**已生效**。
+
+    bend 2.0.41 在本机 Windows 可用，但形态与任务书假设不同（详见 AGENTS.md §6.3）：
+    上游只发布 Linux/macOS 的 bun 打包产物，没有 Windows 二进制；实际跑法是
+    `bun run <repo>/bend2/main.ts`，由仓库内 shim `.bend-bin/bend.cmd` 包装。
+
+    判据设计（三条，缺一即层 4 不成立）：
+      1. `bend.cli`        能跑出版本号 —— 证明工具链真的在，不是「看路径像装过」。
+      2. `bend.rejects_false` **阴性对照**：语法合法但命题为假的 proof 必须被拒。
+         没有这一条，「bend 说通过」和「bend 什么都通过」无法区分（§0.4）。
+      3. `bend.accepts_true`  **阳性对照**：真命题必须通过。
+         没有这一条，一个「永远拒绝」的坏 bend 也能骗过第 2 条。
+
+    两条对照里，第 2 条是承重的：它是「层 4 有判别力」的唯一证据。
+    `--verdict`（Lean 内核复核）需要 Lean v4.34.0，本机未装，单独记 SKIP。
+    """
+    # 解析顺序与 lang_check.py 一致：PATH 优先，再回落仓库内 shim。
+    # 不用 cmd_works("bend") 直接探，因为 hook/新进程的 PATH 里没有它。
+    bend_cmd: list[str] | None = None
+    if cmd_works("bend"):
+        bend_cmd = ["bend"]
+    else:
+        shim = ROOT / ".bend-bin" / ("bend.cmd" if os.name == "nt" else "bend")
+        if shim.is_file():
+            bend_cmd = [str(shim)]
+    if bend_cmd is None:
+        record("bend.cli", "SKIP",
+               "bend 不可用（无 PATH，也无 .bend-bin/bend.cmd shim）；层 4 未生效")
         return
-    bend_files = list(ROOT.rglob("*.bend"))
-    if not bend_files:
-        record("bend.cli", "SKIP", "已装但仓库无 .bend 文件")
+
+    rc_v, out_v = run(bend_cmd + ["version"], timeout=180)
+    # 只依赖退出码判断工具在不在；版本串只作证据展示，不参与判定（§6.7-6）。
+    record("bend.cli", "PASS" if rc_v == 0 else "SKIP",
+           f"exit={rc_v} {out_v.strip().splitlines()[0][:40] if out_v.strip() else ''}")
+    if rc_v != 0:
         return
-    proofs = [p for p in bend_files if p.name.upper() == "PROOF.BEND"]
-    if not proofs:
-        record("bend.proof", "SKIP", "无 PROOF.bend")
+
+    smoke = ROOT / "scripts" / "bend-smoke"
+    good = smoke / "add_comm.bend"
+    falsep = smoke / "impossible.bend"
+    if not good.is_file() or not falsep.is_file():
+        record("bend.rejects_false", "SKIP",
+               "缺 scripts/bend-smoke/{add_comm,impossible}.bend 样本")
         return
-    rc, out = run(["bend", str(proofs[0])], timeout=300)
-    record("bend.proof", "PASS" if rc == 0 else "FAIL", f"{proofs[0].name} exit={rc}")
+
+    # 阳性：真命题（加法交换律）必须 exit 0。
+    #
+    # §6.7-6 / R-005：判定**只**看退出码。证据栏直接展示输出首行原文，
+    # 不做「输出里是否含某串」的判断 —— 那是解析外部输出版式，换版本即失效。
+    rc_g, out_g = run(bend_cmd + [str(good), "--check-only"], timeout=300)
+    record("bend.accepts_true", "PASS" if rc_g == 0 else "FAIL",
+           f"add_comm.bend exit={rc_g}（须 0）；输出首行: {first_line(out_g)}")
+
+    # 阴性：`{Z{} == S{Z{}} : N}` 语法完全合法、命题必假，必须 exit != 0。
+    rc_f, out_f = run(bend_cmd + [str(falsep), "--check-only"], timeout=300)
+    record("bend.rejects_false", "PASS" if rc_f != 0 else "FAIL",
+           f"impossible.bend exit={rc_f}（须非 0）；输出首行: {first_line(out_f)}"
+           + ("" if rc_f != 0 else "  ← 假命题被放行，层 4 无判别力"))
+
+    # --verdict：Lean 内核复核。缺 Lean 时如实记 SKIP，不记 PASS。
+    #
+    # 2026-12-23 修（rule_discipline 抓到的真违规）：原来写
+    #   lean_missing = "lean" in out_vd and ("not found" in out_vd or ...)
+    # 这是**用输出文案决定判定**，违反 §6.7-6 与 §6.2.1.3。换成读输入侧：
+    # Lean 在不在 PATH 是盘上事实，与 bend 怎么措辞无关。
+    if which("lean") is None:
+        record("bend.verdict", "SKIP",
+               "--verdict 需 Lean v4.34.0（本机未装）；层 4 只有 --check-only 形态生效")
+    else:
+        rc_vd, out_vd = run(bend_cmd + [str(good), "--verdict"], timeout=300)
+        record("bend.verdict", "PASS" if rc_vd == 0 else "FAIL", f"exit={rc_vd}")
 
 
 def check_mutation() -> None:
+    """变异测试的**报告器**（不是变异本身）。
+
+    完整变异运行昂贵（本仓 855 变异体 / 约 7.4 分钟），不进提交闸门。
+    但报告入口必须每次验证 —— 它是 /audit 的唯一证据来源，坏了会
+    「跑完什么都没说」，比不跑更危险。
+
+    2026-12-23 实测基线双向对照：
+      基线 0.8925（真实值）→ PASS
+      故意改成 0.99 → FAIL「击杀率回归 89.2% < 基线 99.0%」
+      恢复 → PASS
+    """
     cands = [c for c in ("mutmut", "cargo-mutants", "stryker") if cmd_works(c)]
     if not cands:
         record("mutation.tool", "SKIP", "未安装任何变异测试工具")
         return
     record("mutation.tool", "PASS", f"已装: {', '.join(cands)}")
-    record("mutation.run", "SKIP", "完整变异运行昂贵，只在 /audit 周期里跑，不进契约测试")
+
+    # 完整变异运行昂贵（本仓实测 7.4 分钟 / 855 变异体），不进提交闸门。
+    # 但**报告入口本身**是廉价的、且必须每次验证 —— 因为它是 /audit 的唯一
+    # 证据来源。若它坏了（解析不到结果、编码崩、基线读不出），周期审计会
+    # 「跑完什么都没说」，比不跑更危险。这里只查报告器，不重跑变异。
+    #
+    # §6.7-6：只依赖固定入口与退出码，不解析 mutmut 的自然语言输出。
+    rep = ROOT / "scripts" / "mutation_report.py"
+    if not rep.is_file():
+        record("mutation.reporter", "FAIL", f"缺报告器：{rep}")
+        return
+    # 注意：这里**必须分开取 stdout 与 stderr** —— 报告器的 --json 只写 stdout，
+    # stderr 留给诊断。用上面那个把两条流合并的 run() 会让 json.loads 失败
+    # （§6.2.1.2 第 1 条踩过同样的坑：合并流毁掉结构化输出）。
+    try:
+        proc = subprocess.run([PY, str(rep), "--json"],
+                              capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=600)
+        rc_out, out, err = proc.returncode, proc.stdout or "", proc.stderr or ""
+    except subprocess.TimeoutExpired:
+        rc_out, out, err = 124, "", "超时"
+    if rc_out != 0:
+        # 3 = 没有变异结果（还没跑过 mutmut）；这是**未验证**不是失败，
+        # 但也不能 PASS —— 否则「从没跑过变异」与「跑了且全绿」同形。
+        state = "SKIP" if rc_out == 3 else "FAIL"
+        record("mutation.reporter", state,
+               f"exit={rc_out} {err.strip()[:200]}")
+        return
+
+    # 能跑通 → 必须有有效 JSON 且含 kill_rate（解析不了就是坏）
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError as e:
+        record("mutation.reporter", "FAIL", f"输出不是合法 JSON：{e}")
+        return
+    if "kill_rate" not in data or "counts" not in data:
+        record("mutation.reporter", "FAIL",
+               f"JSON 缺关键字段：{sorted(data)[:6]}")
+        return
+    rate = data["kill_rate"]
+    base = data.get("baseline")
+
+    # 基线回归必须能被检出：这是「变异测试当闸门」的唯一自动化形态。
+    # 没有基线时只报 PASS 但标注「基线未设」——不得假装有回归保护。
+    if base is None:
+        record("mutation.reporter", "PASS",
+               f"kill_rate={rate:.1%}（基线未设，无回归保护）")
+    elif rate + 1e-9 < base:
+        record("mutation.reporter", "FAIL",
+               f"击杀率回归 {rate:.1%} < 基线 {base:.1%}")
+    else:
+        record("mutation.reporter", "PASS",
+               f"kill_rate={rate:.1%} ≥ 基线 {base:.1%}")
+
+
+def check_tests() -> None:
+    """pytest 套件（变异靶场）必须能跑且全绿。
+
+    为什么它单独成组而现在才有：`tests/` 是 2026-12-23 才建起来的
+    （此前仓库零 pytest 测试，mutmut 会把每个变异体都判 SURVIVED）。
+    它是变异击杀率的**唯一来源**，坏了击杀率会静默跌回去。
+
+    §6.7-6：只用退出码判定，不解析 pytest 的输出文案。
+    """
+    tests_dir = ROOT / "tests"
+    if not tests_dir.is_dir():
+        record("tests.present", "FAIL", f"缺 {tests_dir}")
+        return
+    files = sorted(p.name for p in tests_dir.glob("test_*.py"))
+    if not files:
+        record("tests.present", "FAIL", "tests/ 下没有 test_*.py")
+        return
+    record("tests.present", "PASS", f"{len(files)} 个测试文件: {files}")
+
+    rc, out = run([PY, "-m", "pytest", "tests/", "-q"], timeout=900)
+    if rc == 0:
+        record("tests.green", "PASS", f"{len(files)} 文件全绿")
+    else:
+        record("tests.green", "FAIL", f"exit={rc} {out.strip()[-300:]}")
 
 
 def check_semgrep() -> None:
@@ -2725,6 +3014,7 @@ CHECKS = {
     "inventory": check_inventory,
     "bend": check_bend,
     "mutation": check_mutation,
+    "tests": check_tests,
     "semgrep": check_semgrep,
     "100x": check_100x,
     "rule_discipline": check_rule_discipline,
