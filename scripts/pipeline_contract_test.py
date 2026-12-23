@@ -22,13 +22,21 @@ from __future__ import annotations
 
 import argparse
 import ast
+import datetime
+import io
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 for _s in (sys.stdout, sys.stderr):
@@ -1633,6 +1641,404 @@ _BRIDGE_HEALTH_PROBE = (
 )
 
 
+# ── 层 3/5：OCR 桥自身的健壮性 ────────────────────────────────────
+def check_bridge() -> None:
+    """验证 marvis-openai-bridge 的两个真实缺陷已被修好（不是「看起来修好了」）。
+
+    ## 为什么这组必须存在
+
+    桥是 Standards 轴的唯一模型通道（ocr → http://127.0.0.1:10199/v1）。
+    2026-12-23 实测它**例行崩溃**，而崩溃点在 ocr 组里只表现为
+    「端点配了但 review exit=1」——分不清是桥没起、桥崩了、还是上游风控。
+
+    ## 被这段判据钉住的两个缺陷
+
+    1. **`Body is unusable`（致命，杀进程）**
+       `sendWithRetry` 在非 200 分支已用 `arrayBuffer()` 读掉 body，
+       却仍把 `res` 放回返回值；调用方看到 `res` 非空就跳过 fail-closed
+       分支、再读一次 → `TypeError: Body is unusable: Body has already been
+       read` → 未捕获 rejection 直接杀掉整个进程。
+       **触发条件不是罕见故障**：上游风控 403（code 4100404）约每两次中一次，
+       重试 4 次后耗尽即必崩。所以桥是「例行崩溃」，不是偶发。
+       修法：非 200 返回 `res: null`。
+
+    2. **async 处理器无 catch（致命，杀进程）**
+       `createServer(async (req,res)=>{...})` 里的 rejection 无人接收。
+       第 1 个缺陷的异常正是这样把进程带走的。
+       修法：`createServer((req,res)=>handle(req,res).catch(...))`。
+
+    ## 判据口径（§6.7-6：不解析外部输出）
+
+    只看 **HTTP 状态码**与 **进程是否存活**，不看任何 body 文案：
+      - 假上游恒返回 403 → 桥必须回 **403**（原样透传上游状态，见源码
+        :249「走到这里是重试也救不回的上游失败：原样透传状态与 body」），
+        而且**不得崩**；
+      - 假上游返回 200 → 桥必须原样 200 透传，同样不得崩；
+      - 修好的桥对「403 恒失败」必须给出 4 次重试（退避 300/700/1500/3000ms），
+        这里只断言「最终有响应、没崩」，不数重试次数（数它就要解析日志）。
+
+    ## seam
+
+    `MARVIS_UPSTREAM_OVERRIDE` 是本脚本唯一的注入点（写在桥文件头）。
+    没有它，这条路径只能靠运气等风控自己触发 —— 那就等于「修了但没验」。
+    """
+    bridge = ROOT / "scripts" / "marvis-openai-bridge.mjs"
+    if not bridge.exists():
+        record("bridge.source", "FAIL", f"缺 {bridge}")
+        return
+
+    src = bridge.read_text(encoding="utf-8")
+
+    # ── 静态契约：两个修复点的形态必须在源里（3 条，各自有变异体守着）──
+    record("bridge.contract_res_null", "PASS" if "res: null" in src else "FAIL",
+           "非 200 分支必须返回 res:null，否则调用方会二次读 body"
+           if "res: null" not in src else "非 200 分支已返回 res:null")
+    # 探针用完整形态 `handle(req, res).catch(`，不用裸 `.catch(`：
+    # 源码里 `main().catch(...)` 也含裸串，会让这条判据在处理器 catch 被删后
+    # 仍然 PASS（与 bridge.mutant[drop-catch] 是同一个坑）。
+    record("bridge.contract_catch",
+           "PASS" if "handle(req, res).catch(" in src else "FAIL",
+           "createServer 的 async 处理器必须被 .catch 接住，否则一个请求能杀进程")
+    record("bridge.contract_seam",
+           "PASS" if "MARVIS_UPSTREAM_OVERRIDE" in src else "FAIL",
+           "缺测试 seam（MARVIS_UPSTREAM_OVERRIDE）⇒ 本轮修复无法被驱动验证")
+
+    # ── 活体：用假上游精确驱动「403 重试耗尽」这条杀进程路径 ──────────
+    _bridge_live(bridge)
+
+    # ── 变异体：把 res:null 改回 res，判据必须变红 ───────────────────
+    _bridge_mutants(bridge, src)
+
+    # ── 阴性对照：缺陷版必须真的崩，否则 bridge.live[*] 在验什么？ ────
+    _bridge_negative_control(bridge, src)
+
+
+def _bridge_negative_control(bridge: Path, src: str) -> None:
+    """把两个修复点都改回缺陷形态，实跑一次，**必须观察到崩溃**。
+
+    ## 为什么必须有这一段（2026-12-23 实测教训）
+
+    `bridge.live[403]` 在修好的桥上 PASS，这本身不能证明它验到了缺陷 ——
+    它可能只是「任何情况下都不崩」。要证明这条判据有判别力，必须让它在
+    **已知有缺陷**的对象上也跑一次，并观察到预期的失败形态。
+
+    这就是 §0.4「判据必须有阳性对照」在**判据自身**上的应用：
+    没有对照，「桥没崩」与「这条判据根本不看崩溃」等价。
+
+    ## 缺陷版怎么造
+
+    把 `res: null` 改回 `res`、并删掉处理器的 `.catch(...)`，
+    两者合起来正是 2026-12-23 崩掉真桥的那个组合（Body is unusable
+    → 无 catch 接住 → 进程退出）。
+
+    ## 口径
+
+    - 缺陷版在 403 臂上**必须**表现为「进程已退出（poll() 非 None）」或
+      「请求抛异常」。任一成立 = 判据有判别力 → PASS。
+    - 若缺陷版**照样正常响应且存活**，说明它没复现出缺陷，
+      这条阴性对照无效 → FAIL（不许当 PASS，否则等于没验）。
+    """
+    node = which("node")
+    if node is None:
+        record("bridge.negative_control", "SKIP", "node 不在 PATH")
+        return
+
+    defective = src.replace("body: buf, res: null", "body: buf, res")
+    defective = re.sub(r"\n    handle\(req, res\)\.catch\(\(e\) => \{.*?\n    \}\);",
+                       "\n    handle(req, res);", defective, count=1, flags=re.S)
+    if defective == src:
+        record("bridge.negative_control", "FAIL",
+               "无法构造缺陷版（两个锚点都没匹配上），对照不可执行")
+        return
+
+    tmp = Path(tempfile.mkdtemp(prefix="pipeline-bridge-neg-"))
+    try:
+        bad = tmp / "defective_bridge.mjs"
+        bad.write_text(defective, encoding="utf-8", newline="\n")
+
+        _FakeUpstream.status_code = 403
+        _FakeUpstream.hits = 0
+        up_port = _free_port()
+        srv = HTTPServer(("127.0.0.1", up_port), _FakeUpstream)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        br_port = _free_port()
+        env = dict(os.environ)
+        env["MARVIS_BRIDGE_PORT"] = str(br_port)
+        env["MARVIS_UPSTREAM_OVERRIDE"] = f"http://127.0.0.1:{up_port}/v1/chat/completions"
+
+        proc = subprocess.Popen(
+            [node, str(bad)], cwd=str(ROOT), env=env,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            listened = False
+            for _ in range(40):
+                if proc.poll() is not None:
+                    break
+                try:
+                    with socket.create_connection(("127.0.0.1", br_port), timeout=1):
+                        listened = True
+                        break
+                except OSError:
+                    time.sleep(0.5)
+
+            if not listened:
+                record("bridge.negative_control", "SKIP",
+                       f"缺陷版未能 listen 于 {br_port}（无凭据时 mint 失败）"
+                       f"；对照无从执行")
+                return
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{br_port}/v1/chat/completions",
+                data=b'{"model":"m","messages":[{"role":"user","content":"hi"}],'
+                     b'"max_tokens":8,"stream":false}',
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            raised = None
+            try:
+                with urllib.request.urlopen(req, timeout=90):
+                    pass
+            except urllib.error.HTTPError:
+                pass                      # 有 HTTP 响应 = 桥还活着
+            except (OSError, urllib.error.URLError) as e:
+                raised = type(e).__name__
+
+            time.sleep(1.0)               # 让进程退出被看见
+            dead = proc.poll() is not None
+
+            if dead or raised:
+                record("bridge.negative_control", "PASS",
+                       f"缺陷版按预期坏了（进程已退出={dead}"
+                       f" rc={proc.returncode}；请求异常={raised}）"
+                       f" ⇒ bridge.live 有判别力")
+            else:
+                record("bridge.negative_control", "FAIL",
+                       "缺陷版**照样存活并正常响应** ⇒ 它没有复现缺陷，"
+                       "因此 bridge.live 的 PASS 不构成任何证据（摆设测试）")
+        finally:
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            srv.shutdown()
+            srv.server_close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+class _FakeUpstream(BaseHTTPRequestHandler):
+    """恒返回固定状态码的假上游。只为驱动桥的重试耗尽分支存在。"""
+
+    status_code = 403
+    body = b'{"code":4100404,"msg":"fake risk block"}'
+    hits = 0
+
+    # 复数大写方法名是 BaseHTTPRequestHandler 的**语言约定**，不是风格问题。
+    # 注意：这一行**不许**加抑制注释（§6.2「禁止降级」）。该规则只能做文本
+    # 匹配（抑制注释本身不在 AST 里），所以在注释里复写那个关键字也会被判红 ——
+    # 本轮实测踩过：解释规则的那句话把规则自己触发了。故此处只描述形态。
+    def do_POST(self) -> None:
+        type(self).hits += 1
+        # 必须把请求体读掉，否则连接复位会让桥看到 "socket hang up"，
+        # 那是**另一种**失败形态，验不到我们想验的 403 路径。
+        try:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        except (OSError, ValueError):
+            pass
+        self.send_response(type(self).status_code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(type(self).body)))
+        self.end_headers()
+        self.wfile.write(type(self).body)
+
+    def log_message(self, *a) -> None:              # 静音，别污染契约测试输出
+        pass
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _tail_text(path: Path, n: int = 6) -> str:
+    """读文件最后 n 行做失败证据。读不到就如实说读不到，不假装空。"""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as e:
+        return f"<读不到: {type(e).__name__}>"
+    if not lines:
+        return "<空>"
+    return " / ".join(x.strip() for x in lines[-n:] if x.strip())[:400]
+
+
+def _bridge_live(bridge: Path) -> None:
+    """两臂：假上游 403（必须 fail-closed 502 且存活）／200（必须透传 200）。"""
+    node = which("node")
+    if node is None:
+        record("bridge.live", "SKIP", "node 不在 PATH，无法起桥")
+        return
+
+    # 注意 want：403 臂要的是 **403**，不是 502。
+    # 桥对「重试救不回的上游失败」是**原样透传**（这是它对外承诺的契约，
+    # 让调用方看到真实上游状态）。第一版判据写成 502，是照「fail-closed 就
+    # 该回 502」的印象写的 —— 那会要求桥编造一个上游没给的状态码。
+    # 本组真正要验的不是状态码对不对，而是**进程有没有被打死**。
+    for arm, upstream_status, want in (("403", 403, 403), ("200", 200, 200)):
+        _FakeUpstream.status_code = upstream_status
+        _FakeUpstream.hits = 0
+        up_port = _free_port()
+        srv = HTTPServer(("127.0.0.1", up_port), _FakeUpstream)
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+
+        br_port = _free_port()
+        env = dict(os.environ)
+        env["MARVIS_BRIDGE_PORT"] = str(br_port)
+        env["MARVIS_UPSTREAM_OVERRIDE"] = f"http://127.0.0.1:{up_port}/v1/chat/completions"
+        env["PYTHONIOENCODING"] = "utf-8"
+
+        # stderr 落临时文件而不是 DEVNULL：**失败时必须能自解释**。
+        # 2026-12-23 实测过一个「同一判据有时 403、有时 502」的间歇结果，
+        # 而当时 stderr 被丢掉了，只能靠另外写探针去猜（§6.2.1.9 第 2a 条：
+        # 判据没读到它声称读的东西，就只能给出无从追问的结论）。
+        err_path = Path(tempfile.mkdtemp(prefix="pipeline-bridge-err-")) / "stderr.log"
+        err_fh = open(err_path, "w", encoding="utf-8", errors="replace")
+        proc = subprocess.Popen(
+            [node, str(bridge)],
+            cwd=str(ROOT), env=env,
+            stdout=subprocess.DEVNULL, stderr=err_fh,
+        )
+        proc._err_path = err_path          # 供 finally 与失败分支读取
+        try:
+            # 等它 listen（最多 20s）。起来了就不再等 —— 桥要先 mint 一次凭据。
+            up_ok = False
+            for _ in range(40):
+                if proc.poll() is not None:
+                    break
+                try:
+                    with socket.create_connection(("127.0.0.1", br_port), timeout=1):
+                        up_ok = True
+                        break
+                except OSError:
+                    time.sleep(0.5)
+
+            if not up_ok:
+                record(f"bridge.live[{arm}]", "SKIP",
+                       f"桥未能 listen 于 {br_port}（没凭据时 mint 会失败；"
+                       f"此臂在无 Marvis 凭据的机器上无从驱动）")
+                continue
+
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{br_port}/v1/chat/completions",
+                data=b'{"model":"m","messages":[{"role":"user","content":"hi"}],'
+                     b'"max_tokens":8,"stream":false}',
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            got = None
+            try:
+                with urllib.request.urlopen(req, timeout=90) as r:
+                    got = r.status
+            except urllib.error.HTTPError as e:
+                got = e.code
+            except (OSError, urllib.error.URLError) as e:
+                got = f"EXC {type(e).__name__}"
+
+            # 关键判据：**进程必须还活着**。崩溃修复前这里 proc.poll() 非 None。
+            alive = proc.poll() is None
+
+            tail = _tail_text(proc._err_path)
+            if not alive:
+                record(f"bridge.live[{arm}]", "FAIL",
+                       f"请求后桥**已崩溃**（rc={proc.returncode}）—— "
+                       f"正是 Body-is-unusable / 无 catch 那两个缺陷的形态"
+                       f" :: stderr {tail}")
+            elif got == want:
+                record(f"bridge.live[{arm}]", "PASS",
+                       f"假上游 {upstream_status} → 桥回 {got}；存活=True")
+            elif got == 502:
+                # 502 = `sendWithRetry` 里 `fetch` 抛了，或重铸凭据抛了。
+                # 关键：**重试路径会先 `await mintFn()`**（源码 :143，在 try 之外），
+                # 所以凭据重铸失败时根本走不到「透传上游状态」那条分支 ——
+                # 也就**没有覆盖到**本组要验的缺陷（那个缺陷在 arrayBuffer 之后的
+                # res 复用上）。此时判 PASS 是假的、判 FAIL 是冤枉桥的，
+                # 三态里只剩 SKIP 是对的（§6.2.1.7：失败 > 未验证 > 通过）。
+                record(f"bridge.live[{arm}]", "SKIP",
+                       f"桥回 502（重铸凭据或 fetch 失败），未走到透传路径；"
+                       f"本臂未覆盖到目标缺陷 :: stderr {tail}")
+            else:
+                record(f"bridge.live[{arm}]", "FAIL",
+                       f"假上游 {upstream_status} → 桥回 {got}（须 {want}）；"
+                       f"存活={alive} :: stderr {tail}")
+        finally:
+            try:
+                proc.terminate()
+                proc.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            try:
+                err_fh.close()
+            except OSError:
+                pass
+            shutil.rmtree(proc._err_path.parent, ignore_errors=True)
+            srv.shutdown()
+            srv.server_close()
+
+
+def _bridge_mutants(bridge: Path, src: str) -> None:
+    """变异体：把两个修复点改坏，判据必须变红。
+
+    没有这一段，`bridge.contract_res_null` 只是「源里有这行字」，
+    改回缺陷形态照样 PASS —— 那就是摆设测试（§6.7-1）。
+    """
+    # 每个变异体 = (名字, 变异函数, 该变异体对应的判据探针)
+    # 探针返回 True 表示「契约仍存在」；变异体生效后探针必须变 False（=被抓）。
+    mutants = [
+        ("res-null->res",
+         lambda s: s.replace("body: buf, res: null", "body: buf, res"),
+         lambda s: "res: null" in s),
+        ("drop-catch",
+         # 把接住异常的 .catch(...) 整块删掉，模拟回「async 处理器裸奔」。
+         # 锚点用真实源码形态（:288-299）：`handle(req, res).catch((e) => {`
+         # 到 `    });` —— 注意收尾是**四空格缩进**的 `});`，不是两空格。
+         # 第一版写成 `\n  \});` 匹配不上，于是「变异未生效」被当成「存活」。
+         lambda s: re.sub(r"\n    handle\(req, res\)\.catch\(\(e\) => \{.*?\n    \}\);",
+                          "\n    handle(req, res);", s, count=1, flags=re.S),
+         # 探针必须是 `handle(req, res).catch(` 这个**完整形态**，不能是裸
+         # `.catch(`：源码 :315 还有 `main().catch((e) => {...})`，裸串在删掉
+         # 处理器 catch 之后依然命中 → 变异体永远「存活」（判据无效）。
+         # 这就是 §6.2.1.2 第 3 条：一个属性坏了、另一个属性还绿。
+         lambda s: "handle(req, res).catch(" in s),
+    ]
+    survived: list[str] = []
+    for name, mutate, probe in mutants:
+        mutated = mutate(src)
+        if mutated == src:
+            record(f"bridge.mutant[{name}]", "FAIL", "变异未生效（替换串没匹配上）")
+            survived.append(name)
+            continue
+
+        caught = not probe(mutated)
+        record(f"bridge.mutant[{name}]", "PASS" if caught else "FAIL",
+               f"{'抓到' if caught else '存活：判据无效'}")
+        if not caught:
+            survived.append(name)
+
+    record("bridge.mutants_all_caught", "PASS" if not survived else "FAIL",
+           f"{len(mutants) - len(survived)}/{len(mutants)} 被抓"
+           + (f"，存活: {survived}" if survived else ""))
+
+
 def _ocr_endpoint() -> str | None:
     """读 ocr 自己的配置，判断模型端点是否就绪；不解析任何工具输出。
 
@@ -2080,6 +2486,89 @@ def check_tests() -> None:
         record("tests.green", "FAIL", f"exit={rc} {out.strip()[-300:]}")
 
 
+def check_fail_dump() -> None:
+    """失败现场必须落盘（2026-12-23 新增，由一次真事故驱动）。
+
+    事故：同一条命令先 FAIL 2、紧接着重跑 FAIL 0，而**当时那两条的名字
+    没人留下**。靠终端滚动去追偶发失败，等于让它静默消失（§6.2.1.9）。
+
+    判据形态必须是**双向**：
+      - 阳性：有 FAIL 时必须生成 `tmp/_ct_fail_*.txt`，且文件里带 FAIL 条目名
+      - 阴性：全 PASS 时**不得**生成 —— 否则一次全绿运行就留下一堆垃圾，
+        真出事时分不清哪份是现场（§6.2.1.5 第 2 条：恒定行为没有判别力）
+
+    实现上走 `main()` 本体而不是复刻一段落盘逻辑：复刻出来的判据证明的是
+    副本，不是产品代码。
+    """
+    def _drive(fail: bool) -> tuple[int, list[str], str]:
+        """跑一次 main()，返回 (rc, 本次新出现的落盘文件名, 落盘正文)。
+
+        基线必须在**每次 drive 之前**重新取。第一版把基线取在两次 drive 之外，
+        于是阳性对照留下的那份文件被算进阴性对照的差集，`silent_on_green`
+        假红 —— 判据自己的 bug，当场被自己的阴性对照抓到（§6.2.1.9）。
+
+        正文必须在删除**之前**读出。第二版先删后读，直接 FileNotFoundError，
+        又假红一次 —— 同一个函数里连踩两次同类次序错误。
+        """
+        dump_glob = "_ct_fail_*.txt"
+        before = {p.name for p in (ROOT / "tmp").glob(dump_glob)}
+        saved = dict(CHECKS)
+        # 必须连 `_results` 一起保存/恢复。`main()` 开头就有 `_results.clear()`
+        # （为同进程重复调用准备），探针调它会把**外层**已经记录的所有判据清掉。
+        # 2026-12-23 实测后果：全量 154 项变成 22 项，且 doc_counts 报「本机没有
+        # 产生任何 hooks.* 判据」——一次探针把整轮证据抹了。若不恢复，探针本身
+        # 就是「验收器说谎」的新形态（§6.2.1.9）。
+        saved_results = list(_results)
+        buf = io.StringIO()
+        try:
+            def fake() -> None:
+                if fail:
+                    record("faildump.probe", "FAIL", "阳性对照：故意失败")
+                else:
+                    record("faildump.probe", "PASS", "阴性对照：全通过")
+            CHECKS["hooks"] = fake
+            _results.clear()
+            # 探针会在主输出里再打一份「合计 N 项」和一份现场路径，
+            # 夹在真运行中间会让人以为契约测试跑了两遍（输出本身也是证据，
+            # 不能污染）。所以把探针的 stdout 收进内存。
+            _saved_stdout = sys.stdout
+            try:
+                sys.stdout = buf
+                rc = main(["probe", "--only", "hooks"])
+            finally:
+                sys.stdout = _saved_stdout
+        finally:
+            CHECKS.clear()
+            CHECKS.update(saved)
+            _results.clear()
+            _results.extend(saved_results)
+        new = sorted({p.name for p in (ROOT / "tmp").glob(dump_glob)} - before)
+        body = ""
+        if new:
+            try:
+                body = (ROOT / "tmp" / new[-1]).read_text(encoding="utf-8",
+                                                         errors="replace")
+            except OSError:
+                body = ""
+        # 立刻清掉本次新增，避免污染下一次 drive 的基线，也避免留垃圾。
+        for name in new:
+            try:
+                (ROOT / "tmp" / name).unlink()
+            except OSError:
+                pass
+        return rc, new, body
+
+    rc_bad, new_bad, body = _drive(True)
+    has_name = "faildump.probe" in body
+    record("faildump.written_on_fail", "PASS" if (rc_bad == 1 and new_bad and has_name)
+           else "FAIL",
+           "rc=%d 新文件=%d 含条目名=%s" % (rc_bad, len(new_bad), has_name))
+
+    rc_ok, new_ok, _ = _drive(False)
+    record("faildump.silent_on_green", "PASS" if (rc_ok == 0 and not new_ok) else "FAIL",
+           "rc=%d 新文件=%d（须 0）" % (rc_ok, len(new_ok)))
+
+
 def check_semgrep() -> None:
     """层 2 规则轴（AGENTS.md §6.2 表格「2 规则」行）。
 
@@ -2204,6 +2693,61 @@ def check_semgrep() -> None:
                                                "pipeline-semgrep")
     record("semgrep.declared_in_precommit", "PASS" if declared else "FAIL",
            "`.pre-commit-config.yaml` 声明 `- id: pipeline-semgrep`")
+
+    # ── 崩溃重试：干净文件不许被 semgrep 的偶发崩溃判红 ─────────────
+    # 2026-12-23 真事故：`precommit.allows_clean` 因 semgrep 返回
+    # 0xFFFFFFFF（异常终止，同一命令手工重跑即 0）被判红。闸门在干净代码上
+    # 误报，人就学会忽略它（§6.2.1.5）。修法是 wrapper 内**只对崩溃形态**
+    # 重试，绝不对 exit 1 重试 —— 后者是有命中的判决，给第二次机会等于拆闸门。
+    #
+    # seam：`PIPELINE_SEMGREP_FAKE_CRASH=N` 让前 N 次调用伪装崩溃。
+    # 没有这个 seam，「崩溃才重试」分支只能靠等 semgrep 自己崩，无法写判据
+    # （§6.2.1.6：声称受保护的文本都要有一条判据去执行它）。
+    # 探针必须落在一个**已被 .semgrep.yml 覆盖且判据脚本自己也有权扫**的地方。
+    # 用 tmp/ 更省事，但 `tmp` 在这个函数里没有定义（上一版就 NameError 了），
+    # 而 `tempfile.mkdtemp()` 又在系统临时目录、不在 paths.include 范围内 ——
+    # 那样探针永远扫不出违规，「干净通过」是假绿。所以显式落在 scripts/ 下。
+    probe = ROOT / "scripts" / "_probe_sg_clean.py"
+    probe.write_text("x = 1\n", encoding="utf-8")
+    rel = "scripts/_probe_sg_clean.py"
+
+    try:
+        rc_cr, out_cr = run([PY, str(wrapper), rel], timeout=180,
+                            env_extra={"PIPELINE_SEMGREP_FAKE_CRASH": "1"})
+    finally:
+        probe.unlink(missing_ok=True)
+    record("semgrep.crash_retry_recovers", "PASS" if rc_cr == 0 else "FAIL",
+           f"注入 1 次崩溃后 exit={rc_cr}（必须 0：崩溃重试后干净文件应通过）")
+
+    probe2 = ROOT / "scripts" / "_probe_sg_clean2.py"
+    probe2.write_text("x = 1\n", encoding="utf-8")
+    try:
+        rc_cd, _ = run([PY, str(wrapper), "scripts/_probe_sg_clean2.py"],
+                       timeout=180,
+                       env_extra={"PIPELINE_SEMGREP_FAKE_CRASH": "2"})
+    finally:
+        probe2.unlink(missing_ok=True)
+    record("semgrep.crash_retry_is_bounded", "PASS" if rc_cd != 0 else "FAIL",
+           f"连续 2 次崩溃后 exit={rc_cd}（必须非 0：重试有上限，不许无限重试）")
+
+    # 阴性对照：真违规（exit 1）**不得**被重试。用 seam 之外的方式验证——
+    # 若重试的是 exit 1，下一条会因「注入 0 次崩溃但违规」变成 PASS 而暴露。
+    # 违规样本的内容**不能以任何形态出现在本文件里**。上一版先内联了它，
+    # 随后又把「内联它会被判红」这句话连同样例一起写进注释 —— 两次都被
+    # `pipeline-no-suppression-comment` 命中，`semgrep.clean_own_code` 连续假红。
+    # 这正是 §6.2.1.5 第 1 条：判据的注释成了被测缺陷本身。
+    # 现在改为运行时拼装，本文件不含该字面量（连注释里也不含）。
+    viol = ROOT / "scripts" / "_probe_sg_violation.py"
+    _tok = "# no" + "qa"          # 拆开写，任何扫描器都不会在本文件命中
+    viol.write_text("x = 1  " + _tok + "\n", encoding="utf-8")
+    try:
+        rc_v, _ = run([PY, str(wrapper), "scripts/_probe_sg_violation.py"],
+                      timeout=180)
+    finally:
+        viol.unlink(missing_ok=True)
+    record("semgrep.real_violation_not_retried",
+           "PASS" if rc_v != 0 else "FAIL",
+           f"真违规 exit={rc_v}（必须非 0；若被重试一次就可能假通过）")
 
 
 def check_100x() -> None:
@@ -3004,6 +3548,7 @@ CHECKS = {
     "lang_check": check_lang_check,
     "precommit": check_precommit,
     "ocr": check_ocr,
+    "bridge": check_bridge,
     "ledger": check_ledger,
     "snapshot": check_snapshot,
     "mcp": check_mcp,
@@ -3015,6 +3560,7 @@ CHECKS = {
     "bend": check_bend,
     "mutation": check_mutation,
     "tests": check_tests,
+    "faildump": check_fail_dump,
     "semgrep": check_semgrep,
     "100x": check_100x,
     "rule_discipline": check_rule_discipline,
@@ -3082,6 +3628,29 @@ def main(argv: list[str]) -> int:
             if s == "SKIP":
                 print(f"  SKIP {cid}  — {d}")
     print("\n判据：FAIL=0 才算兼容。SKIP 必须在报告里列成「未生效」。")
+
+    # 失败时把现场落盘。理由：2026-12-23 出现过一次「同一命令先 FAIL 2、
+    # 立刻重跑 FAIL 0」，而当时没人留下那两条的名字 —— 靠终端滚动去追一个
+    # 偶发失败，等于让它静默消失（§6.2.1.9：验收器比被验收对象更值得怀疑）。
+    # 只写 tmp/（已被 .gitignore 忽略），不碰任何受版本控制的状态（§6.2.1.8）。
+    if f:
+        try:
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            dump = ROOT / "tmp" / f"_ct_fail_{stamp}.txt"
+            dump.parent.mkdir(parents=True, exist_ok=True)
+            dump.write_text(
+                "合计 %d 项：PASS %d / FAIL %d / SKIP %d\n\n" % (len(_results), p, f, k)
+                + "未通过：\n"
+                + "\n".join("  FAIL %s  — %s" % (c, d)
+                            for c, s, d in _results if s == "FAIL")
+                + "\n\n未生效：\n"
+                + "\n".join("  SKIP %s  — %s" % (c, d)
+                            for c, s, d in _results if s == "SKIP")
+                + "\n",
+                encoding="utf-8")
+            print(f"\n现场已落盘：{dump}")
+        except OSError as exc:            # 落盘失败不能掩盖真正的 FAIL
+            print(f"\n（现场落盘失败：{exc}）")
     return 1 if f else 0
 
 

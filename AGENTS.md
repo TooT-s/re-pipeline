@@ -230,11 +230,11 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **39/39**（分解唯一权威在本行，配置与技能只写组名+命令）。活体实测：`Set-Content tmp/live_block_test.py -Value ...` 被拒并回喂中文理由。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4；跳闸门开关在 04:02 补上，见 6.2.1.12「违规 1」**（原写 6.2.1.11 是错的：该节讲计数核对，强制点在 6.2.1.12） |
 | 1 批量 `compileall` | **未生效** | 全仓无自动化路径调用它；只在手术式手工跑 |
 | 2 提交前（pre-commit） | **已生效** | 未格式化文件被拦截，exit=1。判据已硬化为**只依赖退出码**（不再解析 `Failed` 文案，见 R-005/§6.7-6）：`pre-commit run pipeline-local-checks --files <脏>` 必须 exit=1、同一 hook 跑净文件必须 exit=0（阴性对照，挡住 hook id 拼错时的恒定 exit=1）、直接调 `precommit_checks.py` 双向断言、并读 `.pre-commit-config.yaml` 确认 hook 已声明。契约测试 `precommit.*` **10/10** |
-| 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed** / **参数或配置错误（传目录、路径不存在、缺规则文件）→2**。契约测试 `semgrep.*` **11/11**（含阳性植入、阴性对照、wrapper 四分支 0/1/2/2、hook 真声明行、`clean_own_code` 崩溃重试）。规则 5 条（逐条以 `.semgrep.yml` 为准）：`pipeline-no-gate-bypass-in-config`（禁 `--no-verify`/`|| true`，只查 CI 与 pre-commit 配置）、`pipeline-no-suppression-comment`（禁 `noqa`/`type: ignore`/`eslint-disable`）、`pipeline-hook-must-be-readonly`（hook 不写文件/不删）、`pipeline-no-external-output-parsing`（禁 `re.*($PAT, out/stdout/...)`）、`pipeline-hook-protocol-ascii`（禁 `ensure_ascii=False`）。**没有「禁摆设测试」这条**——§6.7-1 目前无任何自动化拦截，只能靠人工审查，如实记在此处而不是记在规则文件里。`paths.include` 限定 `scripts/**` + `.dsh/**`——存量 `ops/`/`tmp/` 的命中（`git grep -E 'ensure_ascii=False|--no-verify' -- ops tmp` 每次实测，2026-12-23 为 425 行 / 262 文件）走 `/audit`，不在提交闸门上强求（在存量上误报一次，人就学会忽略闸门，§6.2.1.5） |
+| 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed** / **参数或配置错误（传目录、路径不存在、缺规则文件）→2**。契约测试 `semgrep.*` **14/14**（含阳性植入、阴性对照、wrapper 四分支 0/1/2/2、hook 真声明行、`clean_own_code`、**崩溃重试三臂**——见 6.2.1.14）。规则 5 条（逐条以 `.semgrep.yml` 为准）：`pipeline-no-gate-bypass-in-config`（禁 `--no-verify`/`|| true`，只查 CI 与 pre-commit 配置）、`pipeline-no-suppression-comment`（禁 `noqa`/`type: ignore`/`eslint-disable`）、`pipeline-hook-must-be-readonly`（hook 不写文件/不删）、`pipeline-no-external-output-parsing`（禁 `re.*($PAT, out/stdout/...)`）、`pipeline-hook-protocol-ascii`（禁 `ensure_ascii=False`）。**没有「禁摆设测试」这条**——§6.7-1 目前无任何自动化拦截，只能靠人工审查，如实记在此处而不是记在规则文件里。`paths.include` 限定 `scripts/**` + `.dsh/**`，并 `exclude` 掉 `.dsh/pipeline-snapshots/**`（快照是历史字节副本，在已修好的旧缺陷上报红只会训练人忽略闸门）——存量 `ops/`/`tmp/` 的命中（`git grep -E 'ensure_ascii=False|--no-verify' -- ops tmp` 每次实测，2026-12-23 为 425 行 / 262 文件）走 `/audit`，不在提交闸门上强求（§6.2.1.5） |
 | 3 PR（CI） | **未生效** | 无 `.github/`、无 remote、无 `tests/`。整行只作目标，不是现状 |
-| 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用；Standards 轴 `ocr` CLI 1.15.0 在但**无模型端点**（`OCR_LLM_URL/TOKEN/MODEL`、`ANTHROPIC_BASE_URL/AUTH_TOKEN/MODEL`、`~/.opencodereview/config.json` 三处实测全空），`ocr review` 每次必 exit 1。但 `ocr scan --preview` **不需要模型**、实测 exit=0 并输出真实扫描计划（`Preview: N file(s) changed \| +X -Y` + 逐文件清单），已接入判据 `ocr.scan_preview`：一份只读的扫描范围计算能跑通，说明参数解析、git 工作树读取、gitignore 规则三条链路都在。行为轴 `100x` **已装 0.1.10**（14 技能已链到 `~/.agents/skills`），但 `judge` 未选型号 → 仍标 UNREVIEWED，需 `100x-setup` |
+| 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用。Standards 轴 `ocr` CLI 1.15.0 **已通**：端点来自 `~/.opencodereview/config.json`（`{"llm":{"url":"http://127.0.0.1:10199/v1","model":"deepseek-v4-pro-external","auth_token":"marvis-bridge","protocol":"openai","use_anthropic":false}}`）→ `scripts/marvis-openai-bridge.mjs` → marvis Flash 1017 池。**但桥不是常驻服务**：它是 `node scripts/marvis-openai-bridge.mjs` 手动拉起（默认端口 10199，可由 `MARVIS_BRIDGE_PORT` 覆盖），进程一停 `ocr review` 立刻回到 exit 1。所以判据 `ocr.review_runs` 在桥活着时 PASS、桥死了时 **FAIL 而非 SKIP**（§6.2.1.3：端点已配置但连不上＝真故障）。`ocr scan --preview` **不需要模型**、exit=0 并输出真实扫描计划（`Preview: N file(s) changed \| +X -Y` + 逐文件清单），判据 `ocr.scan_preview` 独立守着——它证明参数解析 / git 工作树读取 / gitignore 三条链路在，与模型端点无关。行为轴 `100x` **已装 0.1.10**（14 技能已链到 `~/.agents/skills`），但 `judge` 未选型号 → 仍标 UNREVIEWED，需 `100x-setup` |
 | 4 证明（bend） | **已生效（`--check-only` 形态）** | `bend 2.0.41` 经仓库内 `.bend-bin/bend.cmd`（纯 ASCII wrapper）调用。判据 `bend.*` 共 4 条：**3 PASS + 1 SKIP**（不写 `N/N`，避免被读成「全过」）。`bend.cli` exit=0；`bend.accepts_true` 真命题 exit=0；`bend.rejects_false` 必假命题 exit=1。SKIP=`bend.verdict`（`--verdict` 需 Lean v4.34.0，本机未装 —— 判定依据改为 `which lean` 读输入侧，不再解析 bend 输出文案）。层 1 的 `.bend` 后缀也走真检查（`--check-only`，只读，实测 139 ms）。**未生效的部分**：`--verdict`（Lean 形式化裁决）不可用，所以 `bend PROOF.bend` 的「命题为真」判定只有 `--check-only` 这一层。安装脚本端点 `bend-lang.com/install.sh` 实测 SSL 握手失败，故用仓库内 wrapper 而非官方安装 |
-| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用（`seal` 可重新验证）；`ocr scan --preview` exit=0 可用（`ocr review` 仍缺端点，同层 3）；**mutation 已生效**：`mutmut 3.10.0`（Python 3.10.11）覆盖 `scripts/lang_check.py` + `scripts/hook_pre_shell.py`，855 变异体、击杀率 **89.2%（357/400）**，剩余 43 存活体中 42 个是诊断字符串类等价变异、1 个经 545-token 穷举证明等价。判据 `mutation.*` **2/2** + `tests.*` **2/2**（`tests.green` 已双向验证：植入必失败测试 → FAIL、移除 → PASS）。运行入口 `python scripts/mutation_report.py`（`--json` / `--check` / `--write-baseline`），基线 `verify/mutation-baseline.json` |
+| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用（`seal` 可重新验证）；`ocr scan --preview` 与 `ocr review` 同层 3（桥活着才可用）；**mutation 已生效**：`mutmut 3.10.0`（Python 3.10.11）覆盖 `scripts/lang_check.py` + `scripts/hook_pre_shell.py`，855 变异体、击杀率 **89.2%（357/400）**，剩余 43 存活体中 42 个是诊断字符串类等价变异、1 个经 545-token 穷举证明等价。判据 `mutation.*` **2/2** + `tests.*` **2/2**（`tests.green` 已双向验证：植入必失败测试 → FAIL、移除 → PASS）。运行入口 `python scripts/mutation_report.py`（`--json` / `--check` / `--write-baseline`），基线 `verify/mutation-baseline.json` |
 
 - 这张表是唯一权威的「哪层真的在拦」记录。**不得**因为某行写在 6.2 表格里就默认它
   已生效；新增或降级任一行必须同步改这里并附可复现命令。
@@ -398,8 +398,14 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
   验收器比被验收对象更值得怀疑，因为没人会去质疑它。
 - 自查方法：把每条 SKIP 的理由逐句读一遍，问「如果这条其实没生效，脚本会报什么？」
   如果答「还是 PASS」，那条判据就是假的。
-- 现在的实现（`tmp/stage11_verify.py`）实测 **17 项：PASS 12 / FAIL 0 / SKIP 5**，
-  5 条 SKIP 全部带前置条件说明，且 `sys.exit(1)` 只由 FAIL 触发——SKIP 不算通过。
+- 现在的实现（`tmp/stage11_verify.py`）实测 **17 项：PASS 14 / FAIL 0 / SKIP 3**，
+  3 条 SKIP 全部带前置条件说明，且 `sys.exit(1)` 只由 FAIL 触发——SKIP 不算通过。
+  第 6 项（ocr review）、第 8 项（bend）、第 10 项（mutation）原先都是**永久 SKIP**
+  （写成「无模型端点」「无 `.bend`」「未装 mutation」），现在都是真判据：
+  ocr 走 `shutil.which("ocr")` → `ocr review` 真跑；bend 走固定入口
+  `scripts/lang_check.py` 双样本（真命题须 0 / 必假命题须 1）；mutation 走
+  `scripts/mutation_report.py --json` 且判「击杀率 ≥ 基线」而不是「存活数=0」
+  ——后者会逼人去追等价变异，等于把成本加到永远不会被真伪分辨的地方。
 
 #### 6.2.1.10 「未验证」必须走 `additionalContext`，不能只写 `reason`（2026-12-23 实测）
 
@@ -536,6 +542,60 @@ preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复�
   **变异体被抓 ＝ 关掉检查后判决变了**；判决没变才叫存活（§6.2.1.2 第 3 条同一形态）。
 - 一般规则：**任何「当前环境是什么」的事实（profile、DSH_HOME、工具路径），
   都必须由判据从盘上/进程事实核实，不能从任务书或配置文件的意图推断。**
+
+#### 6.2.1.14 基础设施崩溃与「有命中的判决」必须分开（2026-12-23 实测）
+
+`semgrep` 偶发以 `4294967295`（`0xFFFFFFFF`）退出，**同一个文件、同一条命令**
+重跑即 0。原 wrapper 把它当成「有命中」→ 干净文件判红（`precommit.allows_clean`
+当场 FAIL，证据 `semgrep exit=4294967295`）。
+
+- 修法在 `scripts/gate_semgrep.py`，范围**窄到崩溃形态**：
+  - `CRASH_EXIT_CODES = frozenset({0xFFFFFFFF, 0xFFFFFFFE, 0x80000003, 0xC0000005})`
+  - `RETRY_ON_CRASH = 2`（最多试 2 次，不是无限）
+  - `crash_like(rc) = rc < 0 or rc in CRASH_EXIT_CODES`
+- **绝不给 `exit 1` 第二次机会**：那是「有命中」的判决，重试等于「换一次骰子直到
+  过」，就是拆闸门。判据 `semgrep.real_violation_not_retried` 专门锁这条。
+- 重试后通过会在 stderr 留痕（`层2 规则轴：semgrep 崩溃重试后通过（#1 … / #2 …）`），
+  不让偶发崩溃隐形——隐形崩溃会让人误以为工具稳定。
+- 测试 seam：环境变量 `PIPELINE_SEMGREP_FAKE_CRASH=N` 让前 N 次调用伪装崩溃。
+  没有 seam 这条分支就只能靠等 semgrep 自己崩，写不了判据（§6.2.1.6 同源）。
+- 四臂实测：不注入→0；注入 1→0（重试后通过并留痕）；注入 2（=上限，全崩）→1
+  fail-closed；真违规→exit 1 且只尝试 1 次。
+- **一般规则**：区分「工具没跑成」与「工具跑成了并给出负面判决」。前者可重试，
+  后者重试就是作弊。这条适用于任何被包装的外部工具，不只是 semgrep。
+
+#### 6.2.1.15 桥（Standards 轴唯一模型通道）的两个致命缺陷（2026-12-23 实测）
+
+`scripts/marvis-openai-bridge.mjs` 是 `ocr` 的 `llm.url` 指向的本地端点。
+它在本次改造中被发现**例行崩溃**，两个缺陷各自都能单独杀掉进程：
+
+| # | 缺陷 | 形态 | 后果 |
+|---|---|---|---|
+| 1 | 响应体被读两次 | `sendWithRetry` 在非 200 分支已 `arrayBuffer()` 读完，却仍把 `res` 放回返回值；调用方看到 `res` 非空就跳过 fail-closed 分支、再读一次 | `TypeError: Body is unusable: Body has already been read` → 未捕获 rejection → **进程退出**（实测崩在 `:236`） |
+| 2 | async 处理器无 catch | `createServer(async (req,res)=>{...})` 里的 rejection 无人接收 | 缺陷 1 的异常正是这样把整个桥带走的 |
+
+- **触发条件不是罕见故障**。上游风控 403（code `4100404`）实测约每两次中一次；
+  重试 4 次（退避 300/700/1500/3000ms）耗尽后**必然**走到缺陷 1 那条路径。
+  所以桥是「例行崩溃」而不是偶发。这也解释了为什么 `ocr review` 会随机 exit 1。
+- **修法**：非 200 分支返回 `res: null`（body 已读好的字节另存），
+  200 分支才把未读的 `res` 交出去；处理器写成 `handle(req,res)` + 显式
+  `.catch(...)`，未发头回 502、已发头收流。
+- **seam**：`MARVIS_UPSTREAM_OVERRIDE`（只改 URL，不碰凭据与 header，
+  默认值仍是真实上游）。没有它，这条崩溃路径只能靠运气等风控自己触发，
+  就等于「修了但没验」。契约测试用「恒返回 403/4100404」的本地假上游精确驱动它。
+- **判据**（`bridge` 组，9 条全过）：`contract_res_null` / `contract_catch` /
+  `contract_seam` 三条静态契约 + `live[403]` / `live[200]` 两条活体（**核心断言是
+  进程存活**，不是状态码对不对）+ 2 个变异体 + 1 条**阴性对照**。
+  403 臂期望的返回值是 **403**（原样透传上游状态，见源码 `:249`），不是 502 ——
+  第一版判据照「fail-closed 就该回 502」的印象写，等于要求桥编造一个上游没给的状态码。
+- **阴性对照为什么必须有**：`live[403]` 在修好的桥上 PASS，不能证明它验到了缺陷 ——
+  可能只是「任何情况下都不崩」。`bridge.negative_control` 把两个修复点都改回缺陷形态
+  实跑一次，实测观察到「进程已退出=True rc=1；请求异常=ConnectionResetError」，
+  才算证明这条判据有判别力。这正是 §0.4「判据必须有阳性对照」用在判据自身上的样子。
+- **探针要挑完整形态**。`contract_catch` 与 `mutant[drop-catch]` 的探针必须是
+  `handle(req, res).catch(`，不能是裸 `.catch(`：源码 `:315` 还有
+  `main().catch(...)`，裸串在删掉处理器 catch 之后依然命中 → 变异体永远「存活」。
+  这与 §6.2.1.2 第 3 条同源（一个属性坏了、另一个属性还绿），本轮踩了两次。
 
 ### 6.2.2 五条核心原则（本宪法其余条款都由它派生）
 

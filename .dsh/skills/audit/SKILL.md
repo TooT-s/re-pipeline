@@ -28,15 +28,24 @@ D:/python.exe scripts/ledger.py check
 ### 2. 存活突变（防摆设测试）
 
 ```powershell
-# Python（mutmut，本机 pip 装不上时记为未生效，不许跳过不提）
-mutmut run --paths-to-mutate <module>
-mutmut results
+# 固定入口（唯一权威，别手写 mutmut 命令 —— §6.7-6 只依赖退出码与固定入口）
+D:/python.exe scripts/mutation_report.py           # 人读：击杀率 + 存活体分类
+D:/python.exe scripts/mutation_report.py --check   # 基线回归：低于基线 exit 1
 ```
 
-只挑**一个**模块跑，不要全仓——成本随代码量增长，而且目的是抽查判据有没有牙，不是追求覆盖率数字。
+重跑变异本体（昂贵，约 7.4 分钟 / 855 变异体）才用 `mutmut run`，随后必须回到上面的报告器读结果。
+当前基线 `verify/mutation-baseline.json` = **89.2%（357/400）**，只能由 `--write-baseline`
+更新，且必须先说明「提升是有意为之」——否则等于偷偷降低闸门（§6.7-3）。
 
 **读法**：`SURVIVED`（存活突变）= 改了代码但没有任何测试失败 = 那块判据是摆设。
 **一个存活突变都不许当成好消息**：先确认变异体真的被植入了（`SURVIVED` 才是有效读数；全绿通常是变异没生成成功或测试没跑）。
+
+**逐条归因，不许只报总数**。报告器给出 `STR_CASE` / `STR_WRAPPED` / `STR_LITERAL` / `CODE`
+四类标签，但标签是**线索不是判决** —— 每条仍要说清为什么是等价变异（举例：改的是
+诊断字符串的子串，而断言用的是退出码；或该变量有恒定的兜底路径）。说不清的那条要
+当成真缺口去补测试，不许糊过去。
+
+**退 3 = 没有变异结果**（没跑过，或 mutmut 输出格式变了）。**不得**读成「全绿」。
 
 ### 3. OCR 存量扫描
 

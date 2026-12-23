@@ -54,6 +54,14 @@ rules:
       include:
         - "scripts/**"
         - ".dsh/**"
+      # 快照是**历史字节副本**，不是我们维护的代码。扫描它会在「已经修好的
+      # 旧缺陷」上报红 —— 2026-12-23 实测：`.dsh/pipeline-snapshots/` 里三份
+      # 旧版 pipeline_contract_test.py 各自带着一个已修掉的 noqa，
+      # `semgrep .dsh/` 因此 exit=1，而活文件是干净的。
+      # 在存量上报红一次，人就学会忽略这条闸门（AGENTS.md §6.2.1.5）。
+      # 排除只影响「审查对象」，不降低任何判定强度。
+      exclude:
+        - ".dsh/pipeline-snapshots/**"
     patterns:
       - pattern-regex: '(?i)(#\s*noqa|#\s*type:\s*ignore|eslint-disable-next-line)'
 
