@@ -163,8 +163,17 @@ HEAD：`92c2697`
 
 1. **OCR 桥需要手动拉起（最常被踩）**
    `scripts/marvis-openai-bridge.mjs` 不是常驻服务。`node scripts/marvis-openai-bridge.mjs` 手动启动后 `ocr review` 才通；进程一停立刻回到 exit 1。
-   契约测试的 `ocr.review_runs` 在桥活着时 PASS、桥死了时 **FAIL 而非 SKIP**（端点已配置但连不上＝真故障，§6.2.1.3）。
-   若你希望它常驻，我可以把它注册成 DSH 的 background job 或 Windows 计划任务——**需要你确认**。
+   契约测试的 `ocr.review_runs` 在桥活着时 PASS、桥死了时 **FAIL 而非 SKIP**（端点已配置但连不上＝真故障，§6.2.1.3）。所以「全量 167 项 FAIL=0」这个成绩**依赖桥活着**——桥一死，这一条会从 PASS 变 FAIL，不是变 SKIP。
+
+   **双向实测（2026-12-23 14:53，用 `OCR_HOME` 指向自造配置驱动，不动真桥）**：
+   - 三项齐备但指向死端口 `127.0.0.1:1` → `[FAIL] ocr.review_runs — 端点=config:http://127.0.0.1:1/v1 但 review exit=1`
+   - 半配置（只有 `llm.url`）→ `[SKIP] ocr.review_runs — 未配置模型端点（URL/TOKEN/MODEL 三项未齐备…）`
+
+   另有独立判据 `ocr.bridge_alive` 专探 `/health`（只读状态码与固定字段），
+   把「桥没起」与「桥起了但上游风控」这两种 FAIL 分开。
+
+   **当前实况（如实记录，不美化）**：桥进程 PID 62024，父进程是 PID 62904 的一个 `pwsh -NoProfile -NonInteractive -Command ...`——即某次工具调用的残留 shell，不是受管后台任务。它 13:37 启动、此刻仍在服务（`/health` → `{"ok":true,...}`），但这种生命周期是脆的：那个 shell 一退，桥跟着没，层 3 Standards 轴静默失效。
+   若你希望它稳定常驻，有两条路（**都需要你确认**）：① 用 `run_in_background` 起成受管后台 job；② 加一条 Windows 计划任务开机自启。我没有擅自改，因为那会改变你机器的常驻进程。
 
 2. **profile 与任务书不符（最重要的发现）**
    任务书要求 `web`，实际跑 `desktop`。`profiles/web/package.json` 的 `dependencies` 是**空的**；`superpowers`（1.3.0）与 `oh-my-dsh` 都装在 `desktop`。
