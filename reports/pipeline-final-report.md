@@ -190,6 +190,19 @@ HEAD：`92c2697`
 - **Lean v4.34.0**：装了 `bend --verdict` 才可用，层 4 才能做形式化裁决（当前只有 `--check-only`）。
 - **`.git/hooks/pre-commit` 层面禁 `--no-verify`**：当前强制点只在会话内 shell 工具上（`hook_pre_shell.py`）。补这一点要改 `.git/hooks`，需你同意。
 - **存量 semgrep 命中**：`ops/`、`tmp/` 共 425 行 / 262 文件，走 `/audit` 而非提交闸门（在存量上误报一次，人就学会忽略闸门）。
+- **`ops/cli_backends.py` 的 note 动词数没人背书（已两例实证，建议列入 `/audit`）**：
+  本轮两次 MCP 活体调用（`mcp__restack__stack_list`）发现「note 自述」与 `verbs` 实际条数不符：
+
+  | 后端 | note 自述 | 实际 `verbs` 键数 | 取证方式 |
+  |---|---|---|---|
+  | `cli-kuna` | 20 | **18** | MCP `tools`/`names` 长度 + 解析 `ops/cli_backends.py:425` 起的 `verbs` 字典，三路一致 |
+  | `cli-idalib` | 27 | **28** | MCP `tools`/`names` 长度 + 解析同文件 `verbs` 字典，两路一致 |
+
+  两例同形态 ⇒ 不是笔误，是「手抄的机器可核对事实没有人核对」（§6.2.1.11）。
+  正确修法是给 `ops/cli_backends.py` 已有的 `selfcheck` 子命令加一条
+  「note 里的 `N verbs` == `len(verbs)`」，挂进 `/audit` 周期跑，**不**进提交闸门
+  （`ops/` 属存量，进闸门会在存量上常驻报红 → §6.2.1.5）。
+  完整取证记录在 [verify/mcp-live-evidence.md](C:/Users/20484/Documents/Default%20Project/verify/mcp-live-evidence.md)。
 - **`pre-commit run --all-files` 会因存量报红**：`tmp/mk_cff_control.py:14`、`tmp/jeb_crypto_scan.py:4`、`tmp/ida_crypto_scan.py:6`、`tmp/regress_idalib.py:4` 四处 `SyntaxWarning: invalid escape sequence`，以及 `tmp/agent-text-audit/probe.py:74` 的 `IndentationError`。那是存量，不是本轮改动。日常用 `pre-commit run`（staged）不受影响。
 
 ### 未覆盖能力的扩展位（不强行塞入）
