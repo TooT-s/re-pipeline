@@ -26,7 +26,11 @@ concurrency:
 jobs:
   build-and-test:
     name: 构建 + pytest（行为轴之前的两道基本闸）
-    runs-on: ubuntu-latest
+    # 2026-12-26 首跑（ubuntu-latest）6 failed：5 个是 PowerShell 解析器类测试
+    # （lang_check 的 ps 分支要 `powershell`，Linux runner 没有 → unverified），
+    # 1 个是 bend-smoke 样本未入库（已另行修 .gitignore）。改用 windows-latest
+    # 与开发机同 OS：本地 `python -m pytest tests -q` = 355 passed, 3 skipped。
+    runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +46,7 @@ jobs:
 
   standards-ocr:
     name: 层3 · Standards 轴（ocr review → gate_ocr 判决）
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -65,9 +69,14 @@ jobs:
           OCR_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
           OCR_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
           OCR_LLM_PROTOCOL: openai
+          # 2026-12-26 CI 首跑 OCR 在 .github/workflows/pipeline-ci.yml:76 报 high
+          # (security)：`${{ github.event.pull_request.base.sha }}` 直接插进 bash 脚本
+          # 文本 = 脚本注入面（"不要用 ${{ }} 插值到 run 里" 的经典模式）。
+          # 改为经 env 传入，run 里只读 "$BASE_SHA"。
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
         run: |
           set -euo pipefail
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
           # PR 的 merge ref 只带 merge 提交；把 base 提交取回来才能算 merge-base。
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags origin "$BASE_SHA"
