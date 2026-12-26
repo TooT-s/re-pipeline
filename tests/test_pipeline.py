@@ -278,12 +278,23 @@ class TestGateStdioEncoding:
     把 `_configure_stdio()` 的调用删掉 → 本测试红。
     """
 
-    def test_cp1252_stdout_does_not_crash(self) -> None:
+    def test_cp1252_stdout_does_not_crash(self, tmp_path: Path) -> None:
         import os
         import subprocess
 
+        # 只走 --dry-run：它不执行 ocr，但会先 find_ocr()（找不到就 exit 1）。
+        # build-and-test job 没装 ocr（装在 standards-ocr job）→ 放一个只返回 0
+        # 的 stub 到 PATH 最前面，让本测试只考「stdout 编码」这一件事。
+        if os.name == "nt":
+            stub = tmp_path / "ocr.cmd"
+            stub.write_text("@echo off\r\nexit /b 0\r\n", encoding="ascii")
+        else:
+            stub = tmp_path / "ocr"
+            stub.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+            stub.chmod(0o755)
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "cp1252"
+        env["PATH"] = str(tmp_path) + os.pathsep + env.get("PATH", "")
         p = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / "gate_ocr.py"),
              "--dry-run", "--from", "HEAD"],
