@@ -47,7 +47,10 @@ jobs:
   standards-ocr:
     name: 层3 · Standards 轴（ocr review → gate_ocr 判决）
     runs-on: windows-latest
-    timeout-minutes: 30
+    # 2026-12-26 实测（run 51910778166）：gate step 06:43:00Z → 06:54:50Z
+    # = 11 分 50 秒（windows runner 上 DeepSeek 调用慢于本机）。30 分钟余量偏紧
+    # → 放宽到 45，只是给慢 LLM 留余量，不改判定。
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:

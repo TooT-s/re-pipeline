@@ -267,3 +267,27 @@ class TestUnverifiedTable:
     @pytest.mark.parametrize("suf", [".rs", ".go", ".c", ".java", ".cs", ".sh", ".bat"])
     def test_still_unverified(self, suf: str) -> None:
         assert suf in lc.UNVERIFIED
+
+
+class TestGateStdioEncoding:
+    """gate_ocr 的 stdout 编码：CI 的 windows-latest 是 cp1252（本机 GBK 不暴露）。
+
+    2026-12-26 实测（run 51910778166）：ocr review 跑完后在
+    `print(f"gate_ocr: {head}（exit {rc}）")` 抛 UnicodeEncodeError（charmap），
+    判决没打出来进程已 exit 1。这条用 PYTHONIOENCODING=cp1252 跑真进程；
+    把 `_configure_stdio()` 的调用删掉 → 本测试红。
+    """
+
+    def test_cp1252_stdout_does_not_crash(self) -> None:
+        import os
+        import subprocess
+
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "cp1252"
+        p = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "gate_ocr.py"),
+             "--dry-run", "--from", "HEAD"],
+            capture_output=True, env=env, cwd=str(ROOT),
+        )
+        assert p.returncode == 0, p.stderr.decode("utf-8", "replace")[-500:]
+        assert b"dry-run" in p.stdout
