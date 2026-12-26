@@ -19,7 +19,7 @@ HEAD：`92c2697`
 | 6 | mutation 三件套 | **已装并接入层 5** | mutmut 3.10.0；cargo-mutants、stryker 已装 | 任务书三件套（cargo-mutants / go-mutesting / stryker）只覆盖 Rust/Go/TS，**本工作区自有代码是 Python** → 以 `mutmut` 为主力：覆盖 `scripts/lang_check.py` + `scripts/hook_pre_shell.py`，855 变异体、**击杀率 89.2%（357/400）**。剩余 43 存活体中 42 个是诊断字符串类等价变异、1 个经 545-token 穷举证明等价。`go-mutesting` 因 go 不在 PATH 未装（未生效） |
 | 7 | pre-commit | **已装并接入** | 4.7.0 | `.pre-commit-config.yaml` 声明 `pipeline-local-checks` + `pipeline-semgrep`。实测拦未格式化文件 exit=1、干净文件 exit=0（阴性对照）。判据 `precommit.*` 10/10 |
 | 8 | Semgrep | **已装并接入** | 1.190.0 | 装在 **Python 3.10**（与 `D:/python.exe` 3.13 互不相通，故 wrapper 强制 `PYTHONUTF8=1`）。规则 5 条（逐条以 `.semgrep.yml` 为准）。判据 `semgrep.*` 15/15（含阳性植入、阴性对照、wrapper 四分支、崩溃重试三臂） |
-| 9 | hooks 机制（OMD） | **已装并生效** | hook-protocol 0.3.0-rc.4 | `~/.dsh/hooks.json` 在；`hook_post_edit.py` 三态出口实测（通过→零输出 / 失败→`decision:deny` + 回喂报错 / 未验证→`additionalContext` 真到达，`ctx_len=170`）；`hook_pre_shell.py` 判据 39/39 |
+| 9 | hooks 机制 | **已装并生效** | 桥接插件 `@deepseek-ai/dsh-hooks-claude-code` 0.3.0-rc.4（**DSH 官方内置，非 OMD**，见下方归属更正） | `~/.dsh/hooks.json` 在；`hook_post_edit.py` 三态出口实测（通过→零输出 / 失败→`decision:deny` + 回喂报错 / 未验证→`additionalContext` 真到达，`ctx_len=170`）；`hook_pre_shell.py` 判据 39/39 |
 
 ### 未生效项与原因（不假装就绪）
 
@@ -53,11 +53,34 @@ HEAD：`92c2697`
 | 插件 | 版本 |
 |---|---|
 | `dsh-skill-superpowers` | 1.3.0 |
-| `oh-my-dsh` | file: `Temp/omd.tgz` |
+| `oh-my-dsh` | file: `Temp/omd.tgz` — **`disabled: true`，本流水线未使用** |
 | `@deepseek-ai/dsh-hook-protocol` | 0.3.0-rc.4 |
-| `@deepseek-ai/dsh-hooks-claude-code` | 0.3.0-rc.4 |
+| `@deepseek-ai/dsh-hooks-claude-code` | 0.3.0-rc.4 — **层 1 的 hooks 桥接本体** |
 | `plugin-connect-workbuddy` | 5.42.0 |
 | `plugin-purge-community` | 1.7.25 |
+
+### 归属更正：`hooks.json` 不是 Oh My DSH 提供的
+
+任务书工具 9 写「`~/.dsh/hooks.json`（Claude Code 格式）不是 DSH 原生功能，由 Oh My DSH 提供」。
+**这一句与盘上事实不符，已取证**：
+
+1. `resources/app.asar` 内 `@deepseek-ai/dsh-hooks-claude-code` 的自带文档写着：
+   `Bridge plugin: run a Claude Code hooks.json / settings hook config on the DeepSeek Harness interception seams`；
+   其 `Config` 接口第一个字段就是 `configPath: string`，注释为
+   `Path to a hooks.json or a settings file whose hooks key holds the config.`。
+   同族还有 `@deepseek-ai/dsh-hooks-codex`（Codex 格式）。
+2. 两个包都在 `packages/experimental/hooks-*/src/index.ts`，随 DSH 内核分发。
+3. desktop profile 的 `cordis.patch.yml` 里，真正启用的是
+   `id: hooks-claude-code` / `name: '@deepseek-ai/dsh-hooks-claude-code'`，
+   而 `oh-my-dsh` 及其 7 个子 id（`omd-extensions` / `omd-opencu` / `omd-rewind` /
+   `omd-workflow-runtime` 等）全部 `disabled: true`。
+
+**所以：hooks 机制是 DSH 官方能力，安装清单第 9 项不需要第三方包。**
+本流水线的层 1 从一开始就走官方桥接，任务书那句澄清是错的（推测是按 Claude Code 生态的旧经验写的）。
+影响：工具 9 的「安装 `dsh plugin --profile web add`（包名按其 README）」这一动作**不必执行**，
+层 1 已用官方插件跑通（判据 `hooks.*` 12/12 + `preshell.*` 39/39）。
+安全红线（hook 脚本只读）依然有效，已由 `.semgrep.yml` 的 `pipeline-hook-must-be-readonly` 与
+`hook_post_edit.py` 的只读实现共同守着。
 
 ---
 
@@ -176,7 +199,7 @@ HEAD：`92c2697`
    若你希望它稳定常驻，有两条路（**都需要你确认**）：① 用 `run_in_background` 起成受管后台 job；② 加一条 Windows 计划任务开机自启。我没有擅自改，因为那会改变你机器的常驻进程。
 
 2. **profile 与任务书不符（最重要的发现）**
-   任务书要求 `web`，实际跑 `desktop`。`profiles/web/package.json` 的 `dependencies` 是**空的**；`superpowers`（1.3.0）与 `oh-my-dsh` 都装在 `desktop`。
+   任务书要求 `web`，实际跑 `desktop`。`profiles/web/package.json` 的 `dependencies` 是**空的**；`superpowers`（1.3.0）装在 `desktop`。`oh-my-dsh` 虽然也在 desktop，但它是 `disabled: true`、与本流水线无关。
    - 若你要的是「流水线在 web profile 生效」→ 需要在 web profile 重装这两个插件，然后用 web profile 重启 harness。**我没有动**，因为那会改变你当前会话的运行环境。
    - 若 desktop 就是主力 → 任务书那句话应改为 desktop。台账已按事实写 `--profile desktop`，宪法 §6.2.1.13 记录了这次核查。
 
@@ -235,7 +258,7 @@ HEAD：`92c2697`
 1. **升级前**：读 changelog；跑 `/upgrade-check` 生成可升级清单；**先快照** `python scripts/pipeline_snapshot.py save`。
 2. **分批顺序（外围→核心）**：CLI 工具 → 技能 → 插件 → DSH 内核。每升一个跑该组契约测试，通过才升下一个；失败立即用台账里的回滚命令恢复。
 3. **DSH 内核升级（最高风险）**：测试 profile 装新版 → 全量 `pipeline_contract_test.py` → 阶段 11 清单回归 → 才动主力 profile。
-   **必查五个脆点**（按脆弱度）：① superpowers 的 bundle patch bootstrap → ② OMD 的 `hooks.json` → ③ MCP 配置格式 → ④ 技能目录扫描与 SKILL.md frontmatter → ⑤ 插件 API。
+   **必查五个脆点**（按脆弱度）：① superpowers 的 bundle patch bootstrap → ② `hooks.json` 桥接（`@deepseek-ai/dsh-hooks-claude-code`，官方插件；**不是** OMD）→ ③ MCP 配置格式 → ④ 技能目录扫描与 SKILL.md frontmatter → ⑤ 插件 API。
 4. **升级后**：全量契约测试 + 更新台账版本号 + 追加 `.dsh/pipeline-snapshots/changelog.md`。
 5. **节奏**：每月查上游；新版发布后观察 3–7 天再升；不追最新。
 6. **不用 `npx @deepseek-ai/dsh`**（会拉最新版造成版本漂移，且该包实测未发布到公共 npm）。日常用桌面安装包固定版本。

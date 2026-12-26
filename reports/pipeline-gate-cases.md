@@ -299,7 +299,9 @@ preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复�
 - 结论：`DSH_PROFILE` 由 harness **启动时注入**，注册表里没有这个变量。
   「用哪个 profile」是**运行时事实**，不是可配置项——照任务书去装到 web，
   装的是一个当前会话根本不会加载的 profile。
-- 影响范围：`superpowers`（层 0 底座）、`oh-my-dsh`（hooks 机制）都装在 desktop。
+- 影响范围：`superpowers`（层 0 底座）装在 desktop。
+  （原文把 `oh-my-dsh` 也算进来是错的：它是 `disabled: true`，层 1 的 hooks 走官方
+  `@deepseek-ai/dsh-hooks-claude-code`，与 OMD 无关。2026-12-23 取证后更正。）
   台账 `plugin-superpowers` 行已如实写成 `--profile desktop`。
 - 判据：`dsh.active_profile`（`judge_active_profile()`，纯函数便于变异驱动）。
   **不能写成 `declared == PROFILE`**——`PROFILE` 就是由同一个环境变量推导出来的

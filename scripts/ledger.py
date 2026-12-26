@@ -52,6 +52,26 @@ def file_hash(paths: list[str]) -> str:
     return h.hexdigest()
 
 
+def bad_paths(paths: list[str]) -> tuple[list[str], list[str]]:
+    """把一组覆盖路径分成「不存在的」与「存在但不是普通文件的（目录等）」两类。
+
+    为什么需要它（2026-12-23 `ocr scan` 自审报的两条 high/bug，均已实测复现）：
+
+    1. `add` 原先用 `Path.exists()` 校验覆盖路径，而目录的 `exists()` 也是 True。
+       于是 `add --files pkg` 能把一个**目录**记成「覆盖的代码」。`file_hash` 只对
+       `is_file()` 的路径读字节，目录一律落到 `b"<missing>"` 哨兵——哨兵是稳定的，
+       所以这条规则**永远** `current`，哪怕目录里每个文件都改了。规则记录的不是
+       代码内容，是一句恒真的空话。
+    2. `seal` 原先无条件刷新哈希并写 `status=current`，覆盖文件已删除时也照写，
+       还打印「re-verified」。语义上「重新验证过」和「被验证的代码已不存在」
+       是两件事，把后者写成前者就是 §6.4 证据原则要治的那种谎报。stale 要到
+       下一次 `check` 才暴露，而 seal 正是人们用来「证明我刚验过」的动作。
+    """
+    gone = [f for f in paths if not (ROOT / f).exists()]
+    not_file = [f for f in paths if (ROOT / f).exists() and not (ROOT / f).is_file()]
+    return gone, not_file
+
+
 def read_rows() -> list[dict[str, str]]:
     if not LEDGER.exists():
         return []
@@ -102,9 +122,15 @@ def cmd_add(a) -> int:
     if not files:
         print("--files must list at least one path")
         return 1
-    missing = [f for f in files if not (ROOT / f).exists()]
-    if missing:
-        print(f"refusing to record a rule over paths that do not exist: {missing}")
+    # 存在 + 是普通文件，两个条件都要。只查 exists() 会放进目录（见 bad_paths）。
+    gone, not_file = bad_paths(files)
+    if gone:
+        print(f"refusing to record a rule over paths that do not exist: {gone}")
+        return 1
+    if not_file:
+        print(f"refusing to record a rule over paths that are not regular files "
+              f"(a directory has a stable hash, so the rule would be current forever): "
+              f"{not_file}")
         return 1
     rows.append(
         {
@@ -129,7 +155,21 @@ def cmd_seal(a) -> int:
         print(f"no such rule: {a.id}")
         return 1
     r = hit[0]
-    r["code_hash"] = file_hash(r["files"].split(","))
+    files = r["files"].split(",")
+    # 覆盖的代码已经不存在时，不许写「re-verified / current」。
+    # 这是撒谎的两种形态之一（另一种见 bad_paths 的 docstring）。
+    gone, not_file = bad_paths(files)
+    if gone or not_file:
+        print(f"refusing to seal {a.id}: the code it covers is not all present "
+              f"(the rule would claim to be re-verified against files that are gone)")
+        if gone:
+            print(f"  missing : {gone}")
+        if not_file:
+            print(f"  not file: {not_file}")
+        print(f"  fix one of: restore the files, or drop the rule, or add it with "
+              f"the paths that really hold the code")
+        return 1
+    r["code_hash"] = file_hash(files)
     r["status"] = "current"
     r["last_verified"] = now()
     write_rows(rows)

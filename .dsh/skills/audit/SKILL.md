@@ -50,10 +50,23 @@ D:/python.exe scripts/mutation_report.py --check   # 基线回归：低于基线
 ### 3. OCR 存量扫描
 
 ```powershell
-ocr scan
+python scripts/gate_ocr.py  # ← scan 形状：显式传 --scan
+python scripts/gate_ocr.py --scan --path <目标目录或文件>
 ```
 
 `scan` 模式扫存量、`review` 模式扫 diff。两者不混用：层 3 用 review，层 5 用 scan。
+
+**不许直跑 `ocr scan` 再读退出码**：2026-12-23 实测它对 **2 critical + 3 high 返回 exit 0**
+（与 `ocr review` 同一形态，见 `AGENTS.md` §6.2.1）。`scan` 的 JSON 形状**与 review 不同**
+——它用 `{"status": "success", "comments": [...]}`，**没有** `manifest` / `schema_version` /
+`terminal_state`。`gate_ocr.py` 的 `decide()` 按声明字段的存在性区分两种形状（有 `manifest`
+走 review 路径、只有 `status` 走 scan 路径、两者都认不出 → exit 2），两条路径都按 `severity`
+分级、都用同一个 `--max-allowed` 阈值。判据 `ocr.gate_decide` 的 26 个分支里 S1–S10 专测 scan
+形状，变异体 M4（只认 review 形状）和 M5（scan 不检查 status）守着这两条。
+
+同一段输出喂给闸门后的实测对照：`ocr scan` 原始 **exit=0**，`gate_ocr.decide` 判 **exit=1**，
+证据行 `形状=scan status='success'` + `评论 5 条：critical=3 high=1 medium=1` + 逐条
+`bad.py:6 [high] bug` / `bad.py:11,16,17 [critical] security`。
 
 ### 4. LAWS 回顾材料
 
@@ -65,6 +78,7 @@ ocr scan
 台账:    PASS | FAIL(<k> stale, <m> missing)
 突变:    <n> killed / <m> survived / 未生效(<原因>)   —— 存活清单见下
 OCR scan: PASS | FAIL(<k>) | 未生效(<原因>)
+          证据: gate exit=<0|1|2>；形状=<review|scan>；severity 分布；status/terminal_state
 LAWS:    未生效(无关键模块) | PASS | FAIL
 总判定:  PASS | FAIL
 证据等级: sampled(<模块名>, <突变体数>)

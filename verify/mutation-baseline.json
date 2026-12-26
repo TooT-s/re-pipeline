@@ -2,5 +2,8 @@
   "kill_rate": 0.8925,
   "killed": 357,
   "survived": 43,
+  "total": 855,
+  "eligible": 400,
+  "uncovered": 455,
   "note": "由 scripts/mutation_report.py --write-baseline 写入；只在人工确认击杀率提升是有意为之之后更新。"
 }

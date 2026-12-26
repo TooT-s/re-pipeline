@@ -147,17 +147,51 @@ def report(names: dict[str, str]) -> dict:
         fn = name.split(".x_")[-1].split("__")[0] if ".x_" in name else name
         grouped[kind].append({"name": name, "function": fn,
                               "old": old, "new": new})
+    # 2026-12-23 判官 F2（major）修：
+    # 原实现只把 killed/survived 当作分母，`no tests` / `untested` / `timeout` /
+    # `suspicious` 全部被**静默排除**。后果：把 mutation 范围缩到一个小文件后，
+    # 分母变小、比例可能反而更高，`--check` 照样通过。这里额外给出两个
+    # 与比例无关的绝对量，让判据可以和基线比数量而不是只比百分比。
+    total = sum(counts.values())
     return {"counts": dict(counts), "killed": killed, "survived": survived,
-            "kill_rate": round(rate, 4), "survivors_by_kind": grouped}
+            "kill_rate": round(rate, 4), "survivors_by_kind": grouped,
+            "total": total,
+            "eligible": denom,
+            # 未被测试覆盖的变异体（比例里看不见的那部分）
+            "uncovered": total - denom}
 
 
-def load_baseline() -> float | None:
+def load_baseline() -> dict | None:
+    """读基线。返回整份记录而不只是 kill_rate。
+
+    2026-12-23 判官 F2（major）：原实现只返回 `float(...["kill_rate"])`，
+    于是「跑了 10 个全杀 = 100%」能通过「跑了 855 个杀了 357 个 = 89.25%」的
+    基线检查——两个数字不可比，但闸门只看到 1.0 ≥ 0.8925。
+    现在返回完整记录，`--check` 同时比比例与**绝对数量**。
+    """
     if not BASELINE.is_file():
         return None
     try:
-        return float(json.loads(BASELINE.read_text(encoding="utf-8"))["kill_rate"])
-    except (KeyError, ValueError, json.JSONDecodeError):
+        raw = json.loads(BASELINE.read_text(encoding="utf-8"))
+    except (ValueError, json.JSONDecodeError):
         return None
+    if not isinstance(raw, dict) or "kill_rate" not in raw:
+        return None
+    try:
+        raw["kill_rate"] = float(raw["kill_rate"])
+    except (TypeError, ValueError):
+        return None
+    # 老基线没有 `uncovered` 字段（它只从 total/eligible 推得出来：total-eligible）。
+    # `--check` 用 `"uncovered" in base` 决定要不要执行「未覆盖不得增多」这条判据，
+    # 老基线缺字段就等于**静默跳过**那条检查 —— 所以这里按定义补出来，
+    # 而不是把「缺字段」当成「不用查」。补不出来（缺 total/eligible）时留空，
+    # 由 `--check` 的 `key not in base` 分支报「无法判定」。
+    if "uncovered" not in raw:
+        try:
+            raw["uncovered"] = int(raw["total"]) - int(raw["eligible"])
+        except (KeyError, TypeError, ValueError):
+            pass
+    return raw
 
 
 def main(argv: list[str]) -> int:
@@ -197,6 +231,14 @@ def main(argv: list[str]) -> int:
         BASELINE.write_text(json.dumps(
             {"kill_rate": data["kill_rate"], "killed": data["killed"],
              "survived": data["survived"],
+             # 2026-12-23 判官 F2：绝对数量必须一起存。只存比例时，
+             # 「缩小范围换更高比例」无法被 `--check` 识别。
+             "total": data["total"], "eligible": data["eligible"],
+             # 2026-12-23 `ocr scan` 自审报的 high/bug：
+             # 原来这里不存 uncovered，而 `--check` 只在基线**有** uncovered 时
+             # 才执行「未覆盖变异体不得增多」那条判据 —— 于是本脚本写出的每一份
+             # 基线都静默跳过了那条检查。一条永远不执行的判据等于没有。
+             "uncovered": data["uncovered"],
              "note": "由 scripts/mutation_report.py --write-baseline 写入；"
                      "只在人工确认击杀率提升是有意为之之后更新。"},
             ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -209,7 +251,11 @@ def main(argv: list[str]) -> int:
         print(f"变异体总数 {sum(c.values())}：{c}")
         print(f"击杀率 {data['killed']}/{data['killed']+data['survived']}"
               f" = {data['kill_rate']:.1%}"
-              f"（基线 {data['baseline'] if data['baseline'] is not None else '未设'}）")
+              f"（基线 "
+              f"{data['baseline']['kill_rate'] if data['baseline'] else '未设'}）")
+        if data["uncovered"]:
+            print(f"未被测试覆盖的变异体 {data['uncovered']} 个"
+                  f"（不计入击杀率分母，见判官 F2）")
         print()
         for kind, rows in sorted(data["survivors_by_kind"].items()):
             print(f"── {kind} ({len(rows)})")
@@ -227,11 +273,45 @@ def main(argv: list[str]) -> int:
             print("mutation_report: 无基线，无法判定回归（先 --write-baseline）",
                   file=sys.stderr)
             return 3
-        if data["kill_rate"] + 1e-9 < base:
-            print(f"mutation_report: 击杀率回归 {data['kill_rate']:.1%} < 基线 {base:.1%}",
-                  file=sys.stderr)
+        base_rate = base["kill_rate"]
+        # ── 2026-12-23 判官 F2（major）修 ────────────────────────────────
+        # 只比比例是一个可以被「缩小范围」骗过去的判据：
+        #   基线 855 个变异体、杀 357（89.25%）；本次只跑 10 个、全杀（100%）
+        #   → 1.00 ≥ 0.8925，通过。但 845 个变异体已不在被检验范围内。
+        # 所以除了比例，还要比**绝对量**：
+        #   1) 本次跑了多少（eligible）不得少于基线——范围不许缩；
+        #   2) 本次杀了多少（killed）不得少于基线——保护不许减；
+        #   3) 未被覆盖的变异体（uncovered）不得增加——把 untested 藏起来
+        #      换取更好看的比例，同样算回归。
+        # 基线缺这些字段时（老基线）明确报出来，而不是「缺就当 0 放行」。
+        problems: list[str] = []
+        if base_rate is not None and data["kill_rate"] + 1e-9 < base_rate:
+            problems.append(
+                f"击杀率回归 {data['kill_rate']:.1%} < 基线 {base_rate:.1%}")
+        for key, label in (("eligible", "变异体总数"),
+                           ("killed", "击杀数")):
+            if key not in base:
+                problems.append(f"基线缺 `{key}`，无法判定{label}是否缩水")
+                continue
+            if data[key] < int(base[key]):
+                problems.append(
+                    f"{label}缩水 {data[key]} < 基线 {base[key]}")
+        if "uncovered" in base and data["uncovered"] > int(base["uncovered"]):
+            problems.append(
+                f"未覆盖变异体增多 {data['uncovered']} > 基线 {base['uncovered']}")
+        elif "uncovered" not in base:
+            # 不许把「缺字段」当放行。基线是闸门的参照物，参照物缺一项
+            # 就等于那条判据不存在（2026-12-23 `ocr scan` 自审报的同一个形态）。
+            problems.append(
+                "基线缺 `uncovered`（且无法由 total-eligible 推出），"
+                "无法判定未覆盖变异体是否增多")
+        if problems:
+            for p in problems:
+                print(f"mutation_report: {p}", file=sys.stderr)
             return 1
-        print(f"mutation_report: 击杀率 {data['kill_rate']:.1%} ≥ 基线 {base:.1%}",
+        print(f"mutation_report: 击杀率 {data['kill_rate']:.1%} ≥ 基线 {base_rate:.1%}"
+              f"，且范围 {data['eligible']} ≥ {base.get('eligible', '?')}、"
+              f"击杀 {data['killed']} ≥ {base.get('killed', '?')}",
               file=sys.stderr)
     return 0
 

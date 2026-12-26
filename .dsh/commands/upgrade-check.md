@@ -33,7 +33,8 @@ description: 升级前生成可升级清单——比对台账版本与上游最�
 
 必查五个脆点（按脆弱度排序）：
 a) superpowers 的 bundle patch bootstrap（最脆）
-b) OMD 的 hooks.json 机制
+b) hooks.json 桥接（`@deepseek-ai/dsh-hooks-claude-code`，**DSH 官方插件，不是 OMD**；
+   OMD=`oh-my-dsh` 在本 profile 是 `disabled: true`，与 hooks 无关）
 c) MCP 配置格式
 d) 技能目录扫描规则与 SKILL.md frontmatter 字段
 e) 插件 API（Cordis Context）

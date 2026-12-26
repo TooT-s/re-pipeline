@@ -42,6 +42,15 @@ git ls-remote --tags <repo>                      # 技能类（复制安装，�
 |---|---|---|
 | superpowers 的 bundle patch bootstrap | 启动时注入，内核一变就可能静默失效 | 重启后 `plugin_manager list_plugins` 查 `include:superpowers` 的 `fiberPhase` 是否为 `active` |
 | hooks 机制（`hooks.json` + 桥接插件） | 拦截缝隙一改就整条断 | 写一个坏文件，看是否被拦 |
+
+> **归属更正（2026-12-23 盘上取证）**：`~/.dsh/hooks.json` 这条机制由
+> **`@deepseek-ai/dsh-hooks-claude-code`（DSH 官方内置插件）** 提供，不是第三方的
+> Oh My DSH。证据：`resources/app.asar` 内该包的自带文档写着
+> `Bridge plugin: run a Claude Code hooks.json / settings hook config on the DeepSeek Harness interception seams`，
+> 且 desktop profile 的 `cordis.patch.yml` 里启用它的是
+> `id: hooks-claude-code / name: '@deepseek-ai/dsh-hooks-claude-code'` 的 insert 块；
+> `oh-my-dsh` 及其 7 个 `omd-*` 子 id 全部是 `disabled: true`。
+> **本条更正只改归属，不改脆点等级**：内核升级时它仍然必查。
 | MCP 配置格式 | 字段改名会静默不加载 | 列出 MCP 工具是否还在 |
 | 技能目录扫描与 frontmatter 字段 | 根目录 rank 或字段名变了，技能就消失 | `/` 菜单与 `skill` 工具目录 |
 | 插件 API（Cordis Context） | 服务签名变更 | 插件 `fiberPhase` 是否 `active` |

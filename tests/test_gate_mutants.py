@@ -455,9 +455,9 @@ class TestMainBranches:
 # 未闭合、嵌套全部没执行到 —— 而这些正是「闸门在干净命令上误报」的来源
 # （§6.2.1.5：在干净代码上误报一次，人就学会忽略它）。
 
-def _outside(text: str) -> str:
+def _outside(text: str, shell: str | None = None) -> str:
     """把引号内的字符替换成空格，便于断言。"""
-    flags = hps._unquoted_positions(text)
+    flags = hps._unquoted_positions(text, shell)
     return "".join(ch if flags[i] else " " for i, ch in enumerate(text))
 
 
@@ -478,21 +478,33 @@ class TestUnquotedPositions:
         assert got == [True, False, False, False, True]
 
     def test_escaped_quote_backslash(self) -> None:
-        # 双引号里 `\"` 不结束字符串。实测结果：转义符与它后面的字符
+        # bash 系列：双引号里 `\"` 不结束字符串。转义符与它后面的字符
         # 都被标成「引号内」，于是整段 `"x\"y"` 共 6 个字符全在内。
-        assert _outside('a "x\\"y" b') == "a        b"
+        assert _outside('a "x\\"y" b', shell="bash") == "a        b"
+
+    def test_escaped_quote_backslash_in_pwsh_is_literal(self) -> None:
+        # pwsh 双引号里反斜杠是字面量（只有反引号才转义），所以 `"x\"` 在
+        # 第 6 个字符处就闭合，`y` 落在引号外。这是 2026-12-23 修掉的真缺陷：
+        # 旧实现把 `\` 当转义 → 引号闭合错位 → `Write-Host "a\" > a.py` 的
+        # `>` 没被看见（ocr scan 自审报的 high）。
+        assert _outside('a "x\\"y" b', shell="pwsh") == "a     y   "
+
+    def test_unknown_shell_defaults_to_pwsh(self) -> None:
+        # 未知 shell 按 pwsh 处理（反斜杠不算转义）：更多字符落在「引号外」，
+        # 宁可多看一眼也不放过 `\"` 这种真会写文件的形态。
+        assert _outside('a "x\\"y" b') == "a     y   "
 
     def test_escaped_quote_backtick(self) -> None:
         # PowerShell 用反引号转义
         assert _outside('a "x`"y" b') == "a        b"
 
     def test_escape_consumes_next_char(self) -> None:
-        got = hps._unquoted_positions('"\\n"')
+        got = hps._unquoted_positions('"\\n"', shell="bash")
         assert got == [False, False, False, False]
 
     def test_escape_at_end_of_string(self) -> None:
         # 结尾是转义符时不能越界
-        got = hps._unquoted_positions('"x\\')
+        got = hps._unquoted_positions('"x\\', shell="bash")
         assert got == [False, False, False]
 
     def test_unterminated_double_quote_runs_to_end(self) -> None:

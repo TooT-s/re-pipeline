@@ -211,8 +211,8 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | 1 批量（可选，慢） | 提交前手工 | `D:/python.exe -m compileall -q <dir>` | `node --check` 逐个 |
 | 2 提交前 | `git commit` | pre-commit：尾随空白/文件末尾换行/**私钥标记**/**合并冲突标记**/语法（`py_compile`） | 同 + `node --check`（`.js/.mjs/.cjs`） |
 | 2 规则 | `git commit` | `semgrep --config .semgrep.yml --error` | 同 |
-| 3 PR | 推 PR | CI：构建 + `pytest` + `ocr review`（Standards 轴） | 同 |
-| 3 本地 | `/review` | 三轴：OCR（Standards）/ 100x judge（行为）/ Spec 轴（强模型） | 同 |
+| 3 PR | 推 PR | CI：构建 + `pytest` + `scripts/gate_ocr.py`（Standards 轴） | 同 |
+| 3 本地 | `/review` | 三轴：`gate_ocr.py`（Standards）/ 100x judge（行为）/ Spec 轴（强模型） | 同 |
 | 4 证明 | 改 `*.bend` | `bend PROOF.bend`（仅新关键模块，见 6.3） | — |
 | 5 周期 | `/audit` | `ocr scan` + `mutmut run` + ledger stale 检查 | stryker（若启用） |
 | 贯穿（防腐层） | 任意改动后 | `rule_discipline.*`：AST 数据流审计，禁自建脚本解析外部输出版式（R-005 / §6.7-6） | 同 |
@@ -227,14 +227,15 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 | 行 | 状态 | 证据 / 原因 |
 |---|---|---|
 | 1 编辑时（PostToolUse → `hook_post_edit.py`） | **已生效** | 三态出口实测：通过→零输出、失败→`decision:deny` 且回喂 `SyntaxError`、未验证→`additionalContext` 真到达（协议层实测 `ctx_len=170`）。判据 `hooks.*` **12/12**（含 `unverified_feedback_shape`、`post_edit_ascii_safe`、`post_edit_readonly`、`config_loaded` 与 2 个变异体）。后缀覆盖：`CODE_EXTS` **43 个全部落在 {真检查, 未验证}**，`.ps1/.psm1` 已由 `[Parser]::ParseFile` 真检查（双侧对照）。**变异体总数全仓 11 个**（hooks 2 + preshell 4 + lang_check 4 + doc_counts 1），实跑全部被抓，见 `scripts/pipeline_contract_test.py` 输出里的 `*.mutant[*]` 行；另有 `tmp/_mut_decl.py` 的 7 个 case 属孤儿文件、无执行路径引用，不计入 |
-| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **39/39**（分解唯一权威在本行，配置与技能只写组名+命令）。活体实测：`Set-Content <一次性探针>.py -Value ...` 被拒并回喂中文理由（探针用完即删，故此处不写实名——写成实名会被 `doc_references` 判成死路径）。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4；跳闸门开关在 04:02 补上，见 6.2.1.12「违规 1」**（原写 6.2.1.11 是错的：该节讲计数核对，强制点在 6.2.1.12） |
+| 1 写入口（PreToolUse → `hook_pre_shell.py`） | **已生效** | 判据 `preshell.*` **66/66**（分解唯一权威在本行，配置与技能只写组名+命令）。2026-12-23 实测分解：`adapter`/`wired` 2 + 阳性 `blocks[*]` 28（重定向×6 后缀、`Set-Content`/`Out-File`/`tee`/`.NET`/heredoc/`Export-Csv`、只读+真写混合、跳闸门开关×5、F1 写动词×12、ocr scan 自审报的 R1–R5 绕过回归×5）+ 阴性 `allows[*]` 27 + 4 单项（`tolerates_bad_payload`/`ignores_edit_tools`/`readonly`/`reason_ascii_safe`）+ 4 变异体 + 1 汇总（`mutants_all_caught`）。**注意**：此处曾写 `39/39` 与 `57/57`，两次都是 `doc_counts.claims_match` 判据抓出来的（声明 39 vs 实际 57；声明 57 vs 实际 66），本条按实测改正。活体实测：`Set-Content <一次性探针>.py -Value ...` 被拒并回喂中文理由（探针用完即删，故此处不写实名——写成实名会被 `doc_references` 判成死路径）。**阻断方式在 2026-12-23 01:34 改过，见下方「exit 2 陷阱」；编码在 2026-12-23 02:00 改过，见 6.2.1.4；跳闸门开关在 04:02 补上，见 6.2.1.12「违规 1」**（原写 6.2.1.11 是错的：该节讲计数核对，强制点在 6.2.1.12） |
 | 1 批量 `compileall` | **未生效** | 全仓无自动化路径调用它；只在手术式手工跑 |
 | 2 提交前（pre-commit） | **已生效** | 未格式化文件被拦截，exit=1。判据已硬化为**只依赖退出码**（不再解析 `Failed` 文案，见 R-005/§6.7-6）：`pre-commit run pipeline-local-checks --files <脏>` 必须 exit=1、同一 hook 跑净文件必须 exit=0（阴性对照，挡住 hook id 拼错时的恒定 exit=1）、直接调 `precommit_checks.py` 双向断言、并读 `.pre-commit-config.yaml` 确认 hook 已声明。契约测试 `precommit.*` **10/10** |
 | 2 规则轴（semgrep） | **已生效** | `semgrep` 1.190.0（`pip install semgrep`，装在 **Python 3.10**，与 `D:/python.exe`(3.13) 互不相通）。接入方式：`.pre-commit-config.yaml` 的 `pipeline-semgrep` hook → `scripts/gate_semgrep.py`（只扫 staged 文件，且强制 `PYTHONUTF8=1`，否则 Python 3.10 + GBK locale 读 UTF-8 规则文件会 `UnicodeDecodeError`）。判定**只依赖退出码**：干净→0 / 违规→1 / **semgrep 缺失→1 fail-closed** / **参数或配置错误（传目录、路径不存在、缺规则文件）→2**。契约测试 `semgrep.*` **14/14**（含阳性植入、阴性对照、wrapper 四分支 0/1/2/2、hook 真声明行、`clean_own_code`、**崩溃重试三臂**——见 6.2.1.14）。规则 5 条（逐条以 `.semgrep.yml` 为准）：`pipeline-no-gate-bypass-in-config`（禁 `--no-verify`/`|| true`，只查 CI 与 pre-commit 配置）、`pipeline-no-suppression-comment`（禁 `noqa`/`type: ignore`/`eslint-disable`）、`pipeline-hook-must-be-readonly`（hook 不写文件/不删）、`pipeline-no-external-output-parsing`（禁 `re.*($PAT, out/stdout/...)`）、`pipeline-hook-protocol-ascii`（禁 `ensure_ascii=False`）。**没有「禁摆设测试」这条**——§6.7-1 目前无任何自动化拦截，只能靠人工审查，如实记在此处而不是记在规则文件里。`paths.include` 限定 `scripts/**` + `.dsh/**`，并 `exclude` 掉 `.dsh/pipeline-snapshots/**`（快照是历史字节副本，在已修好的旧缺陷上报红只会训练人忽略闸门）——存量 `ops/`/`tmp/` 的命中（`git grep -E 'ensure_ascii=False|--no-verify' -- ops tmp` 每次实测，2026-12-23 为 425 行 / 262 文件）走 `/audit`，不在提交闸门上强求（§6.2.1.5） |
-| 3 PR（CI） | **未生效** | 无 `.github/`、无 remote、无 `tests/`。整行只作目标，不是现状 |
-| 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用。Standards 轴 `ocr` CLI 1.15.0 **已通**：端点来自 `C:\Users\20484\.opencodereview\config.json`（`{"llm":{"url":"http://127.0.0.1:10199/v1","model":"deepseek-v4-pro-external","auth_token":"marvis-bridge","protocol":"openai","use_anthropic":false}}`）→ `scripts/marvis-openai-bridge.mjs` → marvis Flash 1017 池。**但桥不是常驻服务**：它是 `node scripts/marvis-openai-bridge.mjs` 手动拉起（默认端口 10199，可由 `MARVIS_BRIDGE_PORT` 覆盖），进程一停 `ocr review` 立刻回到 exit 1。所以判据 `ocr.review_runs` 在桥活着时 PASS、桥死了时 **FAIL 而非 SKIP**（§6.2.1.3：端点已配置但连不上＝真故障）。`ocr scan --preview` **不需要模型**、exit=0 并输出真实扫描计划（`Preview: N file(s) changed \| +X -Y` + 逐文件清单），判据 `ocr.scan_preview` 独立守着——它证明参数解析 / git 工作树读取 / gitignore 三条链路在，与模型端点无关。行为轴 `100x` **已装 0.1.10**（14 技能已链到 `~/.agents/skills`），但 `judge` 未选型号 → 仍标 UNREVIEWED，需 `100x-setup` |
-| 4 证明（bend） | **已生效（`--check-only` 形态）** | `bend 2.0.41` 经仓库内 `.bend-bin/bend.cmd`（纯 ASCII wrapper）调用。判据 `bend.*` 共 4 条：**3 PASS + 1 SKIP**（不写 `N/N`，避免被读成「全过」）。`bend.cli` exit=0；`bend.accepts_true` 真命题 exit=0；`bend.rejects_false` 必假命题 exit=1。SKIP=`bend.verdict`（`--verdict` 需 Lean v4.34.0，本机未装 —— 判定依据改为 `which lean` 读输入侧，不再解析 bend 输出文案）。层 1 的 `.bend` 后缀也走真检查（`--check-only`，只读，实测 139 ms）。**未生效的部分**：`--verdict`（Lean 形式化裁决）不可用，所以 `bend PROOF.bend` 的「命题为真」判定只有 `--check-only` 这一层。安装脚本端点 `https://bend-lang.com/install.sh` 实测 SSL 握手失败，故用仓库内 wrapper 而非官方安装 |
-| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用（`seal` 可重新验证）；`ocr scan --preview` 与 `ocr review` 同层 3（桥活着才可用）；**mutation 已生效**：`mutmut 3.10.0`（Python 3.10.11）覆盖 `scripts/lang_check.py` + `scripts/hook_pre_shell.py`，855 变异体、击杀率 **89.2%（357/400）**，剩余 43 存活体中 42 个是诊断字符串类等价变异、1 个经 545-token 穷举证明等价。判据 `mutation.*` **3/3** + `tests.*` **2/2**（`tests.green` 已双向验证：植入必失败测试 → FAIL、移除 → PASS）。运行入口 `python scripts/mutation_report.py`（`--json` / `--check` / `--write-baseline`），基线 `verify/mutation-baseline.json`。**2026-12-23 修的真缺陷**：报告器原实现只读 `mutmut results` 的 stdout、忽略退出码，于是「mutmut 自身崩了」（缓存缺失，实测 exit=1 + traceback）与「上游输出格式变了」都被压成同一个 rc=3 SKIP —— 与 §6.2.1.3 同形态（把真故障压成 SKIP，等于让这条轴闭嘴）。现在 `collect()` 返回 `(names, exit_code)`：`exit != 0` → rc=2 FAIL，`exit == 0 且解析不到` → rc=3 SKIP。判据 `mutation.reporter_fault_is_not_skip` 守着：把报告器放到无 mutmut 缓存的空目录里跑，必须 rc=2、不得 rc=3 |
+| 3 PR（CI） | **未生效** | 无 `.github/`、无 remote（`tests/` 已有 pytest 用例，2026-12-26 实测 `tests/test_gate_mutants.py` 282 passed / 3 skipped）。整行只作目标，不是现状 |
+| 3 本地（三轴 `/review`） | **部分生效** | Spec 轴（agent 逐条核对）可用。Standards 轴 `ocr` CLI **1.15.2** **已通**（2026-12-26 升级：`ocr.cli` exit=0 `open-code-review v1.15.2 (e5fa828b) windows/amd64`）：端点来自 `C:\Users\20484\.opencodereview\config.json`（`{"llm":{"url":"http://127.0.0.1:10199/v1","model":"deepseek-v4-pro-external","auth_token":"marvis-bridge","protocol":"openai","use_anthropic":false}}`）→ `scripts/marvis-openai-bridge.mjs` → marvis Flash 1017 池。**但桥不是常驻服务**：它是 `node scripts/marvis-openai-bridge.mjs` 手动拉起（默认端口 10199，可由 `MARVIS_BRIDGE_PORT` 覆盖），进程一停 `ocr review` 立刻回到 exit 1。所以判据 `ocr.review_runs` 在桥活着时 PASS、桥死了时 **FAIL 而非 SKIP**（§6.2.1.3：端点已配置但连不上＝真故障）。`ocr scan --preview` **不需要模型**、exit=0 并输出真实扫描计划（`Preview: N file(s) changed \| +X -Y` + 逐文件清单），判据 `ocr.scan_preview` 独立守着——它证明参数解析 / git 工作树读取 / gitignore 三条链路在，与模型端点无关。行为轴 `100x` **已装 0.1.10**（14 技能已链到 `~/.agents/skills`），但 `judge` 未选型号 → 仍标 UNREVIEWED，需 `100x-setup` |
+| ↳ Standards 轴的**判决**（2026-12-23 新增，这条是本次审计最重要的发现之一） | **已生效（经 `scripts/gate_ocr.py`）** | **上游 `ocr review` 对发现的问题返回 exit 0。** 实测：对含 `os.system("rm -rf /")` / `eval()` / `exec(x)` / 读 `/etc/passwd` 的文件，它报出 5 条评论（2 `critical` + 2 `high` + 1 `medium`），**退出码 0**。`--help` 印证：退出码只表达「跑完了没有」（`--max-tokens-budget` 写 "Operational failures ... exit non-zero"，`--analysis` 写 "incomplete Analysis warns without changing the Review exit status"）。**所以直接拿 ocr 当层 3 闸门＝一盏永远绿的灯。** 现在走 `gate_ocr.py`：读 `--format json` 的**声明式字段**（`manifest.schema_version` / `manifest.terminal_state` / `comments[].severity`），不读自然语言 → 换措辞/换模型不影响，只有改 schema 才红（那时**应该**红）。三态：`0` 通过 / `1` 拦截（超阈值发现、`terminal_state != complete`、ocr 运行失败）/ `2` 无法判定（未知 schema、JSON 解析失败、参数错）。**1 与 2 不合并**：1=代码有问题，2=闸门没法判断，把 2 压成 0 就是 §6.2.1.3 的同一形态。阈值 `--max-allowed` 默认 `medium` → 拦 critical+high、放行 medium/low（零 medium 会把人逼到忽略闸门）。双向实测：坏文件 **exit 1**（4 critical + 1 high，逐条给出 `path:line [severity] category`）、干净文件 **exit 0**（0 条评论）。判据 `ocr.gate_decide`（17 分支 + 3 变异体全被抓）+ `ocr.gate_wired`（技能调闸门且无「以退出码为判据」旧文案）→ ocr 组 **9 项**（`ocr.cli` / `review_runs` / `scan_preview` / `bridge_alive` / `bridge_portable` / `gate_decide` / `gate_wired` / `scan_gate_entry` / `gate_io`）。**已知限制**：需要本地桥在跑；桥不在或上游风控 → exit 1（与「真有问题」同码，证据栏写明是哪一类，机器判定只看码）。**不接 pre-commit**：一次审查 30s+ 且依赖桥进程，放进提交闸门会让桥一停就整仓不能提交 |
+| 4 证明（bend） | **已生效（含形式化裁决）** | `bend 2.0.41` 经仓库内 `.bend-bin/bend.cmd`（纯 ASCII wrapper）调用。判据 `bend.*` **4/4 PASS、SKIP 0**（2026-12-23 实测）：`bend.cli` exit=0（`bend 2.0.41`）；`bend.accepts_true` 真命题 exit=0（`ALL PROOFS CHECK`）；`bend.rejects_false` 必假命题 exit=1（`SOME PROOFS FAIL`）；**`bend.verdict` 两臂判定**——真命题须 0、假命题须非 0，两边都对才算过，并分出「两臂都拒＝只会 reject 无判别力」「两臂都过＝只会 accept 无判别力」「方向反了」三种 FAIL。层 1 的 `.bend` 后缀也走真检查（`--check-only`，只读，实测 139 ms）。**Lean 内核已装**：v4.34.0 在 `C:\Users\20484\.elan\toolchains\leanprover--lean4---v4.34.0`，`bendtt` 内核由 `scripts/build_bend_kernel.ps1` 编到 `%USERPROFILE%\.bend\kernel\bendtt.exe`（4.82 MB），wrapper 用 `if not defined BENDTT` 默认指向它（显式传入的永远优先，便于 A/B）。**绕过的两个上游 Windows bug**（在 bendlang/bend 的 `safe.ts`）：① 探 `<toolchain>/bin/lean`（无 `.exe`）永远 miss；② 建完 rename `<build>/bendtt` 实际是 `bendtt.exe` → ENOENT。解法走上游出口 `$BENDTT`，不改上游源码。`--verdict` 语义现在**真的**是「命题为真」（不是只验语法）。安装脚本端点 `https://bend-lang.com/install.sh` 实测 SSL 握手失败，故用仓库内 wrapper + 手动建内核，不用官方安装器 |
+| 5 周期（`/audit`） | **部分生效** | `ledger.py check` 可用（`seal` 可重新验证）；**`ocr scan` 的判决也已收进 `scripts/gate_ocr.py`**（`--scan` 入口，2026-12-23 修）：实测 `ocr scan` 对 **2 critical + 3 high 返回 exit 0**，与 `review` 同一形态；且它的 JSON 形状**与 review 不同**——顶层是 `{"status": "success", "comments": [...]}`，**没有** `manifest`/`schema_version`/`terminal_state`。`decide()` 现按**声明字段的存在性**分形状（有 `manifest` → review 路径查 schema 白名单 + `terminal_state`；只有 `status` → scan 路径只认 `success`；两者都认不出 → exit 2 不猜），两条路径共用同一 `severity` 阈值。同一段真实 scan 输出：上游 **exit 0**，闸门判 **exit 1**，证据 `形状=scan status='success'` + `评论 5 条：critical=3 high=1 medium=1`。判据 `ocr.gate_decide` 扩到 **26 分支**（S1–S10 专测 scan 形状，含 `status=failed/partial` 必拦、`manifest` 优先于 `status`）+ **5 变异体全被抓**（M4 只认 review 形状 → 7 case 红；M5 scan 不查 status → 6 case 红）；`ocr.gate_wired` 守技能不退回「读退出码」；`ocr.scan_gate_entry` 守 `--scan`/`--path`/位置参数三入口都真存在（dry-run 退出码，不解析文案）；`rule_discipline.exception_field_scope` 守 §6.7-6 例外只读声明式字段（AST 遍历全部字面量键 + 3 变异体）。**mutation 已生效**：`mutmut 3.10.0`（Python 3.10.11）覆盖 `scripts/lang_check.py` + `scripts/hook_pre_shell.py`，855 变异体、击杀率 **89.2%（357/400）**，剩余 43 存活体中 42 个是诊断字符串类等价变异、1 个经 545-token 穷举证明等价。判据 `mutation.*` **4/4**（含 2026-12-23 新增的 `mutation.baseline_fields`：盘上基线字段齐备 / 老基线可推出 uncovered / 缺 total·eligible 时不瞎猜，三臂）+ `tests.*` **2/2**（`tests.green` 已双向验证：植入必失败测试 → FAIL、移除 → PASS）。运行入口 `python scripts/mutation_report.py`（`--json` / `--check` / `--write-baseline`），基线 `verify/mutation-baseline.json`。**2026-12-23 修的真缺陷**：报告器原实现只读 `mutmut results` 的 stdout、忽略退出码，于是「mutmut 自身崩了」（缓存缺失，实测 exit=1 + traceback）与「上游输出格式变了」都被压成同一个 rc=3 SKIP —— 与 §6.2.1.3 同形态（把真故障压成 SKIP，等于让这条轴闭嘴）。现在 `collect()` 返回 `(names, exit_code)`：`exit != 0` → rc=2 FAIL，`exit == 0 且解析不到` → rc=3 SKIP。判据 `mutation.reporter_fault_is_not_skip` 守着：把报告器放到无 mutmut 缓存的空目录里跑，必须 rc=2、不得 rc=3。**仍缺**：LAWS 无适用对象（§6.3）；`ocr scan` 全仓一轮的成本未实测，故未纳入 `/audit` 的默认轮次 |
 
 - 这张表是唯一权威的「哪层真的在拦」记录。**不得**因为某行写在 6.2 表格里就默认它
   已生效；新增或降级任一行必须同步改这里并附可复现命令。
@@ -279,18 +280,26 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 ### 6.3 Bend 模块指引
 
 - 现状（2026-12-23 实测，权威口径在 §6.2.1「4 证明」行，本节只讲**怎么用**）：
-  工具链可用 —— `bend 2.0.41` 经仓库内 `.bend-bin/bend.cmd`（纯 ASCII wrapper）
-  调用，因为官方安装端点 `https://bend-lang.com/install.sh` 是 SSL 握手失败（不是超时，
-  重试无用）。层 4 闸门走 `--check-only`：只做语法/类型检查，**不做形式化裁决**。
-  `--verdict`（真命题裁决）需要 Lean v4.34.0，本机未装，故该能力**未生效**。
+  工具链**完整可用**，含形式化裁决。`bend 2.0.41` 经仓库内 `.bend-bin/bend.cmd`
+  （纯 ASCII wrapper）调用，因为官方安装端点 `https://bend-lang.com/install.sh`
+  是 SSL 握手失败（不是超时，重试无用）。
+  - 层 4 闸门两种形态：`--check-only`（只验语法/类型，快，139 ms）与
+    `--verdict`（Lean 形式化裁决，慢，出 `ALL PROOFS CHECK` / `SOME PROOFS FAIL`）。
+  - **`--verdict` 已生效**：Lean v4.34.0 + 自建 `bendtt` 内核。
+    内核由 `scripts/build_bend_kernel.ps1` 生成到 `%USERPROFILE%\.bend\kernel\`，
+    wrapper 用 `if not defined BENDTT` 默认指向。**重建内核后必须跑它的两臂冒烟**
+    （脚本内含：真定理须 exit 0、假命题须 exit 1，任一臂不对就 exit 4 并说
+    「不要用它当闸门」）—— 内核坏掉时 `--verdict` 会**恒真**，那比没有裁决更糟。
 - 本工作区目前**没有**支付/权限/账务类关键模块，所以「用 Bend 建模业务不变量」
   这件事按「按需暂缓」处理 —— 这不是能力缺失，是没有适用对象。
 - 一旦引入关键模块：`LAWS.bend` 写在模块同目录，law 必须**可陈述**（一句自然语言）
   且**可检查**（`bend PROOF.bend` 能判真假）。改 `.bend` 或改其建模的代码，
   必须重跑 `PROOF.bend`，否则层 4 视为未通过。
 - **不要**因为 `--check-only` 绿了就宣布「不变量已被证明」。它只证明文件能解析、
-  类型自洽；命题真假要靠 `--verdict`（当前不可用）。把这两件事混为一谈，
-  就是案例法第 9 条「验收器自己说谎」的同一形态（见 `reports/pipeline-gate-cases.md`）。
+  类型自洽；命题真假要靠 `--verdict`。把这两件事混为一谈，就是案例法第 9 条
+  「验收器自己说谎」的同一形态（见 `reports/pipeline-gate-cases.md`）。
+- 「内核不在盘上」时 `bend.verdict` 才 SKIP；内核在盘上时**不许**SKIP ——
+  那时它必须给出两臂判决。这条区分由 `bend.verdict` 判据守着。
 - 维护入口 `/laws`（技能 `bend-laws`）。
 
 ### 6.4 完成标准（证据原则）
@@ -309,12 +318,15 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
 
 | 轴 | 谁跑 | 判什么 | 模型 |
 |---|---|---|---|
-| Standards | `ocr review` | 是否遵守本仓库编码规范 | 必须强模型 |
+| Standards | `scripts/gate_ocr.py`（内含 `ocr review`） | 是否遵守本仓库编码规范 | 必须强模型 |
 | 行为 | 100x judge | 行为是否真的对（不只是「测试过了」） | 必须强模型 |
 | Spec | 人工/agent 逐条核对 | diff 是否覆盖需求每一条（输出覆盖矩阵） | 必须强模型 |
 
 - **任一轴失败即整次失败。** 禁止用「另外两轴通过」来宣布可合并。
 - 禁止单一裁决者把三轴揉成一个分数。
+- **Standards 轴不许直调 `ocr review` 再读它的退出码**：上游对发现的问题返回
+  exit 0（2026-12-23 实测，见 §6.2.1 对应行）。走 `gate_ocr.py`，它的 0/1/2
+  三态才是判据。
 
 ### 6.6 模型分工
 
@@ -338,5 +350,31 @@ python ops/cli_backends.py list   # 全部后端 -> 动词（MCP 未启动时的
    `.tsv` 等非代码文件（放宽到配置文件会产生假阳性）。改 `CODE_EXTS` 或改判据
    必须重跑契约测试 `preshell` 组的阳性+阴性双对照。
 5. 让 hook 脚本写文件、联网、安装——hook 不经沙箱与审批，必须**只读**。
-6. 自建脚本解析外部工具的输出格式细节。只依赖**退出码**与**固定入口**。
+6. 自建脚本解析外部工具的输出格式细节。优先只依赖**退出码**与**固定入口**。
+
+   **例外（且必须按下面四条办）**：当外部工具的退出码**不承载判决**时
+   （实测例：`ocr review` **和** `ocr scan` 都对 critical 级发现返回 0，
+   见 §6.2.1 的层 3 / 层 5 两行），只能改读它在
+   `--format json` / `--format sarif` 下**声明过的**结构化字段。此时：
+   1. 只读声明式字段（`schema_version`、`terminal_state`、枚举值），
+      **不读**任何自然语言字段（`content`、`message`、`reason`）；
+   2. 加一个 `schema_version` 白名单，遇到不认识的值立刻 fail-closed，
+      **绝不**「读不懂就当通过」；
+   3. 该白名单的每条都要有实测依据，加新版本前先跑一遍看字段名；
+   4. 契约测试里给这条读取路径配上「改坏必红」的变异体。
+
+   **这四条目前由 `tmp/probe_gate_ocr_fields.py` 真实执行**（判据
+   `rule_discipline.exception_field_scope`）：它用 AST 遍历 `scripts/gate_ocr.py`
+   里**全部**字面量键（`obj["k"]` 与 `obj.get("k")` 两种形态，不做文本正则——
+   那会把 docstring 里的 `content` 也算进去），断言禁止键集合为空、
+   `MUST_READ={schema_version, terminal_state, severity}` 真实命中，并自带 3 个
+   变异体（读 `content` / 删 `terminal_state` / 读 `message`）。实测 `gate_ocr.py`
+   只读 **10 个键**且全在声明式白名单内。
+
+   **新增一个外部判决层就要新增一个同类探针**——例外条款是逐工具开的，不是
+   一次性的通行证。目前只有 `gate_ocr.py` 享有这条例外。
+
+   这条例外不是放宽 §6.7-6，而是把它讲清楚：禁的是**解析版式**，不是
+   **读它自己声明的契约**。没有这条例外，「退出码不承载判决」的工具就只能
+   被要么误用（永远绿的灯）要么完全弃用（该轴闭嘴）——两者都比读 schema 糟。
 7. 安装允许清单以外的工具。有更优建议只能写进报告。

@@ -87,15 +87,54 @@ CODE_EXTS = frozenset({
 })
 
 # 会往文件写内容的 PowerShell cmdlet / 管道命令名（小写比较）。
+#
+# 2026-12-23 补（判官 F1）：原表只收 7 个动词，漏掉了整套「用别的动词改文件」的
+# 路径。实测 `Set-Item -Path x.py -Value y`、`Clear-Content x.py`、
+# `New-Item -ItemType File -Path x.py`、`Copy-Item a.txt x.py`、
+# `Move-Item a.txt x.py`、`Rename-Item a.txt x.py` 六条**全部被放行**，
+# 而同一台机器上 `Set-Content -Path x.py -Value y` 是被拦的 —— 闸门只认得
+# 它自己那套拼写，换个动词就穿过去了。
 WRITE_CMDLETS = frozenset({
     "set-content", "add-content", "out-file", "tee-object", "tee",
     "export-csv", "convertto-json", "set-itemproperty",
+    # 同一后果、不同动词（2026-12-23 补）
+    "set-item", "clear-content", "new-item",
+    "copy-item", "move-item", "rename-item",
+    "export-clixml",
 })
+
+# 这些动词有**两个**文件实参：源与目标。只有目标算「写入」，源只是被读。
+# 判错这一条会造出真误报（`Copy-Item a.py b.txt` 是合法只读操作）。
+TWO_NAME_VERBS = frozenset({"copy-item", "move-item", "rename-item"})
+
+# 对上面的双名动词，这些选项的值是**目标**；其余路径选项是源。
+DEST_ONLY_OPTS = frozenset({"-destination", "-target", "-newname"})
+
+# 对双名动词，这些路径选项的值是**源**（被读），不是目标。
+# 2026-12-23 起真正使用（此前定义了 DEST_ONLY_OPTS 却从没读过它，见下）。
+SRC_ONLY_OPTS = frozenset({"-path", "-filepath", "-literalpath", "-pspath"})
+
+# PowerShell 内置别名的规范名（小写）。别名不是冷知识，是日常写法：
+# `ac` 在本机 `Get-Alias` 实测就指向 `Add-Content`（判官 F1 用它绕过了闸门，
+# 我们端到端复现：`ac <tmp>\evil.py 'print(1)'` 真的写出了 10 字节的 .py）。
+ALIASES = {
+    "ac": "add-content",
+    "sc": "set-content",        # Windows PowerShell 5.1 有，PS7 已移除；保留无害
+    "ni": "new-item",
+    "si": "set-item",
+    "clc": "clear-content",
+    "cpi": "copy-item", "cp": "copy-item", "copy": "copy-item",
+    "mi": "move-item", "mv": "move-item", "move": "move-item",
+    "rni": "rename-item", "ren": "rename-item",
+    "sp": "set-itemproperty",
+    "epcsv": "export-csv",
+}
 
 # 这些参数名后面跟的是**目标路径**。
 PATH_OPTS = frozenset({
     "-path", "-filepath", "-literalpath", "-pspath",
     "-destination", "-outfile", "-file", "-target",
+    "-newname",
 })
 
 # 这些参数名后面跟的是**内容**（不是目标路径），必须跳过后面的值。
@@ -146,13 +185,13 @@ def _norm_ext(token: str) -> str:
     return win or posix
 
 
-def _unquoted_positions(text: str) -> list[bool]:
+def _unquoted_positions(text: str, shell: str | None = None) -> list[bool]:
     """标记每个字符是否在引号外。
 
     需要它来避免把 `echo "a > b.py"` 当成写入。要处理四种形态：
 
     1. 单引号（PowerShell 里不转义）
-    2. 双引号（可被 ` 或 \\ 转义）
+    2. 双引号（转义字符**随 shell 变**，见下）
     3. PowerShell here-string `@"...\\n"@` / `@'...\\n'@`
     4. 它们之间的任意嵌套
 
@@ -161,7 +200,21 @@ def _unquoted_positions(text: str) -> list[bool]:
     处理，正文里的 `"` 会把引号状态翻回来，于是**正文里提到的 `--no-verify` 被当成
     真实开关**——闸门在一条干净命令上误报。here-string 的正确语义是：从 `@"` 或 `@'`
     到**行首**的 `"@`/`'@` 之间**全部是字面量**，中间的任何引号都不改变状态。
+
+    **第 2 条的 shell 差异是 2026-12-23 新增（`ocr scan` 自审报的 high/security）**：
+    旧实现对两种 shell 都用「` 或 \\ 都是转义」这一条规则，于是 pwsh 的
+    `Write-Host "foo\\" > a.py` 被解析成「`\\"` 是转义、引号没闭合、后面整行都在引号内」
+    → `> a.py` 从未被看到 → **闸门被绕过**（已实测复现）。
+    pwsh 双引号内的转义字符只有反引号，反斜杠是字面量；bash 双引号内两者都是。
+    所以转义判定必须知道是哪家 shell。
+
+    shell 未知时按 **pwsh** 处理（反斜杠不算转义）：这样更多字符落在「引号外」，
+    更多重定向被检出 —— 对一道只拦截不放行的闸门来说，这是 fail-closed 的方向。
+    反过来的代价是 bash 里 `echo "foo\\" > a.py`（本身是未闭合字符串、bash 会等
+    续行）可能被误拦，属于可接受的误报。
     """
+    # 反斜杠算不算转义：bash 系列算，pwsh/powershell/cmd 不算。
+    _bash_like = (shell or "").lower() in ("bash", "shell", "sh", "zsh")
     out = [True] * len(text)
     quote: str | None = None
     i = 0
@@ -217,7 +270,8 @@ def _unquoted_positions(text: str) -> list[bool]:
             continue
         # 引号内
         out[i] = False
-        if ch in ("`", "\\"):          # 转义：下一个字符也属于引号内
+        if ch == "`" or (_bash_like and ch == "\\"):
+            # 转义：下一个字符也属于引号内（反斜杠只在 bash 系列里算转义）
             if i + 1 < n:
                 out[i + 1] = False
             i += 2
@@ -228,9 +282,9 @@ def _unquoted_positions(text: str) -> list[bool]:
     return out
 
 
-def _redirection_targets(text: str) -> list[str]:
+def _redirection_targets(text: str, shell: str | None = None) -> list[str]:
     """找出所有在引号外、且目标不是文件描述符的 `>` / `>>` 目标路径。"""
-    flags = _unquoted_positions(text)
+    flags = _unquoted_positions(text, shell)
     targets: list[str] = []
     i = 0
     n = len(text)
@@ -238,17 +292,23 @@ def _redirection_targets(text: str) -> list[str]:
         if text[i] != ">" or not flags[i]:
             i += 1
             continue
-        # `2>` / `1>` 这类 fd 前缀不影响判断：目标是不是 fd 由下一字符决定
         j = i + 1
-        if j < n and text[j] == ">":    # `>>`
+        # `>>`（追加）与 `>|`（noclobber 覆盖）都仍是**写文件**的重定向。
+        #
+        # 2026-12-23 修（`ocr scan` 自审报的 high/security）：
+        # 旧实现只处理 `>>`，而 `>|` 的 `|` 落在下面的「不是写普通文件」跳集里，
+        # 于是 `echo x >| a.py` 被整条放行 —— 在 bash 里它是合法且真会写文件的。
+        # 现在 `>` 后面紧跟的 `>` 或 `|` 都消耗掉，然后继续找目标。
+        if j < n and text[j] in (">", "|"):
             j += 1
         while j < n and text[j] in " \t":
             j += 1
         if j >= n:
             break
         nxt = text[j]
-        # `>&1` / `>&2` / `>(` 之类：不是写普通文件
-        if nxt in "&()<>|;":
+        # `>&1` / `>&2` / `>(` / `<>` 之类：不是写普通文件。
+        # 注意 `|` 已不在此集合：`>|` 在上一段被消耗，剩下的裸 `|` 是管道。
+        if nxt in "&()<>;":
             i = j + 1
             continue
         # 带引号的目标：`> "a.py"` / `> 'a.py'`。
@@ -298,8 +358,12 @@ def _tokens(text: str) -> list[str]:
     return out
 
 
-def judge(command: str) -> str | None:
-    """返回阻断原因；None 表示放行。纯函数，便于单测与契约测试。"""
+def judge(command: str, shell: str | None = None) -> str | None:
+    """返回阻断原因；None 表示放行。纯函数，便于单测与契约测试。
+
+    `shell` 决定引号内的转义字符（见 `_unquoted_positions`）。省略时按 pwsh
+    处理 —— 反斜杠不算转义，更多字符落在引号外，重定向更容易被检出（fail-closed）。
+    """
     if not command or not command.strip():
         return None
 
@@ -310,7 +374,7 @@ def judge(command: str) -> str | None:
     # 只扫**引号外**的字符（用 _unquoted_positions）：`git commit -m "别用 --no-verify"`
     # 是在提交信息里提到这个开关，不是在用它。用引号外的切片再分词，
     # 否则全命令分词会把引号里的开关也当成实参（实测过：`-m "x --no-verify y"` 会误拦）。
-    flags_ = _unquoted_positions(command)
+    flags_ = _unquoted_positions(command, shell)
     outside = "".join(ch if flags_[i] else " " for i, ch in enumerate(command))
     for t in (x.lower().strip("\"'`") for x in _tokens(outside)):
         if t in GATE_BYPASS_FLAGS:
@@ -321,7 +385,7 @@ def judge(command: str) -> str | None:
                     "不要用命令行开关跳过。")
 
     # 1) 重定向到代码文件
-    for target in _redirection_targets(command):
+    for target in _redirection_targets(command, shell):
         ext = _norm_ext(target)
         if ext in CODE_EXTS:
             return (f"检测到 shell 重定向写入代码文件 `{target}`（{ext}）。\n"
@@ -337,7 +401,7 @@ def judge(command: str) -> str | None:
     # 文件名当成了 Out-File 的目标）。
     # 现在：先按语句切分（`;` 换行 `|`），每条语句单独找它的写动词和**它自己的**
     # 目标路径；只有目标路径的扩展名是代码文件才拦。
-    for stmt in _statements(command):
+    for stmt in _statements(command, shell):
         reason = _judge_statement(stmt)
         if reason is not None:
             return reason
@@ -345,9 +409,9 @@ def judge(command: str) -> str | None:
     return None
 
 
-def _statements(command: str) -> list[str]:
+def _statements(command: str, shell: str | None = None) -> list[str]:
     """按语句分隔符切开；引号内的分隔符不切。"""
-    flags = _unquoted_positions(command)
+    flags = _unquoted_positions(command, shell)
     out: list[str] = []
     buf: list[str] = []
     for i, ch in enumerate(command):
@@ -380,12 +444,17 @@ def _judge_statement(stmt: str) -> str | None:
                 return _reason(", ".join(dotnet), tok, ext)
 
     # 2b) 写文件 cmdlet：只认它**自己的目标路径**参数
+    #
+    # 2026-12-23 补（判官 F1）：认动词时把别名一并规范到规范名。
+    # 只比对规范名会漏掉 `ac`（Add-Content）这类日常写法 —— 实测它能
+    # 真的把内容写进 .py 且全程不被拦。
     verb: str | None = None
     verb_idx = -1
     for i, t in enumerate(lowered):
         bare = t.lstrip("-")
-        if t in WRITE_CMDLETS or bare in WRITE_CMDLETS:
-            verb = bare
+        canonical = ALIASES.get(bare, bare)
+        if canonical in WRITE_CMDLETS or bare in WRITE_CMDLETS:
+            verb = canonical if canonical in WRITE_CMDLETS else bare
             verb_idx = i
             break
     if verb is None:
@@ -401,7 +470,8 @@ def _judge_statement(stmt: str) -> str | None:
     # 于是这条命令把内容写进 a.py 而闸门放行。
     # 现在在同一个循环里跳过 VALUE_OPTS 的值，位置参数只收「既不是选项、
     # 也不从属于某个选项」的 token。
-    targets: list[str] = []
+    targets: list[str] = []          # 目标路径（会被写入的那个）
+    src_targets: list[str] = []      # 双名动词的**源**路径（只被读，不算违规）
     positionals: list[str] = []
     # 从**动词之后**开始扫。动词自己不是「-」开头的 token，若从 0 开始
     # 会被当成第一个位置参数，于是 targets[0] == "set-content"，
@@ -410,6 +480,24 @@ def _judge_statement(stmt: str) -> str | None:
     i = verb_idx + 1
     while i < len(toks):
         t = lowered[i]
+        # PowerShell 允许 `-Path:value` / `-Path=value` 的贴写形式。
+        # 2026-12-23 补（判官 F1）：原实现遇到 `-Path:tmp\x.py` 时，整个
+        # token 以 `-` 开头 → 既不是 PATH_OPTS 也不进 positionals，targets
+        # 为空，于是 `Set-Content -Path:tmp\x.py -Value x` 被放行。现在把它
+        # 拆成参数名与值两部分再走同一套判断。只在 `-` 开头时拆，避免把
+        # `C:\tmp\x.py` 里的盘符冒号当成参数分隔。
+        if toks[i].startswith("-") and ":" in toks[i]:
+            opt, _, val = toks[i].partition(":")
+            if opt.lower() in PATH_OPTS and val:
+                if opt.lower() in SRC_ONLY_OPTS and (verb or "") in TWO_NAME_VERBS:
+                    src_targets.append(val)
+                else:
+                    targets.append(val)
+                i += 1
+                continue
+            if opt.lower() in VALUE_OPTS:
+                i += 1
+                continue
         if t in VALUE_OPTS:
             i += 2                       # 跳过参数名和它的值
             continue
@@ -418,15 +506,37 @@ def _judge_statement(stmt: str) -> str | None:
             continue
         if t in PATH_OPTS:
             if i + 1 < len(toks):
-                targets.append(toks[i + 1])
+                if t in SRC_ONLY_OPTS and (verb or "") in TWO_NAME_VERBS:
+                    src_targets.append(toks[i + 1])
+                else:
+                    targets.append(toks[i + 1])
             i += 2
             continue
         if not toks[i].startswith("-"):
             positionals.append(toks[i])
         i += 1
 
-    # 没有显式路径参数时用位置参数：`Set-Content <path> <value>` 的第一个位置参数是路径
-    if not targets and positionals:
+    # 位置参数补位：`Set-Content <path> <value>` 的第一个位置参数是路径。
+    #
+    # 双名动词（Copy/Move/Rename-Item）有**两个**文件实参：源与目标，只有目标是
+    # 写入。旧实现按「positionals[0] 是路径」统一处理，被 `ocr scan` 自审抓到
+    # 两条方向相反的缺陷（2026-12-23 实测全部复现）：
+    #   ① `Copy-Item -Path notes.txt evil.py`  → `-Path` 吃掉源，positionals 只剩
+    #      evil.py 一个，旧条件 `len(positionals) >= 2` 不成立 → 目标从未被看到 → **放行**；
+    #   ② `Copy-Item -Path a.py -Destination b.txt` → targets=[a.py, b.txt]，
+    #      a.py 是源却进了审查集 → **误报**（这条是合法只读操作）。
+    # 现在：源/目标在收集阶段就分开（src_targets vs targets），
+    #   - 有显式目标选项（-Destination/-Target/-NewName）→ 只审它；
+    #   - 否则位置参数的第 2 个是目标；只有一个位置参数时，若它已被当成源用过，
+    #     就说明这条命令根本没给目标 → 不审（如 `Copy-Item -Path a.py` 单独出现）。
+    if verb in TWO_NAME_VERBS:
+        if not targets:
+            # 目标缺失时用位置参数补。已被 -Path 吃掉源的情况下，剩余位置参数
+            # 里第一个「没被当成源用掉」的就是目标。
+            rest = [p for p in positionals if p not in src_targets]
+            if rest:
+                targets.append(rest[-1])   # 目标总在最后一个文件实参位
+    elif not targets and positionals:
         targets.append(positionals[0])
 
     for tok in targets:
@@ -465,7 +575,9 @@ def main() -> int:
     if not isinstance(command, str):
         return 0
 
-    reason = judge(command)
+    # shell 名决定引号内转义语义（pwsh 只认反引号，bash 认反斜杠）。
+    # 拿不到就传 None，judge() 按 pwsh 处理（fail-closed 方向）。
+    reason = judge(command, tool or None)
     if reason is None:
         return 0
     # 阻断必须走 stdout 的结构化 callback，不能用 exit 2：

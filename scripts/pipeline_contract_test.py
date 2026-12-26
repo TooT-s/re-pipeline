@@ -891,9 +891,15 @@ def check_preshell() -> None:
     if not wired:
         return                       # 没接线就不必验判别力，避免给出「脚本能拦」的错觉
 
-    def blocks(label: str, cmd: str, check_id: str | None = None) -> None:
-        """单调「必须拦」：只看结构化 deny，不看退出码。"""
-        payload = json.dumps({"tool_name": "pwsh", "tool_input": {"command": cmd}})
+    def blocks(label: str, cmd: str, check_id: str | None = None,
+               tool: str = "pwsh") -> None:
+        """单调「必须拦」：只看结构化 deny，不看退出码。
+
+        `tool` 决定引号内的转义语义（pwsh 只认反引号，bash 认反斜杠）。
+        2026-12-23 起默认 pwsh：反斜杠不算转义 → 更多字符落在引号外 →
+        重定向更容易被检出，是 fail-closed 的方向。
+        """
+        payload = json.dumps({"tool_name": tool, "tool_input": {"command": cmd}})
         rc, out, err = run_hook(adapter, payload, timeout=60)
         cid = check_id or f"preshell.blocks[{label}]"
         if rc == 0 and _is_deny(out):
@@ -907,9 +913,10 @@ def check_preshell() -> None:
             record(cid, "FAIL",
                    f"未被拦: exit={rc} deny={_is_deny(out)} cmd={cmd[:60]}")
 
-    def allows(label: str, cmd: str, check_id: str | None = None) -> None:
+    def allows(label: str, cmd: str, check_id: str | None = None,
+               tool: str = "pwsh") -> None:
         """单调「必须放」：既不能 deny，也不能靠「全部拦截」的假闸。"""
-        payload = json.dumps({"tool_name": "pwsh", "tool_input": {"command": cmd}})
+        payload = json.dumps({"tool_name": tool, "tool_input": {"command": cmd}})
         rc, out, err = run_hook(adapter, payload, timeout=60)
         cid = check_id or f"preshell.allows[{label}]"
         if rc == 0 and not _is_deny(out):
@@ -937,9 +944,52 @@ def check_preshell() -> None:
         ("跳闸门 多语句", f"cd repo; git commit {_NV} -m x"),
         # here-string 之后出现的真实开关仍要拦（阴性写法不能把真阳性一起放过）
         ("跳闸门 here-string 之后", f'$c = @"\nbody\n"@; git commit {_NV}'),
+        # ── 2026-12-23 判官 F1（blocker）的回归组 ──────────────────────
+        # 判官用纯 Read + judge()/stdin 探针证明：原实现只认得 7 个写动词里的
+        # 3 种拼写，下面 10 条**全部被放行**，其中 `ac`（Add-Content 的内置别名）
+        # 被我们端到端复现：真的写出了 10 字节的 .py。
+        # 这些不是冷门写法，是日常 PowerShell；漏掉任意一条，§6.7-4 就只是话。
+        ("F1 别名 ac", "ac tmp\\\\x.py x"),
+        ("F1 别名 sc", "sc tmp\\\\x.py x"),
+        ("F1 -Path:value 贴写", "Set-Content -Path:tmp\\\\x.py -Value x"),
+        ("F1 Out-File -FilePath:value", "Out-File -FilePath:tmp\\\\x.js"),
+        ("F1 Set-Item", "Set-Item -Path tmp\\\\x.py -Value x"),
+        ("F1 Clear-Content", "Clear-Content tmp\\\\x.py"),
+        ("F1 New-Item File", "New-Item -ItemType File -Path x.py"),
+        # 双名动词：源在前、目标在后。只取第一个位置参数会去查源的扩展名，
+        # 于是 `Copy-Item notes.txt x.py` 被当成「写 notes.txt」而放行。
+        ("F1 Copy-Item 源->代码目标", "Copy-Item notes.txt x.py"),
+        ("F1 Move-Item 源->代码目标", "Move-Item notes.txt x.py"),
+        ("F1 Rename-Item -NewName", "Rename-Item notes.txt x.py"),
+        # ── 2026-12-23 `ocr scan` 自审报的 5 条真绕过（全部已实测复现）──────
+        # 这批的共同点：闸门的**引号/参数解析**在真实 shell 语义下错位，
+        # 于是一条真会写代码文件的命令被判成「引号内/不是重定向/目标没出现」。
+        # 它们不在原先 24 条阳性里，所以 §6.7-4 曾经有 5 个可用后门。
+        #
+        # ① pwsh 双引号内的转义字符只有反引号，反斜杠是字面量。
+        #    旧实现按 bash 规则把 `\"` 当转义 → 引号状态错位 → 后面整行都在
+        #    「引号内」→ `> a.py` 从未被看到。
+        ("R1 pwsh 反斜杠不是转义", 'Write-Host "foo\\" > a.py', None, "pwsh"),
+        # ② bash 的 noclobber 覆盖重定向 `>|` 是真写文件；旧实现把 `|` 当
+        #    「不是普通文件重定向」跳过整条。
+        ("R2 noclobber >| 写 .py", "echo x >| a.py", None, "bash"),
+        # ③ Copy-Item 用显式 -Path 给源时，positionals 只剩目标一个；
+        #    旧条件 `len(positionals) >= 2` 不成立 → 目标从未被看到。
+        ("R3 Copy-Item 显式源->代码目标",
+         "Copy-Item -Path notes.txt evil.py", None, "pwsh"),
+        # ④ Move-Item / Rename-Item 同一形态
+        ("R4 Move-Item 显式源->代码目标",
+         "Move-Item -Path notes.txt evil.ts", None, "pwsh"),
+        # ⑤ 引号内反引号转义后接真实写（pwsh 里 `` ` `` 是转义，`"a`"b"` 闭合）
+        ("R5 反引号转义后接 Set-Content",
+         'Write-Host "a`"b"; Set-Content a.py -Value x', None, "pwsh"),
     ]
-    for label, cmd in positives:
-        blocks(label, cmd)
+    for row in positives:
+        # 允许 3 元（label, cmd）或 4 元（label, cmd, check_id, tool）
+        label, cmd = row[0], row[1]
+        cid = row[2] if len(row) > 2 else None
+        tool = row[3] if len(row) > 3 else "pwsh"
+        blocks(label, cmd, cid, tool)
 
     # 阴性对照：读操作与重定向到非代码文件必须放行，否则是「全部拦截」的假闸
     negatives = [
@@ -967,9 +1017,37 @@ def check_preshell() -> None:
         ("here-string 单引号版",
          "$c = @'\nliteral \"x\" " + _NV + "\n'@"),
         ("正常跑闸门", "pre-commit run --all-files"),
+        # ── F1 修复的阴性对照：扩动词表最容易连带误伤，必须逐条钉住 ──────
+        # 双名动词把**代码文件当源**是合法的只读操作（复制出去备份），
+        # 若判据去查源而不查目标，这里会假红，人会第一件事就是关掉闸门。
+        ("F1 负: 代码文件当源", "Copy-Item a.py b.txt"),
+        ("F1 负: md 移到 txt", "Move-Item x.md y.txt"),
+        ("F1 负: 复制到 md", "Copy-Item notes.txt out.md"),
+        ("F1 负: 建目录", "New-Item -ItemType Directory -Path tmpdir"),
+        ("F1 负: 写非代码文件", "Set-Content -Path out.md -Value x"),
+        # `-Value` 贴写时值里出现代码扩展名，不是目标路径
+        ("F1 负: -Value:x.py 是内容", "Set-Content -Path:out.md -Value:x.py"),
+        # 只读 cmdlet 不得被当成写动词
+        ("F1 负: Get-Content 只读", "Get-Content scripts/hook_pre_shell.py"),
+        ("F1 负: Test-Path 只读", "Test-Path scripts/a.py"),
+        # ── 上面 5 条绕过的阴性对照：修绕过最常见的翻车是「全拦了」──────
+        # ⑥ Copy-Item 把**代码文件当源**指出去备份，是合法只读操作。
+        #    旧实现的另一个方向缺陷：targets 里混入源 a.py → 误报。
+        ("R3 负: -Path 是源代码文件", "Copy-Item -Path a.py -Destination b.txt", None, "pwsh"),
+        ("R3 负: 源代码->非代码目标", "Copy-Item -Path scripts/a.py out.txt", None, "pwsh"),
+        # ⑦ bash 里 `echo "foo\" > a.py` 的 `\"` 是真转义 → 字符串未闭合 →
+        #    `> a.py` 是字符串内容而不是重定向 → 本就该放行。
+        #    钉住它，防止有人为了「多拦一点」把 bash 的转义也去掉而制造误报。
+        ("R1 负: bash 未闭合字符串不算重定向",
+         'echo "foo\\" > a.py', None, "bash"),
+        # ⑧ `>|` 只在 bash 是重定向；这里放一条非代码目标，确认修完后仍不误伤
+        ("R2 负: >| 写 .txt", "echo x >| out.txt", None, "bash"),
     ]
-    for label, cmd in negatives:
-        allows(label, cmd)
+    for row in negatives:
+        label, cmd = row[0], row[1]
+        cid = row[2] if len(row) > 2 else None
+        tool = row[3] if len(row) > 3 else "pwsh"
+        allows(label, cmd, cid, tool)
 
     # 容错：坏负载必须放行而不是卡死会话
     rc, out, err = run_hook(adapter, "not-json{{{", timeout=60)
@@ -1688,6 +1766,114 @@ def check_ocr() -> None:
         else:
             record("ocr.bridge_alive", "SKIP",
                    f"端点不是本桥（{endpoint or '未配置'}）；bridge 未参与本次链路")
+
+        # ── 桥的可移植性（2026-12-23 判官 F4 修）─────────────────────
+        # 桥原来把插件 lib 路径写死成
+        #   C:/Users/<某人>/.dsh/profiles/desktop/node_modules/.../lib/
+        # 三个后果：换用户/换 profile 立刻 ENOENT；而报错发生在 mint() 里，
+        # 表现为 `ocr review exit 1` —— 看起来像 OCR 坏了，其实是路径不对。
+        # 实测那次 profile 下的插件还是个**符号链接**，真源在项目内
+        # `.marvis-test/xxpnline`，所以硬编码的只是它的一个中转副本。
+        #
+        # 判据三条，全部只读退出码（§6.7-6），不解析桥的输出文案：
+        #   1. 源码里不再有 C:/Users/<name> 形式的代码行（静态，防回退）
+        #   2. DSH_HOME 指到不存在的位置时仍能解析到 lib（证明不依赖单机路径）
+        #   3. 显式给了无效 MARVIS_PLUGIN_LIB 时必须失败（证明不会静默回落）
+        # 三条都由 scripts/marvis-openai-bridge.mjs 导出的 resolvePluginLib
+        # 驱动，跑在子进程里，避免模块缓存把后一条伪装成通过。
+        bridge_js = ROOT / "scripts" / "marvis-openai-bridge.mjs"
+        if not bridge_js.is_file():
+            record("ocr.bridge_portable", "FAIL", f"缺 {bridge_js}")
+        else:
+            rc_bp, out_bp = run(
+                ["node", str(ROOT / "tmp" / "probe_bridge_lib.mjs")],
+                cwd=ROOT, timeout=180)
+            # 探针自己是这个判据的实现；它绿 = 三条都成立。
+            # 证据取它最后一行（`合计 N 项：PASS x / FAIL y`），不匹配语义。
+            tail = [l for l in out_bp.strip().splitlines() if l.strip()]
+            record("ocr.bridge_portable", "PASS" if rc_bp == 0 else "FAIL",
+                   f"exit={rc_bp} «{(tail[-1] if tail else '')[:90]}»")
+
+        # ── 层 3 判决闸门：gate_ocr.py（2026-12-23 新增，本次审计的核心发现）──
+        # 上游 `ocr review` **对发现的问题返回 exit 0**。实测：含
+        # os.system("rm -rf /") / eval() / exec(x) / 读 /etc/passwd 的文件，
+        # 报出 5 条评论（2 critical + 2 high + 1 medium），退出码 0。
+        # `--help` 也印证退出码只表达「跑完了没有」，不是「有没有问题」。
+        # 所以直接把 ocr 当层 3 闸门 = 一盏永远绿的灯。
+        #
+        # gate_ocr.py 改成读 --format json 的**声明式字段**（schema_version /
+        # terminal_state / comments[].severity），不读自然语言。本判据驱动它的
+        # 判决函数 decide()：17 个分支 case + 3 个变异体必须全部被抓。
+        # 这是 §6.4-3「没在植入错误上失败过的测试不算有效测试」在这条闸门身上
+        # 的应用——探针自己内含变异自检，任一变体存活即 exit 1。
+        probe = ROOT / "tmp" / "probe_gate_ocr.py"
+        gate_py = ROOT / "scripts" / "gate_ocr.py"
+        if not gate_py.is_file():
+            record("ocr.gate_decide", "FAIL", f"缺 {gate_py}")
+        elif not probe.is_file():
+            record("ocr.gate_decide", "FAIL", f"缺探针 {probe}")
+        else:
+            rc_g, out_g = run([PY, str(probe)], cwd=ROOT, timeout=180)
+            # 证据取「分支判据」与变异自检两行，不解析 ocr 的输出（那是外部工具）
+            keep = [l.strip() for l in out_g.splitlines()
+                    if "分支判据" in l or "变异自检" in l or "killed" in l or "SURVIVED" in l]
+            record("ocr.gate_decide", "PASS" if rc_g == 0 else "FAIL",
+                   f"exit={rc_g} «{' | '.join(keep)[:200]}»")
+
+        # 静态接线判据：技能必须调闸门，且不得再把「ocr 退出码」当作判据。
+        # 读的是**本仓库自己的文件**，不是外部工具输出 → 不违反 §6.7-6。
+        skill = ROOT / ".dsh" / "skills" / "triage-review" / "SKILL.md"
+        if not skill.is_file():
+            record("ocr.gate_wired", "FAIL", f"缺 {skill}")
+        else:
+            text = skill.read_text(encoding="utf-8", errors="replace")
+            calls_gate = "scripts/gate_ocr.py" in text
+            # 旧文案的三种形态，任一残留就判红（它会让执行者回去用退出码）
+            stale = [s for s in ("判据：**退出码**", "0 = 该轴通过；非 0 = 不通过") if s in text]
+            if calls_gate and not stale:
+                record("ocr.gate_wired", "PASS",
+                       "技能调 gate_ocr.py，且无「以退出码为判据」的旧文案")
+            else:
+                record("ocr.gate_wired", "FAIL",
+                       f"调用闸门={calls_gate}；残留旧文案={stale}")
+
+        # ── 层 5 的入口必须真实存在（2026-12-23 新增）────────────────
+        # `ocr scan` 与 `ocr review` 一样对发现的问题返回 exit 0（实测 scan 对
+        # 2 critical + 3 high 返回 0），所以层 5 也必须过 gate_ocr。而它的 JSON
+        # 形状与 review **不同**（`status` 而非 `manifest`），decide() 要能分辨。
+        #
+        # 这条判据只依赖 **dry-run 的退出码**（不解析它的输出文案），守的是：
+        #   `python scripts/gate_ocr.py --scan [--path X] --dry-run` 必须 exit 0。
+        # 它挡的是「文档里写了 --scan、代码里没有这个 flag」这种谎言——
+        # 2026-12-23 实际发生过：AGENTS.md 与本测试同时写了命令，argparse 却报
+        # `unrecognized arguments: --path`。
+        sh_scan = [PY, str(ROOT / "scripts" / "gate_ocr.py")]
+        rc_s1, _ = run(sh_scan + ["--scan", "--dry-run"], cwd=ROOT, timeout=60)
+        rc_s2, _ = run(sh_scan + ["--scan", "--path", "scripts", "--dry-run"],
+                       cwd=ROOT, timeout=60)
+        rc_s3, _ = run(sh_scan + ["--dry-run", str(ROOT / "scripts" / "gate_ocr.py")],
+                       cwd=ROOT, timeout=60)
+        record("ocr.scan_gate_entry",
+               "PASS" if (rc_s1, rc_s2, rc_s3) == (0, 0, 0) else "FAIL",
+               f"--scan 全仓 exit={rc_s1}｜--scan --path exit={rc_s2}｜review 位置参数 "
+               f"exit={rc_s3}（三者都须 0；非 0 说明文档里的命令不存在）")
+
+        # ── gate_ocr 的 I/O 层：载荷定位容错 + 上游失败 fail-closed ───────
+        # 2026-12-23 `ocr scan` 自审 gate_ocr.py 时报出两条 high/bug，都不在
+        # decide() 里（`probe_gate_ocr.py` 覆盖不到），所以另起一个探针：
+        #   :156 尾随非 JSON 文本让合法载荷被判成「找不到 JSON」→ exit 2
+        #   :349 解析成功后从不检查 proc.returncode → 上游崩了却报通过（fail-open）
+        # 第三条（顶层数组）是写这个探针时才发现的：`json.loads("[{...}]")`
+        # 会成功返回 list，旧快路径直接把它当载荷交给 decide() → AttributeError。
+        io_probe = ROOT / "tmp" / "probe_gate_ocr_io.py"
+        if not io_probe.is_file():
+            record("ocr.gate_io", "FAIL", f"缺探针 {io_probe}")
+        else:
+            rc_io, out_io = run([PY, str(io_probe)], cwd=ROOT, timeout=180)
+            keep_io = [l.strip() for l in out_io.splitlines()
+                       if "分支判据" in l or "killed" in l or "SURVIVED" in l]
+            record("ocr.gate_io", "PASS" if rc_io == 0 else "FAIL",
+                   f"exit={rc_io} «{' | '.join(keep_io)[:200]}»")
     finally:
         _stop_bridge(bridge_proc)
         shutil.rmtree(tmp, ignore_errors=True)
@@ -2190,6 +2376,63 @@ def check_ledger() -> None:
     else:
         record("ledger.all_current", "FAIL", f"有规则 stale 或台账异常: exit={rc} :: {out[:200]}")
 
+    # ── 覆盖路径的形状：目录不能进台账（2026-12-23 `ocr scan` 自审报的 high）──
+    # 原实现用 `Path.exists()` 校验，而目录的 exists() 也是 True。`file_hash` 只对
+    # `is_file()` 读字节，目录一律落到 `b"<missing>"` 哨兵——哨兵稳定，于是这条规则
+    # **永远 current**，目录里每个文件都改了也一样。规则记录的不是代码内容，是一句空话。
+    #
+    # 判据用真台账的副本做，跑完必须恢复（否则检查器自己弄脏被 git 跟踪的文件，
+    # 违反案例法第 8 条）。四臂：目录 add 必拒 / 真文件 add 必过 /
+    # 文件消失后 seal 必拒 / 正常 seal 必过。后两臂是「seal」那一条的阴性对照——
+    # 只验「拒」会造出一个「永不 seal」的假闸。
+    _ledger_shape_check(led)
+
+
+def _ledger_shape_check(led: Path) -> None:
+    """ledger 覆盖路径形状 + seal 语义的四臂判据（含阴性对照）。"""
+    tsv = ROOT / "verify" / "ledger.tsv"
+    bak = tsv.read_bytes()
+    tmp = Path(tempfile.mkdtemp(prefix="ledger-shape-"))
+    arms: list[tuple[str, bool]] = []
+    try:
+        (tmp / "pkg").mkdir()
+        (tmp / "pkg" / "m.py").write_text("x=1\n", encoding="utf-8")
+
+        def add(rid: str, files: str) -> int:
+            rc, _ = run([PY, str(led), "add", "--id", rid, "--rule", "probe",
+                         "--files", files, "--level", "bounded"],
+                        cwd=ROOT, timeout=120)
+            return rc
+
+        def seal(rid: str) -> int:
+            rc, _ = run([PY, str(led), "seal", "--id", rid],
+                        cwd=ROOT, timeout=120)
+            return rc
+
+        # 臂 1：目录必须拒
+        arms.append(("目录当覆盖文件被拒", add("T-DIR", str(tmp / "pkg")) != 0))
+        # 臂 2：真文件必须过（阴性对照：证明不是「什么都拒」的假闸）
+        gone = tmp / "gone.py"
+        gone.write_text("y=2\n", encoding="utf-8")
+        arms.append(("真文件可入账", add("T-GONE", str(gone)) == 0))
+        # 臂 3：文件消失后 seal 必须拒（不许写「re-verified / current」）
+        gone.unlink()
+        arms.append(("文件消失后 seal 被拒", seal("T-GONE") != 0))
+        # 臂 4：正常 seal 必须过（阴性对照，挡住「永不 seal」的假闸）
+        arms.append(("正常 seal 可过",
+                     add("T-NORM", "scripts/ledger.py") == 0
+                     and seal("T-NORM") == 0))
+    finally:
+        tsv.write_bytes(bak)          # 无论成败都恢复真台账
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    bad = [n for n, ok in arms if not ok]
+    record("ledger.covered_files_are_files",
+           "PASS" if not bad else "FAIL",
+           f"{len(arms)-len(bad)}/{len(arms)} 臂通过"
+           + (f"；未过: {bad}" if bad else "")
+           + "（四臂：目录必拒/真文件必过/消失后 seal 必拒/正常 seal 必过）")
+
 
 # ── 升级快照（阶段 10 第 3 项）────────────────────────────────────────
 def check_snapshot() -> None:
@@ -2261,6 +2504,48 @@ def check_snapshot() -> None:
         else:
             record("snapshot.detects_drift", "FAIL",
                    f"副本被改却仍报 exit={rc} —— verify 没有真的比对内容")
+
+        # ── 2026-12-23 判官 F3（major）回归组 ─────────────────────────────
+        # 原实现只遍历「快照里当前还在的文件」，所以**删掉**一个文件之后 verify
+        # 完全不知道少了一个，仍报「一致 N / 缺失 0」并 exit 0 —— 一个不含
+        # hooks.json 的回滚点被认证为完好。回滚点是最后一道保险，它说谎比没有更糟。
+        # 下面的两条攻击各自需要一份全新快照（前一条已经把 out 弄脏了）。
+        for label, attack in (
+            ("删掉清单里的文件", "delete"),
+            ("塞入未声明文件", "add"),
+        ):
+            with tempfile.TemporaryDirectory(prefix=f"snapf3_{attack}_") as td2:
+                out2 = Path(td2) / "snap"
+                rc2, d2 = run([PY, str(snap_py), "save", "--out", str(out2)],
+                              cwd=ROOT, timeout=300)
+                if rc2 != 0:
+                    record(f"snapshot.tamper_control[{label}]", "FAIL",
+                           f"建快照失败: {d2[:150]}")
+                    continue
+                if attack == "delete":
+                    victim2 = out2 / "dsh-home" / "hooks.json"
+                    if not victim2.is_file():
+                        victim2 = next(
+                            (p for p in out2.rglob("*")
+                             if p.is_file()
+                             and p.name not in {"SNAPSHOT.json", "MANIFEST.json"}),
+                            None)
+                    if victim2 is None or not victim2.is_file():
+                        record(f"snapshot.tamper_control[{label}]", "FAIL",
+                               "找不到可删的文件")
+                        continue
+                    victim2.unlink()
+                else:
+                    (out2 / "EXTRA-undeclared.txt").write_text("x", encoding="utf-8")
+                rc3, d3 = run([PY, str(snap_py), "verify", "--from", str(out2)],
+                              cwd=ROOT, timeout=300)
+                if rc3 == 1:
+                    record(f"snapshot.tamper_control[{label}]", "PASS",
+                           "快照被动过之后 verify 判红（exit 1）")
+                else:
+                    record(f"snapshot.tamper_control[{label}]", "FAIL",
+                           f"{label}之后 verify 仍 exit={rc3} —— "
+                           f"回滚点可以悄悄缺文件/多文件而不被发现")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -2386,6 +2671,16 @@ def check_plugins() -> None:
 
 
 # ── 可选组件：没有就 SKIP，绝不假绿 ─────────────────────────────────
+def bend_kernel_path() -> Path:
+    """`bend --verdict` 用的 Lean 内核位置。
+
+    单独成函数是为了能被探针替换（`tmp/probe_bend_verdict.py` 靠它驱动
+    「内核缺失」分支）。路径本身与 .bend-bin/bend.cmd 里的 BENDTT 默认值
+    必须是同一个，否则契约测试验的是一个内核、闸门用的是另一个。
+    """
+    return Path(os.path.expanduser("~")) / ".bend" / "kernel" / "bendtt.exe"
+
+
 def check_bend() -> None:
     """层 4（数学证明），2026-12-23 从「按需暂缓」转为**已生效**。
 
@@ -2446,18 +2741,41 @@ def check_bend() -> None:
            f"impossible.bend exit={rc_f}（须非 0）；输出首行: {first_line(out_f)}"
            + ("" if rc_f != 0 else "  ← 假命题被放行，层 4 无判别力"))
 
-    # --verdict：Lean 内核复核。缺 Lean 时如实记 SKIP，不记 PASS。
+    # --verdict：Lean 内核复核（2026-12-23 起本机已打通）。
     #
-    # 2026-12-23 修（rule_discipline 抓到的真违规）：原来写
-    #   lean_missing = "lean" in out_vd and ("not found" in out_vd or ...)
-    # 这是**用输出文案决定判定**，违反 §6.7-6 与 §6.2.1.3。换成读输入侧：
-    # Lean 在不在 PATH 是盘上事实，与 bend 怎么措辞无关。
-    if which("lean") is None:
+    # 走通了什么、怎么走通的，见 scripts/build_bend_kernel.ps1 与 .bend-bin/bend.cmd
+    # 顶部注释：上游 Windows 路径有两处 ENOENT（探 bin/lean 不认 .exe、rename
+    # 内核不认 .exe），我们按上游留的 BENDTT 出口自己建内核。
+    #
+    # 判定原则与上面两条一致：
+    #   1. 前置条件读**输入侧**（内核文件在不在盘上），不解析 bend 的措辞。
+    #      这是 §6.2.1.3 / 案例法第 3 条：用输出文案判会「把真故障压成 SKIP」。
+    #   2. **两臂都要**。只测真命题 exit 0，一个「什么都判 FAIL」的坏内核同样
+    #      能过 —— 与上面 `bend.accepts_true` 缺阴性对照是同一种缺陷
+    #      （案例法第 2 条：被判「抓」的条件必须是完整契约，不是单一属性）。
+    kernel = bend_kernel_path()
+    if not kernel.is_file():
         record("bend.verdict", "SKIP",
-               "--verdict 需 Lean v4.34.0（本机未装）；层 4 只有 --check-only 形态生效")
+               f"缺 Lean 内核 {kernel}；层 4 只有 --check-only 形态生效"
+               "（跑 scripts/build_bend_kernel.ps1 可建）")
     else:
-        rc_vd, out_vd = run(bend_cmd + [str(good), "--verdict"], timeout=300)
-        record("bend.verdict", "PASS" if rc_vd == 0 else "FAIL", f"exit={rc_vd}")
+        rc_vt, out_vt = run(bend_cmd + [str(good), "--verdict"], timeout=600)
+        rc_vf, out_vf = run(bend_cmd + [str(falsep), "--verdict"], timeout=600)
+        # 真命题必须 0，假命题必须非 0。任一臂错都算层 4 的形式化裁决不成立。
+        if rc_vt == 0 and rc_vf != 0:
+            record("bend.verdict", "PASS",
+                   f"真命题 exit={rc_vt} / 假命题 exit={rc_vf}（两臂都对）"
+                   f"；{first_line(out_vt)} | {first_line(out_vf)}")
+        elif rc_vt != 0 and rc_vf != 0:
+            record("bend.verdict", "FAIL",
+                   f"两臂都拒（真命题 exit={rc_vt}）—— 内核只会 reject，"
+                   f"没有判别力：{first_line(out_vt)}")
+        elif rc_vt == 0 and rc_vf == 0:
+            record("bend.verdict", "FAIL",
+                   f"两臂都过（假命题 exit={rc_vf}）—— 内核只会 accept，层 4 无判别力")
+        else:
+            record("bend.verdict", "FAIL",
+                   f"真命题 exit={rc_vt} / 假命题 exit={rc_vf}，方向反了")
 
 
 def check_mutation() -> None:
@@ -2521,15 +2839,30 @@ def check_mutation() -> None:
 
     # 基线回归必须能被检出：这是「变异测试当闸门」的唯一自动化形态。
     # 没有基线时只报 PASS 但标注「基线未设」——不得假装有回归保护。
+    #
+    # 2026-12-23 判官 F2（major）：`baseline` 现在是**整份记录**（dict），不再
+    # 只是 float。必须同时比比例与绝对量，否则「把范围缩到 10 个全杀 = 100%」
+    # 能通过「855 个杀 357 = 89.25%」的检查。
     if base is None:
         record("mutation.reporter", "PASS",
                f"kill_rate={rate:.1%}（基线未设，无回归保护）")
-    elif rate + 1e-9 < base:
-        record("mutation.reporter", "FAIL",
-               f"击杀率回归 {rate:.1%} < 基线 {base:.1%}")
     else:
-        record("mutation.reporter", "PASS",
-               f"kill_rate={rate:.1%} ≥ 基线 {base:.1%}")
+        base_rate = float(base.get("kill_rate", 0.0))
+        shrink: list[str] = []
+        if rate + 1e-9 < base_rate:
+            shrink.append(f"击杀率 {rate:.1%} < {base_rate:.1%}")
+        for key, label in (("eligible", "范围"), ("killed", "击杀数")):
+            if key in base and data.get(key, 0) < int(base[key]):
+                shrink.append(f"{label} {data.get(key)} < {base[key]}")
+        if "uncovered" in base and data.get("uncovered", 0) > int(base["uncovered"]):
+            shrink.append(f"未覆盖 {data.get('uncovered')} > {base['uncovered']}")
+        if shrink:
+            record("mutation.reporter", "FAIL", "；".join(shrink))
+        else:
+            record("mutation.reporter", "PASS",
+                   f"kill_rate={rate:.1%} ≥ {base_rate:.1%}，"
+                   f"范围 {data.get('eligible')} ≥ {base.get('eligible', '?')}、"
+                   f"击杀 {data.get('killed')} ≥ {base.get('killed', '?')}")
 
     # ── 报告器必须能区分「基础设施故障」与「还没跑过」（2026-12-23 修的真缺陷）──
     # 原实现只读 stdout、忽略 mutmut 的退出码，于是 `mutmut results` 自己崩了
@@ -2539,6 +2872,74 @@ def check_mutation() -> None:
     # 判据不看报告器的输出文案，只看**退出码契约**：把报告器放到一个没有
     # mutmut 缓存的工作目录里跑，它必须报 rc=2（故障），不得报 rc=3（未验证）。
     _mutation_reporter_fault_path(rep)
+
+    # ── 基线必须记全绝对量（2026-12-23 `ocr scan` 自审报的 high/bug）────────
+    # 原实现 `--write-baseline` 只存 kill_rate/killed/survived，**不存 uncovered**，
+    # 而 `--check` 里那条「未覆盖变异体不得增多」是 `if "uncovered" in base` 才执行
+    # ——于是本脚本写出的每一份基线都静默跳过了那条判据。一条永远不执行的判据
+    # 等于没有，而且它伪装成存在（`else` 分支不存在，无从发现）。
+    _mutation_baseline_fields(rep)
+
+
+def _mutation_baseline_fields(rep: Path) -> None:
+    """两件事：盘上的基线记全了没有，以及老基线能不能被推出 uncovered。
+
+    为什么不用子进程：报告器的 BASELINE 是**固定路径**，用子进程测「老基线形状」
+    就得覆盖真基线文件（改被 git 跟踪的文件，违反案例法第 8 条）。
+    这里改用 importlib 把模块读进来、把 BASELINE 指向临时文件，全程不碰真文件。
+
+    三臂（前两臂是同一判据的正反两面，第三臂是阴性对照）：
+      1. 盘上基线含 total/eligible/uncovered —— 缺任一项就是「判据伪装存在」
+      2. 老形状基线（无 uncovered）载入后必须由 total-eligible 推出
+      3. 连 total/eligible 都没有时**不许瞎猜** —— 留着缺字段，让 --check 报
+         「无法判定」而不是编一个值（编值会让回归检查变成一场空）
+    """
+    # 臂 1：盘上的真基线
+    baseline_json = ROOT / "verify" / "mutation-baseline.json"
+    missing: list[str] = []
+    try:
+        cur = json.loads(baseline_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        record("mutation.baseline_fields", "FAIL", f"基线读不出: {exc}")
+        return
+    for key in ("total", "eligible", "uncovered", "killed", "kill_rate"):
+        if key not in cur:
+            missing.append(key)
+
+    # 臂 2/3：把模块读进来，BASELINE 指向临时文件
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location("_mutrep_for_test", rep)
+    if spec is None or spec.loader is None:
+        record("mutation.baseline_fields", "FAIL", "无法载入 mutation_report 模块")
+        return
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    tmp = Path(tempfile.mkdtemp(prefix="mut-baseline-"))
+    old_baseline = mod.BASELINE
+    derived_ok = guess_free = False
+    try:
+        mod.BASELINE = tmp / "b.json"
+        # 臂 2：老形状（无 uncovered，但有 total/eligible）
+        mod.BASELINE.write_text(json.dumps({
+            "kill_rate": 0.5, "killed": 30, "total": 100, "eligible": 40,
+        }), encoding="utf-8")
+        b = mod.load_baseline() or {}
+        derived_ok = b.get("uncovered") == 60      # 100 - 40
+        # 臂 3：连 total/eligible 都没有 → 不许编
+        mod.BASELINE.write_text(json.dumps({"kill_rate": 0.5}), encoding="utf-8")
+        b2 = mod.load_baseline() or {}
+        guess_free = "uncovered" not in b2
+    finally:
+        mod.BASELINE = old_baseline
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    ok = not missing and derived_ok and guess_free
+    record("mutation.baseline_fields", "PASS" if ok else "FAIL",
+           (f"盘上基线字段齐备" if not missing else f"盘上基线缺 {missing}")
+           + f"；老基线可推出 uncovered={derived_ok}"
+           + f"；缺 total/eligible 时不瞎猜={guess_free}"
+           + "（三臂：字段齐备 / 老基线可推 / 不可推则留空）")
 
 
 def _mutation_reporter_fault_path(rep: Path) -> None:
@@ -3407,6 +3808,32 @@ def check_rule_discipline() -> None:
            "两个变异体都被抓到（清空反污染边界→真违规浮出；清空版式检测→白名单与"
            "自检同时变红）" if not mutants
            else f"变异体存活: {mutants}（判据对自身失效没有判别力）")
+
+    # ── 例外条款的强制点（2026-12-23 新增）──────────────────────────
+    # §6.7-6 在 2026-12-23 开了一条例外：外部工具的退出码不承载判决时
+    # （`ocr review` 对 critical 返回 0），可改读它 `--format json` 下
+    # **声明过的**结构化字段。例外附了四条约束，其中第 1 条是「只读声明式
+    # 字段，不读任何自然语言字段」，第 4 条是「配改坏必红的变异体」。
+    #
+    # **但 `_scan_output_parsing` 只扫本文件自己**（上方 `target = Path(__file__)`），
+    # `scripts/gate_ocr.py` 落在它的覆盖之外 —— 例外开了口却没人守边界。
+    # 一个后续改动把 `c.get("severity")` 换成 `c.get("content")`，就静静回到
+    # 解析自然语言的老路，而所有闸门仍全绿。
+    #
+    # 探针用 AST 读 gate_ocr.py 的**全部**字面量键（不做文本正则——那会把
+    # docstring 里的 `content` 也算进去），断言：只读白名单键、无禁止键、
+    # MUST_READ 真实命中，并自带三个变异体。
+    field_probe = ROOT / "tmp" / "probe_gate_ocr_fields.py"
+    if not field_probe.is_file():
+        record("rule_discipline.exception_field_scope", "FAIL", f"缺 {field_probe}")
+    else:
+        rc_f, out_f = run([PY, str(field_probe)], cwd=ROOT, timeout=120)
+        keep = [l.strip() for l in out_f.splitlines()
+                if "[PASS]" in l or "[FAIL]" in l or "killed" in l or "SURVIVED" in l]
+        record("rule_discipline.exception_field_scope",
+               "PASS" if rc_f == 0 else "FAIL",
+               f"exit={rc_f} «{' | '.join(keep)[:220]}»")
+
 
 
 # 文档里写着「判据 hooks.* 12/12」这种数。它是**手抄的副本**，与 gate 数量声明同一类：

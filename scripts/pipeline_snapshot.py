@@ -153,7 +153,57 @@ def list_snaps() -> int:
 
 
 def _plan(snap: Path) -> list[tuple[str, Path, Path]]:
-    """返回 [(rel, snap_file, live_file)] —— 只对快照里真实存在的文件。"""
+    """返回 [(rel, snap_file, live_file)] —— **以 MANIFEST 为准**，不以磁盘为准。
+
+    2026-12-23 判官 F3（major）修：原实现只遍历快照目录里**当前还在**的文件。
+    后果是删掉快照里的 `hooks.json` 之后，`verify` 完全不知道少了一个文件，
+    仍然报「一致 N / 不同 0 / 缺失 0」并 exit 0 —— 一个不含 hook 配置的
+    回滚点被认证为完好。回滚点是最后一道保险，它自己说谎比没有更糟。
+
+    现在以 MANIFEST.json 声明的文件清单为真值：
+      - 清单里有、快照里没有 → 快照被删改，必须报（本函数返回 None 标记）
+      - 清单里没有的额外文件 → 也报（防止有人塞东西进来）
+    清单本身缺失/读不出 → 无法认证，返回空并让 verify 报错。
+    """
+    manifest_p = snap / "MANIFEST.json"
+    if not manifest_p.is_file():
+        return []
+    try:
+        declared = [str(e["rel"]).replace("\\", "/")
+                    for e in json.loads(manifest_p.read_text(encoding="utf-8"))]
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return []
+
+    plan: list[tuple[str, Path, Path]] = []
+    live_by_rel: dict[str, Path] = {}
+    for rel, src in TARGETS:
+        if rel.endswith("/**"):
+            base = rel[: -len("/**")]
+            for f in src.rglob("*") if src.is_dir() else []:
+                if f.is_file():
+                    live_by_rel[f"{base}/{f.relative_to(src)}".replace("\\", "/")] = f
+        else:
+            live_by_rel[rel] = src
+
+    for rel in declared:
+        plan.append((rel, snap / rel, live_by_rel.get(rel, ROOT / rel)))
+    return plan
+
+
+def _declared(snap: Path) -> set[str]:
+    """MANIFEST 声明的相对路径集合（读不出时返回空集）。"""
+    p = snap / "MANIFEST.json"
+    if not p.is_file():
+        return set()
+    try:
+        return {str(e["rel"]).replace("\\", "/")
+                for e in json.loads(p.read_text(encoding="utf-8"))}
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return set()
+
+
+def _orphan_plan(snap: Path) -> list[tuple[str, Path, Path]]:
+    """旧实现（仅供对照/回归用，verify 不再使用）。"""
     plan = []
     for rel, src in TARGETS:
         if rel.endswith("/**"):
@@ -173,12 +223,27 @@ def _plan(snap: Path) -> list[tuple[str, Path, Path]]:
 
 
 def verify(snap: Path) -> int:
-    plan = _plan(snap)
-    if not plan:
-        print(f"快照为空或路径不对：{snap}", file=sys.stderr)
+    """校验快照是否完好。三态：0 一致 / 1 有差异或缺失 / 2 无法认证。
+
+    判官 F3 之前，`missing`（快照里少了文件）永远不会被计入 —— 只算
+    「live 里缺」。现在两面都算：
+      lost     MANIFEST 声明了、快照里却没有  → 回滚点已损坏（exit 1）
+      extra    快照里有、MANIFEST 没声明      → 快照被污染（exit 1）
+      absent   live 里缺                      → 与快照不同（exit 1）
+      diff     内容不同（exit 1）
+    """
+    declared = _declared(snap)
+    if not declared:
+        print(f"快照缺 MANIFEST.json 或读不出，无法认证：{snap}", file=sys.stderr)
         return 2
-    same = diff = absent = 0
+
+    plan = _plan(snap)
+    same = diff = absent = lost = 0
     for rel, sf, live in plan:
+        if not sf.is_file():
+            lost += 1
+            print(f"  丢   {rel}   ← MANIFEST 声明了，快照里没有（回滚点已损坏）")
+            continue
         if not live.is_file():
             absent += 1
             print(f"  缺   {rel}")
@@ -187,8 +252,25 @@ def verify(snap: Path) -> int:
         else:
             diff += 1
             print(f"  变   {rel}")
-    print(f"\n比对 {len(plan)} 个文件：一致 {same} / 不同 {diff} / 缺失 {absent}")
-    return 0 if diff == 0 and absent == 0 else 1
+
+    # 反向：快照里多出 MANIFEST 没声明的文件（旧实现在这里完全不看）
+    extra = 0
+    for f in snap.rglob("*"):
+        if not f.is_file():
+            continue
+        rel = str(f.relative_to(snap)).replace("\\", "/")
+        if rel in ("SNAPSHOT.json", "MANIFEST.json"):
+            continue
+        if rel not in declared:
+            extra += 1
+            print(f"  余   {rel}   ← 快照里有，MANIFEST 没声明")
+
+    print(f"\n比对 {len(plan)} 个文件：一致 {same} / 不同 {diff} / "
+          f"live 缺失 {absent} / 快照丢失 {lost} / 未声明 {extra}")
+    if lost or extra:
+        print("结论：回滚点自身不可信（判官 F3）。修复后重拍快照，"
+              "或从别处取回缺失文件。", file=sys.stderr)
+    return 0 if not (diff or absent or lost or extra) else 1
 
 
 def restore(snap: Path, yes: bool) -> int:

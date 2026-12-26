@@ -28,14 +28,42 @@ git -C "<repo>" diff                            # 工作区未提交改动
 ## 轴 1：Standards（用 `ocr review`）
 
 ```powershell
-ocr review --background "<一句话业务上下文>"
+python scripts/gate_ocr.py --background "<一句话业务上下文>"
 ```
 
 - 用 **review 模式**，不用 `delegate`（官方宿主列表不含 DSH，实测通过前不启用）。
 - 端点走 OpenAI 兼容接口（可复用现有 DeepSeek key 的兼容地址）。
 - 模型：**必须强模型**（§6.6）。
-- 判据：**退出码**。0 = 该轴通过；非 0 = 不通过。行级评论原样贴进报告，不做二次解释。
-- 不可用（未装/无 key/网络断）时：该轴记 **未生效**，整个审查**不得判为通过** —— 缺一轴就是缺一轴。
+- **判据不是 `ocr review` 的退出码。** 2026-12-23 实测：对一个含
+  `os.system("rm -rf /")`、`eval()`、`exec(x)`、读 `/etc/passwd` 的文件跑
+  `ocr review`，它报出 5 条评论（2 条 `severity=critical`、2 条 `high`、
+  1 条 `medium`），**退出码是 0**。`ocr review --help` 也印证：退出码表达的
+  是「这次审查跑完了没有」（`--max-tokens-budget` 写 "Operational failures ...
+  exit non-zero"，`--analysis` 写 "incomplete Analysis warns without changing
+  the Review exit status"），**不是**「代码有没有问题」。
+
+  所以本轴走 `scripts/gate_ocr.py`：它读 `--format json` 的结构化输出
+  （`manifest.schema_version` / `manifest.terminal_state` / `comments[].severity`），
+  按严重级别判定，**不读** `comments[].content` 这类自然语言。
+
+- 阈值（`--max-allowed`，默认 `medium`）：拦 **critical + high**，放行
+  medium/low。要求提交闸门零 medium 会把人逼到忽略闸门（§6.2.1 第 5 条）。
+
+- 退出码语义（三态，**不许混**）：
+
+  | 码 | 含义 | 报告里怎么写 |
+  |---|---|---|
+  | 0 | 无超过阈值的发现 | 该轴 PASS |
+  | 1 | 有超阈值发现 / 审查未完成 / ocr 运行失败 | 该轴 FAIL（写明是哪一类） |
+  | 2 | 闸门自己无法判定（schema 不认识、JSON 解析失败、参数错） | 该轴 **未生效**，整次审查不得判通过 |
+
+  1 与 2 的区别必须保留：1 = 代码有问题，2 = 闸门没法判断。把 2 压成 0 就是
+  §6.2.1 第 3 条「把真故障压成 SKIP」的同一形态。
+- 不可用（未装 / 桥没起 / 网络断）时：该轴记 **未生效**，整个审查**不得判为通过**
+  —— 缺一轴就是缺一轴。
+- 行级评论原样贴进报告，不做二次解释。`gate_ocr.py` 只打印
+  `path:line [severity] category` 三元组；要正文就从
+  `ocr review --format json` 的 `comments[].content` 取（那是给人的，不是给闸门的）。
 
 ## 轴 2：行为（用 100x judge）
 
@@ -63,9 +91,10 @@ ocr review --background "<一句话业务上下文>"
 
 ```
 基线: <base> .. <head>
-轴1 Standards (ocr review):  PASS | FAIL | 未生效(<原因>)
-  证据: exit=<n>；行级评论:
-    - <path:line> <comment>
+轴1 Standards (gate_ocr):  PASS | FAIL | 未生效(<原因>)
+  证据: gate exit=<0|1|2>；severity 分布；terminal_state
+  阻塞项: <path:line [severity] category>   ← 只列超阈值的
+  非阻塞项: <path:line [severity]>          ← medium/low，供人看，不阻断
 轴2 行为 (100x judge):       PASS | FAIL | UNREVIEWED | 跳过(非功能级任务)
   证据: <judge 结论或判据缺失原因>
 轴3 Spec (覆盖矩阵):          PASS | FAIL | 无基线
