@@ -97,6 +97,24 @@ import subprocess
 import sys
 from pathlib import Path
 
+
+def _configure_stdio() -> None:
+    """stdout/stderr 一律 UTF-8。
+
+    2026-12-26 CI 第二次跑（windows-latest）抓到：ocr review 跑了 11 分 48 秒
+    之后的判决打印 `print(f"gate_ocr: {head}（exit {rc}）")` 在 cp1252 stdout 上
+    抛 `UnicodeEncodeError: 'charmap' codec can't encode characters ...` ——
+    判决还没打出来就 exit 1。本机 stdout 是 GBK 能编中文所以本地没暴露。
+
+    输出流编码问题永远不能变成「闸门崩了」冒充「闸门拦了」。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 # 严重级别的序。数字越大越严重；`none` 是「什么都不拦」的显式出口。
 SEVERITY_RANK = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
@@ -312,6 +330,7 @@ def decide(obj: dict, max_allowed: str) -> tuple[int, list[str]]:
 
 
 def main(argv: list[str]) -> int:
+    _configure_stdio()
     ap = argparse.ArgumentParser(
         description="层 3 Standards 轴闸门（按 severity 判定，不靠 ocr 的退出码）")
     ap.add_argument("files", nargs="*", help="要审的文件（通常是 pre-commit 传的 staged 文件）")
