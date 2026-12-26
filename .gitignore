@@ -260,6 +260,13 @@ corpus/**/*.part
 !/scripts/*.ps1
 !/scripts/*.md
 
+# Bend 冒烟样本：tests/test_pipeline.py::TestUnverifiedTable::test_bend_smoke_samples_exist
+# 与契约测试 bend.verdict 要用的 3 个 .bend 文件。`/scripts/*` 原来只放行
+# *.py / *.sh / *.ps1 / *.md → 干净 clone 上这 3 个文件缺失 → 判据 FAIL。
+# 2026-12-26 CI 首跑抓到（6 failed 里的 test_bend_smoke_samples_exist）。
+!/scripts/bend-smoke/
+!/scripts/bend-smoke/*.bend
+
 # 规则台账：tsv 是数据，md 是给人看的说明。
 !/verify/
 /verify/*
