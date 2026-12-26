@@ -75,6 +75,16 @@ medium / low / none：
      exit 1。同样无法与「真有问题」区分 —— 见上面第 1 条。
   3. 只审**staged** 文件（与 pre-commit / gate_semgrep.py 一致）。全仓存量审查
      走 /audit。
+
+═══ 范围模式（层 3 CI 用，2026-12-26 加）═══
+
+GitHub Actions 的 PR 检查要审「PR 的分支范围」，不是 staged 文件，所以多了
+`--from <base-ref> [--to <head-ref>]`：这两个 flag 原样交给 `ocr review --from/--to`
+（merge-base 模式，见 `ocr review --help`）。范围模式下：
+  - 位置文件参数不再有意义 → 给了就 exit 2（不猜，不静默忽略）；
+  - `--scan` 与范围模式互斥（层 3 vs 层 5）→ exit 2；
+  - **不**走 `filter_reviewable`（哪些文件进了 diff 由 ocr 的 git 逻辑决定）。
+退出码语义与文件模式完全一致（0/1/2）。
 """
 
 from __future__ import annotations
@@ -310,6 +320,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--scan", action="store_true",
                     help="用 `ocr scan`（存量全文件扫描，层 5 周期审计）而不是 `ocr review`"
                          "（diff 审查，层 3 PR 级）。两者 JSON 形状不同，decide() 按声明字段区分")
+    ap.add_argument("--from", dest="from_ref", default="", metavar="REF",
+                    help="配 review 用：起点 ref（PR 的 base 分支），透传给 `ocr review --from`"
+                         "（merge-base 范围审查，层 3 CI 用）")
+    ap.add_argument("--to", dest="to_ref", default="", metavar="REF",
+                    help="配 review 用：终点 ref（PR 的 head）；省略时 ocr 默认 HEAD")
     ap.add_argument("--path", action="append", default=[], metavar="PATH",
                     help="配 --scan 用：要扫的 repo-relative 路径（可重复，也可用位置参数）；"
                          "不给就扫全仓。目录可以，不做后缀过滤")
@@ -319,6 +334,16 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="只打印将要执行的命令与过滤结果，不真跑 ocr")
     args = ap.parse_args(argv)
+
+    range_mode = bool(args.from_ref or args.to_ref)
+    if range_mode and args.scan:
+        print("gate_ocr: --from/--to 只用于 review（层 3）；与 --scan（层 5）同用无法判定",
+              file=sys.stderr)
+        return EXIT_UNDECIDABLE
+    if range_mode and args.files:
+        print("gate_ocr: 范围模式（--from/--to）不接受位置文件参数 —— "
+              "审哪些文件由 ocr 按 git diff 决定", file=sys.stderr)
+        return EXIT_UNDECIDABLE
 
     max_allowed = (args.max_allowed
                    or os.environ.get("OCR_GATE_MAX_ALLOWED")
@@ -335,6 +360,9 @@ def main(argv: list[str]) -> int:
         # 位置参数与 --path 都收（`gate_ocr.py --scan --path x` 和
         # `gate_ocr.py --scan x` 等价），省得调用方猜哪种写法。
         targets = list(args.files) + list(args.path)
+    elif range_mode:
+        # 范围由 git diff 决定；这里没有「待送审文件清单」。
+        targets = []
     else:
         targets = filter_reviewable(args.files)
         if not targets:
@@ -355,15 +383,24 @@ def main(argv: list[str]) -> int:
            "--format", "json", "--audience", "agent"]
     if args.scan and targets:
         cmd += ["--path", ",".join(targets)]
+    if range_mode:
+        if args.from_ref:
+            cmd += ["--from", args.from_ref]
+        if args.to_ref:
+            cmd += ["--to", args.to_ref]
     if args.background:
         cmd += ["--background", args.background]
 
     if args.dry_run:
         print(f"gate_ocr(dry-run): {cmd}")
-        print(f"  {'扫描' if args.scan else '送审'} {len(targets)} 个"
-              + ("（空 = 全仓）" if args.scan and not targets else "") + "：")
-        for t in targets:
-            print(f"    {t}")
+        if range_mode:
+            print(f"  范围：{args.from_ref or '(未给 --from)'} .. {args.to_ref or 'HEAD'}"
+                  f"（merge-base；文件清单由 ocr 的 git 逻辑决定）")
+        else:
+            print(f"  {'扫描' if args.scan else '送审'} {len(targets)} 个"
+                  + ("（空 = 全仓）" if args.scan and not targets else "") + "：")
+            for t in targets:
+                print(f"    {t}")
         return EXIT_OK
 
     env = {**os.environ, "PYTHONUTF8": "1"}

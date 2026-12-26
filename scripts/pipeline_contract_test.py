@@ -1874,6 +1874,20 @@ def check_ocr() -> None:
                        if "分支判据" in l or "killed" in l or "SURVIVED" in l]
             record("ocr.gate_io", "PASS" if rc_io == 0 else "FAIL",
                    f"exit={rc_io} «{' | '.join(keep_io)[:200]}»")
+
+        # ── PR 范围模式入口：--from/--to（2026-12-26 新增，层 3 CI 用）──────
+        # GitHub Actions 的 PR 检查审的是「分支范围 diff」，不是 staged 文件。
+        # 若 --from/--to 没真的透传给 ocr，ocr 在 CI 的干净 checkout 上会看到
+        # 零改动 → 永远通过（又一盏绿灯）。判据只看探针退出码（不解析文案）。
+        range_probe = ROOT / "tmp" / "probe_gate_ocr_range.py"
+        if not range_probe.is_file():
+            record("ocr.review_range", "FAIL", f"缺探针 {range_probe}")
+        else:
+            rc_rr, out_rr = run([PY, str(range_probe)], cwd=ROOT, timeout=120)
+            keep_rr = [l.strip() for l in out_rr.splitlines()
+                       if "分支判据" in l or "killed" in l or "SURVIVED" in l]
+            record("ocr.review_range", "PASS" if rc_rr == 0 else "FAIL",
+                   f"exit={rc_rr} «{' | '.join(keep_rr)[:200]}»")
     finally:
         _stop_bridge(bridge_proc)
         shutil.rmtree(tmp, ignore_errors=True)
