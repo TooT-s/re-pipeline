@@ -72,6 +72,11 @@ jobs:
           OCR_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
           OCR_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
           OCR_LLM_PROTOCOL: openai
+          # base 的 gate_ocr.py 早于「stdout 强制 UTF-8」那一条修复（6ff376b）：
+          # windows runner 的 python 默认 cp1252，打印「拦截（exit 1）」的全角括号
+          # 直接 UnicodeEncodeError（run 52129738034，gate_ocr_trusted.py:414）。
+          # 本步骤自己设 PYTHONUTF8=1 把 base 判决者的 stdout 也变 UTF-8。
+          PYTHONUTF8: "1"
           # ocr 自带后台自升级器（bin/ocr.js：OCR_NO_UPDATE 未设且距上次检查超过
           # OCR_UPDATE_INTERVAL 分钟 → spawn `npm i -g @latest`）。2026-12-27 实测
           # 它把本机全局安装改到一半卡住，留下 `.ocr-<rand>` 改名件、正牌
