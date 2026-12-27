@@ -1,0 +1,173 @@
+# 层 3 · 行为轴 + Spec 轴（Secret 隔离版，与 pipeline-standards.yml 同一套理由）
+#
+# 为什么在这里而不在 pipeline-ci.yml：这两个轴都要用模型端点（`OCR_LLM_TOKEN`），
+# 而 `pull_request` 触发时执行的是 **PR 头里**的 workflow 文件，同仓分支的 PR 能读
+# repo secrets —— 能推分支的人改一行 YAML 就能带走 token。`workflow_run` 的
+# workflow 文件与检出的树都取自**默认分支**，PR 的提交只作为 git 对象被
+# `--from/--to` 当数据审。这条理由与 pipeline-standards.yml 的头注释同源。
+#
+# 两条轴分成**两个 job**，不是一个 job 的两个 step：
+#   AGENTS.md §6.5「三轴审查不合并裁决 —— 任何一轴失败即失败，禁止用通过的轴
+#   掩盖失败的轴」。同一个 job 里前一个 step 失败会让后一个 step 被跳过，那就是
+#   掩盖。两个 job 各自产出 check，各自回贴 commit status，互不影响。
+#
+# 已知能力边界（如实记录）：
+#   * 行为轴的**本地**实现是 100x judge；它 `review.command` 为 null、通过桌面
+#     agent app 的 subagent 运行，且 `100x review-run` 自述只支持 macOS/Linux/WSL
+#     —— GitHub 的 windows-latest 没有 WSL，所以 100x judge **无法**在此运行。
+#     这里跑的是 `scripts/gate_judge.py`：同一轴、同一判据的 CI 可执行版。
+#   * 行为轴在 CI 里**不读测试日志**。pipeline-ci 已经用构建 + pytest 把「测试
+#     过没过」钉住了；把 PR 树产出的日志再喂给模型只会扩大提示注入面（日志内容
+#     完全由 PR 作者控制）。判官只读 diff —— 那也是 PR 控制的，但 diff 本身就是
+#     要审的对象，无法回避；兜底是「任何 blocker/major 必须人工 triage」。
+name: pipeline-judgement
+
+on:
+  workflow_run:
+    workflows: ["pipeline-ci"]
+    types: [completed]
+
+permissions:
+  contents: read
+  statuses: write      # 判决贴回 PR 头的 commit status
+  pull-requests: read  # Spec 轴要取 PR 的标题/正文当需求
+
+jobs:
+  behaviour:
+    name: 层3 · 行为轴（gate_judge 判决）
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.pull_requests[0] != null
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出默认分支（受信任树：不含 PR 改动）
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 取 PR 的 base/head 提交（只取 git 对象，不执行 PR 代码）
+        env:
+          BASE_SHA: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+      - name: 层3 · 行为轴（gate_judge 判 base..head）
+        id: gate
+        env:
+          PIPELINE_LLM_URL: ${{ secrets.OCR_LLM_URL }}
+          PIPELINE_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
+          PIPELINE_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
+          PYTHONUTF8: "1"
+          BASE_SHA: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/gate_judge.py --from "$BASE_SHA" --to "$HEAD_SHA"
+      - name: 把行为轴判决贴成 PR 头的提交状态
+        if: always()
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO_FULL: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GATE_OUTCOME" = "success" ]; then STATE=success; else STATE=failure; fi
+          gh api -X POST "repos/${REPO_FULL}/statuses/${HEAD_SHA}" \
+            -f state="$STATE" \
+            -f context="层3 · 行为轴（gate_judge 判决）" \
+            -f target_url="$RUN_URL" \
+            > /dev/null
+          echo "posted status STATE=${STATE} to ${HEAD_SHA}"
+
+  spec:
+    name: 层3 · Spec 轴（gate_spec 判决）
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.pull_requests[0] != null
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出默认分支（受信任树：不含 PR 改动）
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 取 PR 的 base/head 提交（只取 git 对象，不执行 PR 代码）
+        env:
+          BASE_SHA: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_SHA" "$HEAD_SHA"
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
+      - name: 取 PR 需求文本（正文优先；正文空则退到标题）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 只读元数据，不执行 PR 里的任何东西。正文是「需求」的首选来源；
+          # 正文为空时退到标题 —— 否则每个 patch 级 PR 都会被 Spec 轴判 exit 2，
+          # 而「没有需求可核对」与「需求没满足」是两件事，不该同一个红灯。
+          # 用了哪种来源会打进日志（spec_source=…），审计时看得到。
+          gh api "repos/${REPO_FULL}/pulls/${PR_NUMBER}" --jq '.body // ""'  > spec_body.md
+          gh api "repos/${REPO_FULL}/pulls/${PR_NUMBER}" --jq '.title // ""' > spec_title.md
+          if [ -n "$(tr -d '[:space:]' < spec_body.md)" ]; then
+            cp spec_body.md spec.md
+            echo "spec_source=body chars=$(wc -c < spec.md)"
+          else
+            cp spec_title.md spec.md
+            echo "spec_source=title chars=$(wc -c < spec.md)"
+          fi
+      - name: 层3 · Spec 轴（gate_spec 判需求覆盖矩阵）
+        id: gate
+        env:
+          PIPELINE_LLM_URL: ${{ secrets.OCR_LLM_URL }}
+          PIPELINE_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
+          PIPELINE_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
+          PYTHONUTF8: "1"
+          BASE_SHA: ${{ github.event.workflow_run.pull_requests[0].base.sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/gate_spec.py --from "$BASE_SHA" --to "$HEAD_SHA" --spec-file spec.md
+      - name: 把 Spec 轴判决贴成 PR 头的提交状态
+        if: always()
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO_FULL: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GATE_OUTCOME" = "success" ]; then STATE=success; else STATE=failure; fi
+          gh api -X POST "repos/${REPO_FULL}/statuses/${HEAD_SHA}" \
+            -f state="$STATE" \
+            -f context="层3 · Spec 轴（gate_spec 判决）" \
+            -f target_url="$RUN_URL" \
+            > /dev/null
+          echo "posted status STATE=${STATE} to ${HEAD_SHA}"
