@@ -16,6 +16,9 @@
   5. severity 缺失                  → 按 critical → 1（保守）
   6. severity 未知值                → 按 critical → 1（保守）
   7. terminal_state != complete     → 1（fail-closed）
+  7b. terminal_state=skipped + manifest.coverage 证明「没有可审对象」→ 0
+  7c–7g. skipped 但 coverage 不能证明（selected 非空 / excluded 空 / 未知
+     exclude_reason / 缺 coverage）→ 1（仍 fail-closed）
   8. 缺 manifest                    → 2 无法判定
   9. 未知 schema_version            → 2 无法判定
  10. comments 不是数组              → 2 无法判定
@@ -60,6 +63,21 @@ def scan_obj(status: str = "success") -> dict:
     return {"status": status, "session_id": "x", "comments": []}
 
 
+def skipped_obj(cov: dict | None) -> dict:
+    """2026-12-28 实测（只改文档的 PR）：terminal_state=skipped + coverage。"""
+    m: dict = {"schema_version": "ocr.run-manifest/v1", "terminal_state": "skipped"}
+    if cov is not None:
+        m["coverage"] = cov
+    return {"manifest": m, "comments": []}
+
+
+def unsupported_cov(n: int = 3) -> dict:
+    """coverage 实测形态：selected=[]，excluded 逐条 unsupported_ext。"""
+    return {"selected": [],
+            "excluded": [{"path": f"doc{i}.md", "exclude_reason": "unsupported_ext"}
+                         for i in range(n)]}
+
+
 CASES: list[tuple[str, dict, str, int]] = [
     # ── review 形状（有 manifest）────────────────────────────────
     ("1 无发现", {**manifest(), "comments": []}, "medium", 0),
@@ -71,6 +89,16 @@ CASES: list[tuple[str, dict, str, int]] = [
     ("6 severity 未知", {**manifest(), "comments": [comment("catastrophic")]}, "medium", 1),
     ("7 terminal_state=partial", {**manifest("partial"), "comments": []}, "medium", 1),
     ("7b terminal_state=failed", {**manifest("failed"), "comments": []}, "medium", 1),
+    ("7c terminal_state=skipped + coverage 全 unsupported_ext（只改文档）",
+     skipped_obj(unsupported_cov()), "medium", 0),
+    ("7d terminal_state=skipped 但 selected 非空",
+     skipped_obj({**unsupported_cov(), "selected": ["a.py"]}), "medium", 1),
+    ("7e terminal_state=skipped 但 exclude_reason 未知",
+     skipped_obj({"selected": [], "excluded": [{"path": "a.py",
+                                                "exclude_reason": "policy"}]}), "medium", 1),
+    ("7f terminal_state=skipped 但无 coverage", skipped_obj(None), "medium", 1),
+    ("7g terminal_state=skipped 但 excluded 为空",
+     skipped_obj({"selected": [], "excluded": []}), "medium", 1),
     ("9 未知 schema", {**manifest(schema="ocr.run-manifest/v9"), "comments": []}, "medium", 2),
     ("10 comments 非数组", {**manifest(), "comments": {"n": 1}}, "medium", 2),
     ("11 max-allowed=high 时 high 放行", {**manifest(), "comments": [comment("high")]}, "high", 0),
@@ -144,6 +172,12 @@ def mutation_selfcheck() -> int:
         ("M5 scan 不检查 status（跑挂了也放行）",
          lambda obj, m: ((gate_ocr.EXIT_OK, ["mutant: 忽略 scan status"])
                          if ("status" in obj and "manifest" not in obj)
+                         else original(obj, m))),
+        # M6：skipped 一律放行（不看 coverage）—— 把「没东西可审」放宽成
+        # 「跳过即通过」，会把因别的策略被跳过的也放行。
+        ("M6 skipped 一律放行（不核对 coverage）",
+         lambda obj, m: ((gate_ocr.EXIT_OK, ["mutant: skipped 即通过"])
+                         if (obj.get("manifest") or {}).get("terminal_state") == "skipped"
                          else original(obj, m))),
     ]
     survivors = []
