@@ -259,6 +259,11 @@ corpus/**/*.part
 !/scripts/*.sh
 !/scripts/*.ps1
 !/scripts/*.md
+# OCR 桥本体：ocr.bridge_portable / ocr.bridge_alive 两个判据的被测对象，
+# 且 tmp/probe_bridge_lib.mjs 第 4 条静态扫描直接读它。它是 .mjs，原规则只放行
+# .py/.sh/.ps1/.md → 干净 clone 上该文件不存在 → bridge_portable FAIL、
+# 探针 readFileSync 抛 ENOENT。2026-12-26 CI standards 轴抓到（high）。
+!/scripts/marvis-openai-bridge.mjs
 
 # Bend 冒烟样本：tests/test_pipeline.py::TestUnverifiedTable::test_bend_smoke_samples_exist
 # 与契约测试 bend.verdict 要用的 3 个 .bend 文件。`/scripts/*` 原来只放行
