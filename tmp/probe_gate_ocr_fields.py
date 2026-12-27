@@ -53,6 +53,7 @@ DECLARATIVE = {
     "manifest", "schema_version", "terminal_state",
     "comments", "severity", "path", "start_line", "end_line", "category",
     "coverage", "selected", "completed", "failed", "waived", "excluded",
+    "exclude_reason",
     "elapsed_ms", "ocr_version", "model", "status",
 }
 

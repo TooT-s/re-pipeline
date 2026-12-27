@@ -27,7 +27,9 @@ Review exit status"。也就是说退出码表达的是**这次审查跑完了�
   1. `manifest.schema_version`   —— 不认识的 schema 直接 fail-closed（exit 2），
      绝不「读不懂就当通过」。
   2. `manifest.terminal_state`   —— 只认 `"complete"`；其它（failed/partial/…）
-     一律 exit 1。
+     一律 exit 1。唯一例外是 `"skipped"` **且** `manifest.coverage` 声明
+     `selected == []`、`excluded` 非空且逐条 `exclude_reason == "unsupported_ext"`
+     （= 范围内没有可审对象，2026-12-28 实测）。其余 skipped 一律 exit 1。
   3. `comments[].severity`       —— 分级计数，按阈值判定。
 
 **不读** `comments[].content`（自然语言）、不读 `message`（文案）、不读
@@ -57,8 +59,9 @@ medium / low / none：
 
 ═══ 退出码 ═══
 
-  0 = 通过（无超过阈值的发现；或本次改动没有可审文件）
-  1 = 拦截（有超过阈值的发现 / terminal_state 不是 complete / ocr 操作失败）
+  0 = 通过（无超过阈值的发现；或本次改动没有可审文件 / coverage 证明
+      terminal_state=skipped 是因为「没有可审对象」）
+  1 = 拦截（有超过阈值的发现 / terminal_state 不是 complete（除上条）/ ocr 操作失败）
   2 = 无法判定（ocr 缺失、schema 不认识、JSON 解析失败、参数错）
 
 **2 必须与 1 区分**：1 表示「代码有问题」，2 表示「闸门自己没法判断」。
@@ -219,6 +222,29 @@ def parse_manifest(payload: str) -> tuple[str | None, dict | None, str]:
     return "stdout 里找不到可解析的 JSON 对象", None, text[:400]
 
 
+def _skipped_is_empty_scope(coverage: object) -> bool:
+    """terminal_state='skipped' 可放行 iff coverage 声明「没有任何可审对象」。
+
+    2026-12-28 实测（PR #2，diff 只有 AGENTS.md / .tsv / changelog.md）：
+      manifest.terminal_state == "skipped"
+      manifest.coverage.selected == []
+      manifest.coverage.excluded == [{"path": ..., "exclude_reason": "unsupported_ext"}, ...]
+    放行依据是它**声明的 coverage**，不是 message 文案（"Review skipped: no
+    items were selected." 属自然语言，本闸门不读）。任何一条不满足（selected
+    非空 / excluded 空 / exclude_reason 未知或缺失）都 fail-closed —— 那意味着
+    「它说没东西可审，但声明里还有别的状态」。
+    """
+    if not isinstance(coverage, dict):
+        return False
+    if coverage.get("selected") != []:
+        return False
+    excluded = coverage.get("excluded")
+    if not isinstance(excluded, list) or not excluded:
+        return False
+    return all(isinstance(e, dict) and e.get("exclude_reason") == "unsupported_ext"
+               for e in excluded)
+
+
 def decide(obj: dict, max_allowed: str) -> tuple[int, list[str]]:
     """按输出的**声明字段** + severity 判定。返回 (退出码, 证据行)。
 
@@ -253,7 +279,21 @@ def decide(obj: dict, max_allowed: str) -> tuple[int, list[str]]:
             ]
         state = manifest.get("terminal_state")
         lines.append(f"形状=review schema={schema} terminal_state={state}")
-        if state != "complete":
+        if state == "skipped" and _skipped_is_empty_scope(manifest.get("coverage")):
+            # 2026-12-28 实测（PR #2，diff 里只有 .md/.tsv）：ocr review 返回
+            # terminal_state="skipped"、message "Review skipped: no items were
+            # selected."，manifest.coverage.selected == []，excluded 逐条
+            # exclude_reason="unsupported_ext"。范围内没有可审对象不是失败；
+            # 但放行必须由它**声明的 coverage** 证明，而不是凭 message 文案。
+            exc = manifest["coverage"].get("excluded") or []
+            lines.append(f"  无可审对象：coverage.selected=[]，{len(exc)} 个变更"
+                         f"全被标 unsupported_ext —— terminal_state='skipped' 视为通过")
+        elif state == "skipped":
+            lines.append("terminal_state='skipped'，但 manifest.coverage 不能证明"
+                         "「没有可审对象」（缺 coverage / selected 非空 / excluded 空 /"
+                         " 未知 exclude_reason）—— fail-closed")
+            return EXIT_BLOCK, lines
+        elif state != "complete":
             lines.append(f"审查未完成（terminal_state={state!r}）—— fail-closed")
             return EXIT_BLOCK, lines
     elif "status" in obj:
