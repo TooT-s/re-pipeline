@@ -3323,6 +3323,97 @@ def _parse_frontmatter(path: Path) -> dict[str, str] | None:
     return fm
 
 
+def check_llm_gates() -> None:
+    """层 3 行为轴 / Spec 轴的闸门（`scripts/gate_judge.py` / `scripts/gate_spec.py`）。
+
+    为什么不真跑一次模型：真跑既慢（数十秒到数分钟）又有方差，而且**真跑绿**
+    不等于判决逻辑对 —— 一个阈值写反的闸门照样能绿着放行（本仓库 2026-12-28
+    就实测过 `>=` 写错、默认阈值把自己该放行的也拦掉）。所以这里只做两件事：
+
+      1. 跑 `tmp/probe_llm_gates.py`：25 条判决分支 + 4 个变异体，**无网络**；
+      2. 钉 CLI 的 fail-closed 出口与 workflow 的声明（下面几条）。
+
+    真跑的连通性由 `scripts/gate_judge.py --dry-run` + CI 的 workflow 负责，
+    边界写在 AGENTS.md §6.2.1 的「3 本地（三轴）」行里。
+    """
+    probe = ROOT / "tmp" / "probe_llm_gates.py"
+    if not probe.is_file():
+        record("llm_gates.probe_present", "FAIL", f"缺 {probe}")
+        return
+
+    rc, out = run([PY, str(probe)], cwd=ROOT, timeout=180)
+    keep = [l.strip() for l in out.splitlines()
+            if "[PASS]" in l or "[FAIL]" in l or "SURVIVED" in l or "killed" in l]
+    record("llm_gates.decide_branches", "PASS" if rc == 0 else "FAIL",
+           f"exit={rc} «{' | '.join(keep)[:240]}»")
+
+    # CLI 的 fail-closed 出口：没有需求输入必须 exit 2（不是 0，也不是 1）
+    rc2, out2 = run([PY, str(ROOT / "scripts" / "gate_spec.py"),
+                     "--from", "HEAD~1", "--to", "HEAD"], cwd=ROOT, timeout=180)
+    record("llm_gates.spec_no_input_is_undecidable", "PASS" if rc2 == 2 else "FAIL",
+           f"无 --spec-file/--spec-text 时 exit={rc2}（必须 2：真空绿=无法判定）")
+
+    # 不存在的 ref 必须 exit 2（把「参数错」与「没改动」分开）
+    rc3, _ = run([PY, str(ROOT / "scripts" / "gate_judge.py"),
+                  "--from", "0000000000000000000000000000000000000000", "--to", "HEAD"],
+                 cwd=ROOT, timeout=180)
+    record("llm_gates.bad_ref_is_undecidable", "PASS" if rc3 == 2 else "FAIL",
+           f"不存在的 ref 时 exit={rc3}（必须 2）")
+
+    # --dry-run 必须不发请求也能跑（CLI 接线自证；范围取 HEAD~1..HEAD）
+    rc4, out4 = run([PY, str(ROOT / "scripts" / "gate_judge.py"), "--from", "HEAD~1",
+                     "--to", "HEAD", "--dry-run"], cwd=ROOT, timeout=180)
+    record("llm_gates.dry_run_offline", "PASS" if rc4 == 0 else "FAIL",
+           f"exit={rc4} «{out4.strip().splitlines()[-1][:120] if out4.strip() else ''}»")
+
+    wf = ROOT / ".github" / "workflows" / "pipeline-judgement.yml"
+    if not wf.is_file():
+        record("llm_gates.workflow_declared", "FAIL", f"缺 {wf.name}")
+        return
+    text = wf.read_text(encoding="utf-8", errors="replace")
+    # 断言的是**回贴 status 的完整形态**，不是「文件里出现过这个字符串」。
+    # 实测教训（2026-12-28）：首版只查 `层3 · Spec 轴（gate_spec 判决）` 是不是
+    # 文件子串，而 job 的 `name:` 正好是同一个字符串 —— 把 `-f context=` 那一行
+    # 改坏后判据仍然 PASS。这就是案例法第 2 条「判据的「被抓」条件必须是完整
+    # 契约，不是单一属性」的同一形态。
+    need = ["workflow_run", "pull_request", "gate_judge.py", "gate_spec.py",
+            '-f context="层3 · 行为轴（gate_judge 判决）"',
+            '-f context="层3 · Spec 轴（gate_spec 判决）"',
+            "statuses/${HEAD_SHA}"]
+    miss = [n for n in need if n not in text]
+    # 条件断言：本 workflow 现在**不跑 ocr**（判官只用 python + 模型端点），
+    # 所以不该要求 `OCR_NO_UPDATE`；但一旦有人往这里加 ocr 步骤，
+    # 自升级防护就必须跟着进来 —— 否则「闸门边跑边换自己」会从另一个口子回来。
+    #
+    # 判「真在跑 ocr」的口径必须是**执行标记**，不能是子串 "ocr"：
+    # 本文件里的 secrets 名是 `OCR_LLM_URL/TOKEN/MODEL`，小写化后含 "ocr"，
+    # 用它当条件会让这条判据对正确的 workflow 也报红（首版就是这么误报的）。
+    ocr_runs = ["open-code-review", "gate_ocr.py", "ocr review", "ocr scan"]
+    if any(k in text for k in ocr_runs) and "OCR_NO_UPDATE" not in text:
+        miss.append("OCR_NO_UPDATE（本 workflow 里有 ocr 执行步骤却未关自升级）")
+    record("llm_gates.workflow_declared", "PASS" if not miss else "FAIL",
+           "两条轴各自回贴 status、都用 workflow_run 隔离 secret"
+           if not miss else f"缺声明 {miss}")
+
+
+def check_ocr_no_update() -> None:
+    """ocr 自升级防护（四路证据，见 `tmp/probe_ocr_no_update.py`）。
+
+    这一组存在的原因：2026-12-27 实测 `ocr` 的自升级器把本机全局安装改到一半
+    卡住、正牌 `ocr.cmd` 消失 → 层 3 Standards 轴整条消失，而**没有任何闸门报红**
+    （下一位调用者只看到「找不到 ocr 命令」）。「闸门边跑边换自己」不是功能缺陷，
+    是**审计可信度**缺陷，因此单独立组。
+    """
+    probe = ROOT / "tmp" / "probe_ocr_no_update.py"
+    if not probe.is_file():
+        record("ocr_no_update.probe_present", "FAIL", f"缺 {probe}")
+        return
+    rc, out = run([PY, str(probe)], cwd=ROOT, timeout=300)
+    keep = [l.strip() for l in out.splitlines() if "[PASS]" in l or "[FAIL]" in l]
+    record("ocr_no_update.arms", "PASS" if rc == 0 else "FAIL",
+           f"exit={rc} «{' | '.join(keep)[:300]}»")
+
+
 def check_skills() -> None:
     skills_dir = ROOT / ".dsh" / "skills"
     if not skills_dir.is_dir():
@@ -3853,6 +3944,25 @@ def check_rule_discipline() -> None:
                "PASS" if rc_f == 0 else "FAIL",
                f"exit={rc_f} «{' | '.join(keep)[:220]}»")
 
+    # ── 2026-12-28：新判决层（行为轴 / Spec 轴）的同类探针 ────────────────
+    # 例外条款第 4 条：「新增一个外部判决层就要新增一个同类探针」。
+    # `gate_judge.py` 与 `gate_spec.py` 的判官是模型，输出是文本 → 必须解析成
+    # JSON 才能判定，这正好是例外覆盖的形态。`tmp/probe_llm_gate_fields.py`
+    # 用 AST 断言：除 docstring 外不得出现自然语言字段字面量、传输槽
+    # （choices/message/content）只许在 `llm_gate.chat_json()` 里读、各闸门
+    # 必须真读自己的契约键并真调用 require_schema/require_verdict，
+    # 另配 4 个变异体（读 notes / 读 reason / 不读 schema / 传输键越界）。
+    llm_probe = ROOT / "tmp" / "probe_llm_gate_fields.py"
+    if not llm_probe.is_file():
+        record("rule_discipline.llm_gate_field_scope", "FAIL", f"缺 {llm_probe}")
+    else:
+        rc_l, out_l = run([PY, str(llm_probe)], cwd=ROOT, timeout=120)
+        keep_l = [l.strip() for l in out_l.splitlines()
+                  if "[PASS]" in l or "[FAIL]" in l or "killed" in l or "SURVIVED" in l]
+        record("rule_discipline.llm_gate_field_scope",
+               "PASS" if rc_l == 0 else "FAIL",
+               f"exit={rc_l} «{' | '.join(keep_l)[:220]}»")
+
 
 
 # 文档里写着「判据 hooks.* 12/12」这种数。它是**手抄的副本**，与 gate 数量声明同一类：
@@ -4116,6 +4226,8 @@ CHECKS = {
     "faildump": check_fail_dump,
     "semgrep": check_semgrep,
     "100x": check_100x,
+    "llm_gates": check_llm_gates,
+    "ocr_no_update": check_ocr_no_update,
     "rule_discipline": check_rule_discipline,
     # doc_counts 需要「本次运行」的判定结果与「是否全量」，故不放进这个
     # 无参表；它在 main() 里被单独、最后调用（Standards 轴审查判断项 8）。
