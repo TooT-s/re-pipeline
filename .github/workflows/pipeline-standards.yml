@@ -17,6 +17,9 @@ on:
 
 permissions:
   contents: read
+  # 判决要通过 commit status 贴回 PR 头（workflow_run 的 run 挂在默认分支的 sha 上，
+  # 不贴 status 的话 PR 的 Checks 列表里只有 pipeline-ci 的 build+pytest 绿勾）。
+  statuses: write
 
 jobs:
   standards-ocr:
@@ -55,6 +58,7 @@ jobs:
           git cat-file -e "${BASE_SHA}^{commit}"
           git cat-file -e "${HEAD_SHA}^{commit}"
       - name: 层3 · Standards 轴（默认分支的 gate_ocr 判决 PR 范围）
+        id: gate
         env:
           # 三个 secret 由 repo secrets 提供（OCR_LLM_TOKEN = DeepSeek key）。
           # 走「环境变量」这条入口：本地 ~/.opencodereview/config.json 不存在时
@@ -78,3 +82,24 @@ jobs:
           # range 模式：只审 base..head 的改动（merge-base 由 ocr 自己算）。
           # 判决仍是 gate 的 0/1/2 三态（1=拦截，2=无法判定，不合并）。
           python scripts/gate_ocr.py --from "$BASE_SHA" --to "$HEAD_SHA"
+      - name: 把 Standards 轴判决贴成 PR 头的提交状态
+        # gate 失败也要贴（否则 PR 上只看到 build 成功、Standards 轴悄悄红）。
+        # 状态只能来自本 workflow_run 的 GITHUB_TOKEN（无 PR 树执行），
+        # token 权限由上面的 permissions 块限定。
+        if: always()
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO_FULL: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$GATE_OUTCOME" = "success" ]; then STATE=success; else STATE=failure; fi
+          gh api -X POST "repos/${REPO_FULL}/statuses/${HEAD_SHA}" \
+            -f state="$STATE" \
+            -f context="层3 · Standards 轴（gate_ocr 判决）" \
+            -f target_url="$RUN_URL" \
+            > /dev/null
+          echo "posted status STATE=${STATE} to ${HEAD_SHA}"
