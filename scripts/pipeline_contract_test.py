@@ -1688,7 +1688,12 @@ def _start_bridge_if_needed(endpoint: str | None) -> tuple["subprocess.Popen | N
 
 def check_ocr() -> None:
     exe = which("ocr") or "ocr"          # 先试 which，拿不到就直接调（PATHEXT 可能生效）
-    rc, out = run([exe, "--version"], timeout=60)
+    # OCR_NO_UPDATE=1：ocr 自带后台自升级（见 gate_ocr.py 同一处的注释）。若不关，
+    # 契约测试自己跑 `ocr --version` 就会在后台触发 `npm i -g ...@latest`，把
+    # 本机安装改到一半卡住（`.ocr-<rand>` 残留、`ocr.cmd` 消失）→ 闸门测试把
+    # 被测工具弄坏。这里传 env_extra 只影响 ocr 这一个子进程。
+    _ocr_env = {"OCR_NO_UPDATE": "1"}
+    rc, out = run([exe, "--version"], timeout=60, env_extra=_ocr_env)
     if rc == 127:
         record("ocr.cli", "FAIL", "ocr 命令不存在")
         return
@@ -1721,7 +1726,7 @@ def check_ocr() -> None:
         # 或因为没起就降级成 SKIP（§6.2.1.3）。
         bridge_proc, bridge_note = _start_bridge_if_needed(endpoint)
         rc, out = run([exe, "review", "--background", "契约测试：验证 CLI 可用"],
-                      cwd=repo, timeout=240)
+                      cwd=repo, timeout=240, env_extra=_ocr_env)
         if rc == 0 and out.strip():
             record("ocr.review_runs", "PASS",
                    f"exit=0，输出 {len(out)} 字符；{bridge_note}")
@@ -1742,7 +1747,7 @@ def check_ocr() -> None:
         # （`Preview: 8 file(s) changed | +1608 -0` + 逐文件清单），正好补上这一段。
         # 判定仍只读退出码（§6.7-6），证据里只取首行做人类可读摘要，不做匹配。
         rc_p, out_p = run([exe, "scan", "--preview", "--path", "a.py"],
-                          cwd=repo, timeout=180)
+                          cwd=repo, timeout=180, env_extra=_ocr_env)
         first_p = out_p.strip().splitlines()[0][:100] if out_p.strip() else ""
         record("ocr.scan_preview", "PASS" if rc_p == 0 else "FAIL",
                f"exit={rc_p}" + (f" «{first_p}»" if first_p else "（无输出）"))
@@ -1874,6 +1879,20 @@ def check_ocr() -> None:
                        if "分支判据" in l or "killed" in l or "SURVIVED" in l]
             record("ocr.gate_io", "PASS" if rc_io == 0 else "FAIL",
                    f"exit={rc_io} «{' | '.join(keep_io)[:200]}»")
+
+        # ── PR 范围模式入口：--from/--to（2026-12-26 新增，层 3 CI 用）──────
+        # GitHub Actions 的 PR 检查审的是「分支范围 diff」，不是 staged 文件。
+        # 若 --from/--to 没真的透传给 ocr，ocr 在 CI 的干净 checkout 上会看到
+        # 零改动 → 永远通过（又一盏绿灯）。判据只看探针退出码（不解析文案）。
+        range_probe = ROOT / "tmp" / "probe_gate_ocr_range.py"
+        if not range_probe.is_file():
+            record("ocr.review_range", "FAIL", f"缺探针 {range_probe}")
+        else:
+            rc_rr, out_rr = run([PY, str(range_probe)], cwd=ROOT, timeout=120)
+            keep_rr = [l.strip() for l in out_rr.splitlines()
+                       if "分支判据" in l or "killed" in l or "SURVIVED" in l]
+            record("ocr.review_range", "PASS" if rc_rr == 0 else "FAIL",
+                   f"exit={rc_rr} «{' | '.join(keep_rr)[:200]}»")
     finally:
         _stop_bridge(bridge_proc)
         shutil.rmtree(tmp, ignore_errors=True)

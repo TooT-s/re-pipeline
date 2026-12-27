@@ -66,6 +66,18 @@
 !/tmp/gates.json
 !/tmp/_all_gates_run*.log
 
+# 契约测试的探针：它们是判据的驱动件（阳性/阴性都靠它们把判据真的跑起来）。
+# 长期被 `/tmp/*` 忽略 → 干净 clone 上没有 → ocr.gate_decide / ocr.gate_io /
+# ocr.review_range / ocr.bridge_portable / bend.verdict /
+# rule_discipline.exception_field_scope 全部「缺探针 → FAIL」。
+# 2026-12-26 发现并补放行：显式列名，不放行 tmp/ 下其余几百个一次性探针。
+!/tmp/probe_gate_ocr.py
+!/tmp/probe_gate_ocr_io.py
+!/tmp/probe_gate_ocr_range.py
+!/tmp/probe_gate_ocr_fields.py
+!/tmp/probe_bridge_lib.mjs
+!/tmp/probe_bend_verdict.py
+
 # `tmp/mut/` 是判据的变异测试套件：AGENTS.md §1A.2 让人跑
 # `python tmp/mut/run_mutants2.py`，而 `/tmp/*` 不进入子目录，
 # 于是那个入口在干净克隆里不存在 —— 文档指着一个被忽略的路径。
@@ -247,6 +259,18 @@ corpus/**/*.part
 !/scripts/*.sh
 !/scripts/*.ps1
 !/scripts/*.md
+# OCR 桥本体：ocr.bridge_portable / ocr.bridge_alive 两个判据的被测对象，
+# 且 tmp/probe_bridge_lib.mjs 第 4 条静态扫描直接读它。它是 .mjs，原规则只放行
+# .py/.sh/.ps1/.md → 干净 clone 上该文件不存在 → bridge_portable FAIL、
+# 探针 readFileSync 抛 ENOENT。2026-12-26 CI standards 轴抓到（high）。
+!/scripts/marvis-openai-bridge.mjs
+
+# Bend 冒烟样本：tests/test_pipeline.py::TestUnverifiedTable::test_bend_smoke_samples_exist
+# 与契约测试 bend.verdict 要用的 3 个 .bend 文件。`/scripts/*` 原来只放行
+# *.py / *.sh / *.ps1 / *.md → 干净 clone 上这 3 个文件缺失 → 判据 FAIL。
+# 2026-12-26 CI 首跑抓到（6 failed 里的 test_bend_smoke_samples_exist）。
+!/scripts/bend-smoke/
+!/scripts/bend-smoke/*.bend
 
 # 规则台账：tsv 是数据，md 是给人看的说明。
 !/verify/
@@ -265,3 +289,11 @@ corpus/**/*.part
 /tests/*
 !/tests/*.py
 !/tests/README.md
+
+# GitHub Actions：层 3 PR 闸门的 workflow（2026-12-26 接入 CI）。
+# 顶层 `*` 会把 .github 整目录排除，必须逐层放行目录再放行文件。
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/*.yml

@@ -75,6 +75,16 @@ medium / low / none：
      exit 1。同样无法与「真有问题」区分 —— 见上面第 1 条。
   3. 只审**staged** 文件（与 pre-commit / gate_semgrep.py 一致）。全仓存量审查
      走 /audit。
+
+═══ 范围模式（层 3 CI 用，2026-12-26 加）═══
+
+GitHub Actions 的 PR 检查要审「PR 的分支范围」，不是 staged 文件，所以多了
+`--from <base-ref> [--to <head-ref>]`：这两个 flag 原样交给 `ocr review --from/--to`
+（merge-base 模式，见 `ocr review --help`）。范围模式下：
+  - 位置文件参数不再有意义 → 给了就 exit 2（不猜，不静默忽略）；
+  - `--scan` 与范围模式互斥（层 3 vs 层 5）→ exit 2；
+  - **不**走 `filter_reviewable`（哪些文件进了 diff 由 ocr 的 git 逻辑决定）。
+退出码语义与文件模式完全一致（0/1/2）。
 """
 
 from __future__ import annotations
@@ -86,6 +96,24 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+
+def _configure_stdio() -> None:
+    """stdout/stderr 一律 UTF-8。
+
+    2026-12-26 CI 第二次跑（windows-latest）抓到：ocr review 跑了 11 分 48 秒
+    之后的判决打印 `print(f"gate_ocr: {head}（exit {rc}）")` 在 cp1252 stdout 上
+    抛 `UnicodeEncodeError: 'charmap' codec can't encode characters ...` ——
+    判决还没打出来就 exit 1。本机 stdout 是 GBK 能编中文所以本地没暴露。
+
+    输出流编码问题永远不能变成「闸门崩了」冒充「闸门拦了」。
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
 
 # 严重级别的序。数字越大越严重；`none` 是「什么都不拦」的显式出口。
 SEVERITY_RANK = {"none": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -302,6 +330,7 @@ def decide(obj: dict, max_allowed: str) -> tuple[int, list[str]]:
 
 
 def main(argv: list[str]) -> int:
+    _configure_stdio()
     ap = argparse.ArgumentParser(
         description="层 3 Standards 轴闸门（按 severity 判定，不靠 ocr 的退出码）")
     ap.add_argument("files", nargs="*", help="要审的文件（通常是 pre-commit 传的 staged 文件）")
@@ -310,6 +339,11 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--scan", action="store_true",
                     help="用 `ocr scan`（存量全文件扫描，层 5 周期审计）而不是 `ocr review`"
                          "（diff 审查，层 3 PR 级）。两者 JSON 形状不同，decide() 按声明字段区分")
+    ap.add_argument("--from", dest="from_ref", default="", metavar="REF",
+                    help="配 review 用：起点 ref（PR 的 base 分支），透传给 `ocr review --from`"
+                         "（merge-base 范围审查，层 3 CI 用）")
+    ap.add_argument("--to", dest="to_ref", default="", metavar="REF",
+                    help="配 review 用：终点 ref（PR 的 head）；省略时 ocr 默认 HEAD")
     ap.add_argument("--path", action="append", default=[], metavar="PATH",
                     help="配 --scan 用：要扫的 repo-relative 路径（可重复，也可用位置参数）；"
                          "不给就扫全仓。目录可以，不做后缀过滤")
@@ -319,6 +353,16 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="只打印将要执行的命令与过滤结果，不真跑 ocr")
     args = ap.parse_args(argv)
+
+    range_mode = bool(args.from_ref or args.to_ref)
+    if range_mode and args.scan:
+        print("gate_ocr: --from/--to 只用于 review（层 3）；与 --scan（层 5）同用无法判定",
+              file=sys.stderr)
+        return EXIT_UNDECIDABLE
+    if range_mode and args.files:
+        print("gate_ocr: 范围模式（--from/--to）不接受位置文件参数 —— "
+              "审哪些文件由 ocr 按 git diff 决定", file=sys.stderr)
+        return EXIT_UNDECIDABLE
 
     max_allowed = (args.max_allowed
                    or os.environ.get("OCR_GATE_MAX_ALLOWED")
@@ -335,6 +379,9 @@ def main(argv: list[str]) -> int:
         # 位置参数与 --path 都收（`gate_ocr.py --scan --path x` 和
         # `gate_ocr.py --scan x` 等价），省得调用方猜哪种写法。
         targets = list(args.files) + list(args.path)
+    elif range_mode:
+        # 范围由 git diff 决定；这里没有「待送审文件清单」。
+        targets = []
     else:
         targets = filter_reviewable(args.files)
         if not targets:
@@ -355,18 +402,32 @@ def main(argv: list[str]) -> int:
            "--format", "json", "--audience", "agent"]
     if args.scan and targets:
         cmd += ["--path", ",".join(targets)]
+    if range_mode:
+        if args.from_ref:
+            cmd += ["--from", args.from_ref]
+        if args.to_ref:
+            cmd += ["--to", args.to_ref]
     if args.background:
         cmd += ["--background", args.background]
 
     if args.dry_run:
         print(f"gate_ocr(dry-run): {cmd}")
-        print(f"  {'扫描' if args.scan else '送审'} {len(targets)} 个"
-              + ("（空 = 全仓）" if args.scan and not targets else "") + "：")
-        for t in targets:
-            print(f"    {t}")
+        if range_mode:
+            print(f"  范围：{args.from_ref or '(未给 --from)'} .. {args.to_ref or 'HEAD'}"
+                  f"（merge-base；文件清单由 ocr 的 git 逻辑决定）")
+        else:
+            print(f"  {'扫描' if args.scan else '送审'} {len(targets)} 个"
+                  + ("（空 = 全仓）" if args.scan and not targets else "") + "：")
+            for t in targets:
+                print(f"    {t}")
         return EXIT_OK
 
-    env = {**os.environ, "PYTHONUTF8": "1"}
+    # OCR_NO_UPDATE=1：ocr CLI 自带后台自升级器（bin/ocr.js：距上次检查超过
+    # OCR_UPDATE_INTERVAL 分钟就 spawn `npm i -g <pkg>@latest`）。2026-12-27 实测
+    # 它把本机 `ocr` 全局安装改到一半就卡住，留下 `.ocr-<rand>` 改名件、正牌
+    # `ocr.cmd` 消失 → 下一次调用直接「找不到 ocr 命令」。闸门不许边跑边换自己，
+    # 版本升级走台账/pipeline 升级手册（快照→契约测试→提交）。
+    env = {**os.environ, "PYTHONUTF8": "1", "OCR_NO_UPDATE": "1"}
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               encoding="utf-8", errors="replace",

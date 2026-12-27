@@ -1,0 +1,47 @@
+# 层 3 PR 闸门（AGENTS.md §6.2 表格「3 PR」行 / §6.2.1「3 PR（CI）」行）
+#
+#   PR 必过项 = 构建 + 测试（本 workflow，**无 secret**）
+#             + Standards 轴（pipeline-standards.yml，workflow_run 于本 workflow 完成后）
+#
+# 三轴不合并裁决（§6.2.2 原则 3）：CI 只承载 Standards 轴那一段可自动化
+# 的部分；行为轴（100x judge）与 Spec 轴（agent 逐条）在本地 /review 做。
+# 2026-12-26 接入（仓库 github.com/TooT-s/re-pipeline，私有）。
+#
+# 2026-12-27 拆分（ocr review 在 run 52139476301 报 .github/workflows/pipeline-ci.yml:71
+# high(security)：pull_request 触发时 GitHub 执行的是 PR 头里的 workflow 文件，而同仓
+# 分支的 PR 拿得到 repo secrets —— 能推分支的人改一行 YAML 就能把 OCR_LLM_TOKEN
+# 带走）。带 secret 的 Standards 轴已搬到 pipeline-standards.yml（workflow_run：
+# workflow 文件与检出树都来自默认分支）。本文件不再引用任何 secrets。
+name: pipeline-ci
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: 构建 + pytest（行为轴之前的两道基本闸）
+    # 2026-12-26 首跑（ubuntu-latest）6 failed：5 个是 PowerShell 解析器类测试
+    # （lang_check 的 ps 分支要 `powershell`，Linux runner 没有 → unverified），
+    # 1 个是 bend-smoke 样本未入库（已另行修 .gitignore）。改用 windows-latest
+    # 与开发机同 OS：本地 `python -m pytest tests -q` = 356 passed, 3 skipped。
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 安装测试依赖
+        run: python -m pip install -q --upgrade pip pytest
+      - name: 构建 · 语法检查（compileall）
+        run: python -m compileall -q scripts tests
+      - name: 测试 · pytest
+        run: python -m pytest tests -q
