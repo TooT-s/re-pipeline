@@ -422,7 +422,12 @@ def main(argv: list[str]) -> int:
                 print(f"    {t}")
         return EXIT_OK
 
-    env = {**os.environ, "PYTHONUTF8": "1"}
+    # OCR_NO_UPDATE=1：ocr CLI 自带后台自升级器（bin/ocr.js：距上次检查超过
+    # OCR_UPDATE_INTERVAL 分钟就 spawn `npm i -g <pkg>@latest`）。2026-12-27 实测
+    # 它把本机 `ocr` 全局安装改到一半就卡住，留下 `.ocr-<rand>` 改名件、正牌
+    # `ocr.cmd` 消失 → 下一次调用直接「找不到 ocr 命令」。闸门不许边跑边换自己，
+    # 版本升级走台账/pipeline 升级手册（快照→契约测试→提交）。
+    env = {**os.environ, "PYTHONUTF8": "1", "OCR_NO_UPDATE": "1"}
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               encoding="utf-8", errors="replace",

@@ -1688,7 +1688,12 @@ def _start_bridge_if_needed(endpoint: str | None) -> tuple["subprocess.Popen | N
 
 def check_ocr() -> None:
     exe = which("ocr") or "ocr"          # 先试 which，拿不到就直接调（PATHEXT 可能生效）
-    rc, out = run([exe, "--version"], timeout=60)
+    # OCR_NO_UPDATE=1：ocr 自带后台自升级（见 gate_ocr.py 同一处的注释）。若不关，
+    # 契约测试自己跑 `ocr --version` 就会在后台触发 `npm i -g ...@latest`，把
+    # 本机安装改到一半卡住（`.ocr-<rand>` 残留、`ocr.cmd` 消失）→ 闸门测试把
+    # 被测工具弄坏。这里传 env_extra 只影响 ocr 这一个子进程。
+    _ocr_env = {"OCR_NO_UPDATE": "1"}
+    rc, out = run([exe, "--version"], timeout=60, env_extra=_ocr_env)
     if rc == 127:
         record("ocr.cli", "FAIL", "ocr 命令不存在")
         return
@@ -1721,7 +1726,7 @@ def check_ocr() -> None:
         # 或因为没起就降级成 SKIP（§6.2.1.3）。
         bridge_proc, bridge_note = _start_bridge_if_needed(endpoint)
         rc, out = run([exe, "review", "--background", "契约测试：验证 CLI 可用"],
-                      cwd=repo, timeout=240)
+                      cwd=repo, timeout=240, env_extra=_ocr_env)
         if rc == 0 and out.strip():
             record("ocr.review_runs", "PASS",
                    f"exit=0，输出 {len(out)} 字符；{bridge_note}")
@@ -1742,7 +1747,7 @@ def check_ocr() -> None:
         # （`Preview: 8 file(s) changed | +1608 -0` + 逐文件清单），正好补上这一段。
         # 判定仍只读退出码（§6.7-6），证据里只取首行做人类可读摘要，不做匹配。
         rc_p, out_p = run([exe, "scan", "--preview", "--path", "a.py"],
-                          cwd=repo, timeout=180)
+                          cwd=repo, timeout=180, env_extra=_ocr_env)
         first_p = out_p.strip().splitlines()[0][:100] if out_p.strip() else ""
         record("ocr.scan_preview", "PASS" if rc_p == 0 else "FAIL",
                f"exit={rc_p}" + (f" «{first_p}»" if first_p else "（无输出）"))
