@@ -102,7 +102,21 @@ check("DSH_HOME 无效时仍能解析（靠项目内真源）", r3.ok, r3.err ??
 
 // ── 4. 静态扫描：不得再有硬编码个人路径 ────────────────────────────────
 console.log("\n[4] 源码无硬编码个人路径");
-const src = readFileSync(BRIDGE, "utf-8");
+// 读不到被测源（干净 clone 缺文件 / 路径错）必须走判据变红，**不能**抛异常：
+// 未捕获的 readFileSync(ENOENT) 直接终止探针，连「合计 N 项」都不打印 ——
+// 2026-12-26 CI 的 ocr review（high，tmp/probe_bridge_lib.mjs）指出这条。
+// src=null 时不做静态扫描（更不能空过：上面那条 check 已经记了一次 FAIL）。
+let src = null;
+try {
+  src = readFileSync(BRIDGE, "utf-8");
+} catch (e) {
+  check(
+    "能读到被测源 scripts/marvis-openai-bridge.mjs",
+    false,
+    String((e && e.message) || e).slice(0, 160),
+  );
+}
+if (src !== null) {
 // 只扫**代码行**，注释里为了说明历史可以出现旧路径。
 const codeLines = src.split("\n").filter((l) => {
   const t = l.trim();
@@ -116,6 +130,7 @@ check(
   offenders.length === 0,
   offenders.map((l) => l.trim().slice(0, 80)).join(" | "),
 );
+}
 
 console.log(`\n合计 ${pass + fail} 项：PASS ${pass} / FAIL ${fail}`);
 if (fails.length) {
