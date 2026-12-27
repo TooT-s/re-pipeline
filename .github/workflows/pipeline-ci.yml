@@ -63,7 +63,7 @@ jobs:
           node-version: "20"
       - name: 安装 ocr（固定 1.15.2，与 .dsh/pipeline-inventory.tsv 一致）
         run: npm install -g @alibaba-group/open-code-review@1.15.2
-      - name: 层3 · Standards 轴（受信任的 base gate_ocr 审 PR 改动）
+      - name: 层3 · Standards 轴（受信任的 gate_ocr 判决 PR 范围）
         env:
           # 三个 secret 由 repo secrets 提供（OCR_LLM_TOKEN = DeepSeek key）。
           # 走「环境变量」这条入口：本地 ~/.opencodereview/config.json 不存在时
@@ -72,10 +72,7 @@ jobs:
           OCR_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
           OCR_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
           OCR_LLM_PROTOCOL: openai
-          # base 的 gate_ocr.py 早于「stdout 强制 UTF-8」那一条修复（6ff376b）：
-          # windows runner 的 python 默认 cp1252，打印「拦截（exit 1）」的全角括号
-          # 直接 UnicodeEncodeError（run 52129738034，gate_ocr_trusted.py:414）。
-          # 本步骤自己设 PYTHONUTF8=1 把 base 判决者的 stdout 也变 UTF-8。
+          # Windows runner 的 python 默认 cp1252；判决者要打印中文，统一 UTF-8。
           PYTHONUTF8: "1"
           # ocr 自带后台自升级器（bin/ocr.js：OCR_NO_UPDATE 未设且距上次检查超过
           # OCR_UPDATE_INTERVAL 分钟 → spawn `npm i -g @latest`）。2026-12-27 实测
@@ -84,29 +81,26 @@ jobs:
           OCR_NO_UPDATE: "1"
           # 2026-12-26 CI 首跑 OCR 在 .github/workflows/pipeline-ci.yml:76 报 high
           # (security)：`${{ github.event.pull_request.base.sha }}` 直接插进 bash 脚本
-          # 文本 = 脚本注入面（"不要用 ${{ }} 插值到 run 里" 的经典模式）。
-          # 改为经 env 传入，run 里只读 "$BASE_SHA"。
+          # 文本 = 脚本注入面。改为经 env 传入，run 里只读 "$BASE_SHA"。
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          # PR 的 merge ref 只带 merge 提交；把 base 提交取回来。
+          # PR 的 merge ref 只带 merge 提交；把 base 提交取回来（--from 要用）。
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags origin "$BASE_SHA"
           fi
-          # ── 判决者取 base 提交里的 scripts/gate_ocr.py，不用 PR 那一份 ─────
-          # 2026-12-27 run 52127087715 OCR 报 high(security)：这一步带 OCR_LLM_TOKEN
-          # 却执行 PR 改过的 scripts/gate_ocr.py —— 能推分支的人改一行就能把 token
-          # 带走。base commit 是内容寻址的，PR 改不了它的内容 → 这一步不跑 PR 写
-          # 的代码，只把 PR 的改动当被审数据。
-          git show "${BASE_SHA}:scripts/gate_ocr.py" > "$RUNNER_TEMP/gate_ocr_trusted.py"
-          # base 的 gate_ocr 还没有 --from/--to（那是本 PR 加的）。它按「工作树
-          # 未提交改动」审（workspace 模式：2026-12-27 两次冒烟实测能审到未提交
-          # 的改动与新增的未跟踪文件）。把 PR 的改动原样放回 base 的工作树：
-          git diff --binary "${BASE_SHA}" HEAD > "$RUNNER_TEMP/pr.diff"
-          mapfile -t CHANGED < <(git diff --name-only "${BASE_SHA}" HEAD)
-          git checkout -f --detach "${BASE_SHA}"
-          git apply --whitespace=nowarn "$RUNNER_TEMP/pr.diff"
-          # 位置参数=改动文件（base gate 对它们做 REVIEWABLE 后缀过滤；给空列表
-          # 会被判「没有可审代码」直接退出 0）。判决仍是 gate 的 0/1/2 三态。
-          python "$RUNNER_TEMP/gate_ocr_trusted.py" "${CHANGED[@]}"
+          # ── 判决者：pin 在一个不可变 commit 的 scripts/gate_ocr.py ──────────
+          # run 52127087715 OCR 报 high(security)：带 OCR_LLM_TOKEN 的步骤执行了
+          # PR 当时那棵树里的 gate_ocr.py —— 能推分支的人改一行就把 token 带走。
+          # 所以不取工作树里的文件，也不取 $BASE_SHA 那一份（base 的版本早于
+          # --from/--to 与 stdout UTF-8 修复；它的 workspace 模式在 CI 上跑到
+          # 900s 硬超时：run 52131614448），而是 `git show <固定 sha>:...`。
+          # commit 内容寻址：后续 PR 改不了这个 sha 的内容（改了是另一个 sha，
+          # 而这一行写死的仍是旧 sha）。TRUSTED_GATE 是常量，不经 github 上下文。
+          TRUSTED_GATE=027c428e09e68f898c2540d991a1ba4204a04fb5
+          git cat-file -e "${TRUSTED_GATE}^{commit}" 2>/dev/null || git fetch --no-tags origin "$TRUSTED_GATE"
+          git show "${TRUSTED_GATE}:scripts/gate_ocr.py" > "$RUNNER_TEMP/gate_ocr_trusted.py"
+          # range 模式：只审 base..HEAD 的改动（merge-base 由 ocr 自己算）。
+          # 判决仍是 gate 的 0/1/2 三态（1=拦截，2=无法判定，不合并）。
+          python "$RUNNER_TEMP/gate_ocr_trusted.py" --from "$BASE_SHA" --to HEAD
