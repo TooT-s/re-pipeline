@@ -63,7 +63,7 @@ jobs:
           node-version: "20"
       - name: 安装 ocr（固定 1.15.2，与 .dsh/pipeline-inventory.tsv 一致）
         run: npm install -g @alibaba-group/open-code-review@1.15.2
-      - name: 层3 · Standards 轴（gate_ocr --from <base> --to HEAD）
+      - name: 层3 · Standards 轴（受信任的 base gate_ocr 审 PR 改动）
         env:
           # 三个 secret 由 repo secrets 提供（OCR_LLM_TOKEN = DeepSeek key）。
           # 走「环境变量」这条入口：本地 ~/.opencodereview/config.json 不存在时
@@ -72,6 +72,11 @@ jobs:
           OCR_LLM_TOKEN: ${{ secrets.OCR_LLM_TOKEN }}
           OCR_LLM_MODEL: ${{ secrets.OCR_LLM_MODEL }}
           OCR_LLM_PROTOCOL: openai
+          # ocr 自带后台自升级器（bin/ocr.js：OCR_NO_UPDATE 未设且距上次检查超过
+          # OCR_UPDATE_INTERVAL 分钟 → spawn `npm i -g @latest`）。2026-12-27 实测
+          # 它把本机全局安装改到一半卡住，留下 `.ocr-<rand>` 改名件、正牌
+          # `ocr.cmd` 消失。CI 把版本钉在 1.15.2，必须同时关掉自升级。
+          OCR_NO_UPDATE: "1"
           # 2026-12-26 CI 首跑 OCR 在 .github/workflows/pipeline-ci.yml:76 报 high
           # (security)：`${{ github.event.pull_request.base.sha }}` 直接插进 bash 脚本
           # 文本 = 脚本注入面（"不要用 ${{ }} 插值到 run 里" 的经典模式）。
@@ -80,9 +85,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # PR 的 merge ref 只带 merge 提交；把 base 提交取回来才能算 merge-base。
+          # PR 的 merge ref 只带 merge 提交；把 base 提交取回来。
           if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags origin "$BASE_SHA"
           fi
-          # 判决只认 gate_ocr.py 的 0/1/2 三态（ocr 自己的 exit 0 不承载判决）。
-          python scripts/gate_ocr.py --from "$BASE_SHA" --to HEAD
+          # ── 判决者取 base 提交里的 scripts/gate_ocr.py，不用 PR 那一份 ─────
+          # 2026-12-27 run 52127087715 OCR 报 high(security)：这一步带 OCR_LLM_TOKEN
+          # 却执行 PR 改过的 scripts/gate_ocr.py —— 能推分支的人改一行就能把 token
+          # 带走。base commit 是内容寻址的，PR 改不了它的内容 → 这一步不跑 PR 写
+          # 的代码，只把 PR 的改动当被审数据。
+          git show "${BASE_SHA}:scripts/gate_ocr.py" > "$RUNNER_TEMP/gate_ocr_trusted.py"
+          # base 的 gate_ocr 还没有 --from/--to（那是本 PR 加的）。它按「工作树
+          # 未提交改动」审（workspace 模式：2026-12-27 两次冒烟实测能审到未提交
+          # 的改动与新增的未跟踪文件）。把 PR 的改动原样放回 base 的工作树：
+          git diff --binary "${BASE_SHA}" HEAD > "$RUNNER_TEMP/pr.diff"
+          mapfile -t CHANGED < <(git diff --name-only "${BASE_SHA}" HEAD)
+          git checkout -f --detach "${BASE_SHA}"
+          git apply --whitespace=nowarn "$RUNNER_TEMP/pr.diff"
+          # 位置参数=改动文件（base gate 对它们做 REVIEWABLE 后缀过滤；给空列表
+          # 会被判「没有可审代码」直接退出 0）。判决仍是 gate 的 0/1/2 三态。
+          python "$RUNNER_TEMP/gate_ocr_trusted.py" "${CHANGED[@]}"
