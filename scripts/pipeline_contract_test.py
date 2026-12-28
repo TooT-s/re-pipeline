@@ -3366,6 +3366,20 @@ def check_llm_gates() -> None:
     record("llm_gates.dry_run_offline", "PASS" if rc4 == 0 else "FAIL",
            f"exit={rc4} «{out4.strip().splitlines()[-1][:120] if out4.strip() else ''}»")
 
+    # 空 content 的诊断与「只重试一次」：PR #10 首跑时 Spec 轴在 CI 真的跑了，
+    # 但闸门只说「模型没有给出一个 JSON 对象」，说不出为什么空 —— 于是证据栏
+    # 只剩一句废话。这条判据钉两件事：①空 content 必须带 finish_reason/usage；
+    # ②只有「没跑成」（空）才重试，「跑成了但不可解析」绝不重试（案例法第 14 条）。
+    retry_probe = ROOT / "tmp" / "probe_llm_gate_retry.py"
+    if not retry_probe.is_file():
+        record("llm_gates.empty_content_retries_once", "FAIL", f"缺 {retry_probe}")
+    else:
+        rc5, out5 = run([PY, str(retry_probe)], cwd=ROOT, timeout=120)
+        keep5 = [l.strip() for l in out5.splitlines() if "PASS" in l or "FAIL" in l]
+        record("llm_gates.empty_content_retries_once",
+               "PASS" if rc5 == 0 else "FAIL",
+               f"exit={rc5} «{' | '.join(keep5)[:200]}»")
+
     wf = ROOT / ".github" / "workflows" / "pipeline-judgement.yml"
     if not wf.is_file():
         record("llm_gates.workflow_declared", "FAIL", f"缺 {wf.name}")
