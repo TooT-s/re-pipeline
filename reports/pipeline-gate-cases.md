@@ -370,3 +370,38 @@ preshell 组 39 项里的 25 项（原文是那个 N/N 形状，此处不再复�
   `handle(req, res).catch(`，不能是裸 `.catch(`：源码 `:315` 还有
   `main().catch(...)`，裸串在删掉处理器 catch 之后依然命中 → 变异体永远「存活」。
   这与 §6.2.1.2 第 3 条同源（一个属性坏了、另一个属性还绿），本轮踩了两次。
+
+## P4 判官三轴进 CI 与分支保护的实测序列（2026-12-28，从 AGENTS.md 外置）
+
+budget 原因：AGENTS.md 有 48 KB 上限（manifest_check C8），逐 run 的 job id 与日志原话在这里留档，AGENTS.md 只留结论。
+
+### P4.1 判官脚本取自默认分支（受信任树）
+
+pipeline-judgement.yml 由 workflow_run 触发，workflow 文件与 ctions/checkout 的 ref 都取 github.event.repository.default_branch。推论：**PR 树里的闸门修复在合并前不会进 CI**。
+
+- run **52235232440**（PR #10，head eee93b，已含「空 content 诊断 + 单次重试」）两轴仍报旧的 gate_spec/gate_judge: 无法判定（exit 2） —— 因为 CI 执行的是默认分支 2ad7ee94 里的旧脚本。要验证闸门改动，必须**先合并到默认分支，再开新 PR**。
+- 同一份旧脚本在 head 5545fce 上行为轴绿、在 eee93b 上红：**模型侧抽样方差**，不是代码回归。所以判官的红绿不能凭一次 run 定论，blocker/major 必须人工 triage。
+
+### P4.2 首次真判决（PR #10 首跑，run 52165079482，BASE 2ad7ee94，HEAD 5545fce）
+
+- ehaviour（job **161306745795**）**success**：gate_judge.py --from 2ad7ee94 --to 5545fce，用 repo secrets 的真端点判 xit 0。
+- spec（job **161306746079**）**failure**：gate_spec: 无法判定（exit 2） + 模型没有给出一个 JSON 对象: Expecting value: line 1 column 1 (char 0)；前 240 字： —— content 为空。
+- 前置链路被日志证实：spec_source=body chars=1644、BASE_SHA: 2ad7ee94…、HEAD_SHA: 5545fceb…、PIPELINE_LLM_* 以 *** 注入、PYTHONUTF8: 1。
+- 价值：**一个绿一个红、总判红**，正是 §6.5「绿的一轴不许掩盖红的一轴」的活体证明。
+
+### P4.3 修复后复验（两轮，不同需求文本，结论一致）
+
+- PR #11（head 4ae851，默认分支 1add2fe），judgement run **52236895929**，Standards run **52236895986**：
+  - ehaviour（job **161537177109**）原话 gate_judge: 通过（exit 0） + schema=pipeline.judge/v1 verdict=ship findings=0。
+  - spec（job **161537176852**）先打印 spec_source=body chars=930，再给覆盖矩阵 gate_spec: 通过（exit 0） / schema=pipeline.spec/v1 verdict=ship 需求 3 条，covered=yes 3 条，未覆盖 0 条 + 逐条 R1 covered=yes severity=low path=AGENTS.md（R2/R3 同）。
+  - Standards 轴 success。
+- PR #12（head 792a460e，默认分支 e09d3c4 → 合并后 master 56f6f898），judgement run **52239190023**，spec job **161544506175**：spec_source=body chars=1625 + gate_spec: 通过（exit 0） + 覆盖矩阵 需求 3 条，covered=yes 3 条，未覆盖 0 条。
+- 三轮需求文本分别是 1644 / 930 / 1625 chars，结论一致 → 不是背答案。
+
+### P4.4 分支保护（required checks）的双向证据
+
+- **403 不是权限而是计划**：私有 + 免费计划下 GET /repos/TooT-s/re-pipeline/branches/master/protection → 403 {"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}；用户决定转公开：PATCH /repos/TooT-s/re-pipeline {"private":false} → isibility=public。
+- PUT .../branches/master/protection：required contexts 4 项（三轴 status + 构建 + pytest（行为轴之前的两道基本闸））、nforce_admins=true、strict=false、llow_force_pushes=false、llow_deletions=false；GET 回读一致。
+- **阴性对照 PR #13**（ci/protect-negative，加一条 ssert False）：pipeline-ci 红 → PUT /pulls/13/merge 返回 **HTTP 405** {"message":"4 of 4 required status checks are expected."}。机制：pipeline-ci 一红，workflow_run 的 judgement 不触发（if 要求 conclusion=='success'），三条轴 status 一条都不回贴，四个 required 全成 expected —— 坏构建连「轴绿」都拿不到。PR #13 已关闭、分支已删、测试不进 master。
+- **正对照 PR #14**（head da3d5688，四盏灯 success）→ mergeable_state=clean → merge 成功 master ca648786。
+- **陷阱（真缺陷）**：required context 必须与 check-run 名字**逐字相同**。最初写成裸 构建 + pytest，而 job 实名带括号后缀 → 该 context 永远 expected、无人报，表现为**四盏灯全绿却 mergeable_state=blocked**；改成实名后立即 clean。诊断：GET .../commits/<sha>/check-runs（真名）+ GET .../branches/master/protection/required_status_checks（待匹配项）。
