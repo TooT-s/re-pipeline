@@ -57,6 +57,10 @@ TARGETS = {
 CONTRACT = {
     "schema", "verdict", "findings", "requirements",
     "severity", "covered", "id", "axis", "path", "line",
+    # 端点信封里的声明式诊断字段（2026-12-28 加）：空 content 时必须能说出
+    # 「为什么空」，否则证据栏只剩一句「不是 JSON」。三者都是枚举/计数，
+    # 不是自然语言，故进白名单；自然语言仍由 FORBIDDEN_NLP 挡。
+    "finish_reason", "usage", "completion_tokens",
 }
 
 # 自然语言字段：措辞会变，闸门一律不许读。
@@ -68,7 +72,11 @@ FORBIDDEN_NLP = {
 # OpenAI 线格式的传输槽：只许在 llm_gate.chat_json 里出现。
 TRANSPORT = {"choices", "message", "content"}
 TRANSPORT_FILE = "llm_gate.py"
-TRANSPORT_FUNC = "chat_json"
+# 传输层允许**这两个**函数读传输槽：`chat_json()` 是判决入口，
+# `_post_chat()` 是它拆出去的单次 HTTP（空 content 需要 finish_reason/usage
+# 才能说出「为什么空」）。拆函数不该被判成违规，但边界仍钉在「传输层之内」——
+# 两个闸门（gate_judge / gate_spec）读到传输槽照样红。
+TRANSPORT_FUNCS = {"chat_json", "_post_chat"}
 
 # 每个闸门必须真读的契约键（白名单不许变成过期豁免）。
 #
@@ -172,12 +180,12 @@ def check(fname: str, src: str) -> list[str]:
         read_transport = {k for k, _ in got["reads"]} & TRANSPORT
         if read_transport:
             probs.append(f"{fname}: 把传输层字段 {sorted(read_transport)} 当判决字段读"
-                         f" —— 只许在 {TRANSPORT_FILE}:{TRANSPORT_FUNC}() 里读")
+                         f" —— 只许在 {TRANSPORT_FILE}:{sorted(TRANSPORT_FUNCS)} 里读")
     else:
         for key, func in got["reads"]:
-            if key in TRANSPORT and func != TRANSPORT_FUNC:
+            if key in TRANSPORT and func not in TRANSPORT_FUNCS:
                 probs.append(f"{fname}: 传输字段 {key!r} 在 {func or '(模块级)'} 里被读"
-                             f" —— 只许在 {TRANSPORT_FUNC}() 里")
+                             f" —— 只许在 {sorted(TRANSPORT_FUNCS)} 里")
 
     # C 必须真读 + 必须真调用校验器
     read_keys = {k for k, _ in got["reads"]}

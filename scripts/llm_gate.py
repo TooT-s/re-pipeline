@@ -166,6 +166,43 @@ def chat_json(messages: list[dict], cfg: dict | None = None,
     调用方不该 try/except 去「兜底成通过」。
     """
     cfg = cfg or endpoint_config()
+    # 空 content 属「工具没跑成」，不是「跑成了并给出负面判决」（案例法第 14 条）：
+    # 只对这一类**重试一次**（max_tokens 加倍），且把声明式诊断字段记进证据。
+    # 真有内容但判 exit 1 的，一次就返回，绝不重试。
+    empty = ""
+    for tokens in (max_tokens, max_tokens * 2):
+        content, finish, ctoks = _post_chat(messages, cfg, timeout, tokens)
+        text = _strip_fence(content)
+        if text:
+            break
+        empty = (f"模型返回空 content（finish_reason={finish}, "
+                 f"completion_tokens={ctoks}, max_tokens={tokens}）")
+    else:
+        raise Undecidable(
+            f"{empty}；max_tokens 加倍重试 1 次仍为空 —— 端点接受了请求但没产出"
+            "内容，判无法判定")
+    try:
+        obj = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise Undecidable(
+            f"模型没有给出一个 JSON 对象: {e}；前 240 字：{text[:240]}") from None
+    if not isinstance(obj, dict):
+        raise Undecidable(f"模型输出是 {type(obj).__name__}，不是 JSON 对象")
+    return obj
+
+
+def _strip_fence(content: str) -> str:
+    """剥掉 ```json 围栏并 strip。剥围栏是**去格式**，不是解析文案。"""
+    text = content.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def _post_chat(messages: list[dict], cfg: dict, timeout: int,
+               max_tokens: int) -> tuple[str, str | None, int | None]:
+    """一次 POST，只读信封里的**声明式**字段；不做任何判决。"""
     body = {
         "model": cfg["model"],
         "messages": messages,
@@ -214,20 +251,15 @@ def chat_json(messages: list[dict], cfg: dict | None = None,
     if not isinstance(content, str):
         raise Undecidable("choices[0].message.content 不是字符串")
 
-    # 模型有时把 JSON 包在 ```json 围栏里。剥围栏是**去格式**，不是解析文案：
-    # 我们仍然要求整体就是一个 JSON 对象。
-    text = content.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    try:
-        obj = json.loads(text)
-    except json.JSONDecodeError as e:
-        raise Undecidable(
-            f"模型没有给出一个 JSON 对象: {e}；前 240 字：{text[:240]}") from None
-    if not isinstance(obj, dict):
-        raise Undecidable(f"模型输出是 {type(obj).__name__}，不是 JSON 对象")
-    return obj
+    # 两个诊断用的声明式字段：空 content 时必须能说出「为什么空」，
+    # 否则证据栏只剩一句「不是 JSON」，等于让闸门闭嘴。
+    choice = envelope["choices"][0]
+    finish = choice.get("finish_reason")
+    usage = envelope.get("usage")
+    ctoks = usage.get("completion_tokens") if isinstance(usage, dict) else None
+    return (content,
+            finish if isinstance(finish, str) else None,
+            ctoks if isinstance(ctoks, int) else None)
 
 
 # ── 自声明 schema 的校验（例外条款第 2 条：白名单 + fail-closed）────────
